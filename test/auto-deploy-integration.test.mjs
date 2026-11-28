@@ -320,8 +320,14 @@ test('自动部署器的隔离集成验证', {skip:!ENABLED?'未设置 ALONG_AUT
   await t.test('台账写不进去时在切换前就失败，不切过去', () => {
     // 台账目录对服务账号不可写（root 登记过基线、目录留成 root 所有的典型后果）。
     // 预期：本轮在切换**之前**就失败，容器保持上一版本，台账不变。
-    const before=spawnSync('docker',['ps','--format','{{.ID}} {{.Names}}'],
-      {encoding:'utf8',timeout:60_000}).stdout;
+    const runningContainers=()=>{
+      const result=spawnSync('docker',['ps','--filter',`label=com.docker.compose.project=${PROJECT}`,'--format','{{.ID}} {{.Names}}'],
+        {encoding:'utf8',timeout:60_000});
+      assert.equal(result.status,0,result.stderr);
+      return result.stdout.trim().split('\n').filter(Boolean).sort();
+    };
+    const before=runningContainers();
+    assert.equal(before.length,3,'隔离栈的三个服务都在运行');
     const versionsDir=join(BASE,'state','versions');
     mkdirSync(versionsDir,{recursive:true});
     const mode=statSync(versionsDir).mode&0o777;
@@ -332,9 +338,7 @@ test('自动部署器的隔离集成验证', {skip:!ENABLED?'未设置 ALONG_AUT
       assert.notEqual(result.status,0,'台账不可写时本轮应当失败');
       assert.match(result.stderr,/台账/,'失败原因要指向台账写不进去');
       assert.doesNotMatch(result.stderr,/SWITCH 用新镜像重建/,'失败必须发生在切换之前');
-      const after=spawnSync('docker',['ps','--format','{{.ID}} {{.Names}}'],
-        {encoding:'utf8',timeout:60_000}).stdout;
-      assert.equal(after,before,'失败轮次不能动容器');
+      assert.deepEqual(runningContainers(),before,'失败轮次不能动本项目的容器');
     } finally {
       chmodSync(versionsDir,mode);
     }
