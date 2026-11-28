@@ -9,12 +9,13 @@
 #    （docs/superagent-cloud-deploy.md §3 记录的实测）。云端形态不需要它：
 #    host/agent-host.mjs 的现场自签只在本地单用户形态走，云端形态的证书是预签发材料，
 #    由 host/tls-material.mjs 用 node:crypto 加载校验，全程不调用 openssl。
-#    代价：本镜像只能跑云端形态（ALONG_DSH_RUNNER_URL 已设 → 走 cloud TLS 分支）；
+#    代价：本镜像只能跑云端形态（ALONG_TLS_MODE=ca 读取预签发证书）；
 #    要跑本地自签路径就需要另建带 openssl 的镜像。
 #
 # 其余与原镜像一致：锁文件锁定的生产依赖、Host 模块、web 共享依赖（这里整目录 COPY，
 # 白名单见 .dockerignore；原镜像按 grep 出来的 7 个文件平铺，web 资源一多就得跟着改）。
 FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
+ENV ALONG_TLS_MODE=ca
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts

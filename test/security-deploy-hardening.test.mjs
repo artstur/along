@@ -33,7 +33,6 @@ const COMPOSE_FILE=join(DEPLOY_DIR,'docker-compose.yml');
 const compose=readFileSync(COMPOSE_FILE,'utf8');
 const composeDoc=parseDocument(compose).toJS();
 const dockerHost=readFileSync(join(DEPLOY_DIR,'Dockerfile.host'),'utf8');
-const dockerAgent=readFileSync(join(DEPLOY_DIR,'Dockerfile.agent'),'utf8');
 const dshManifest=JSON.parse(readFileSync(join(DEPLOY_DIR,'agent-dsh','package.json'),'utf8'));
 const DSH_PIN='0.2.2-rc.5';   // 设计文档 §3.3-(3)/§4-M3 指定的 dsh 版本
 
@@ -62,9 +61,12 @@ const composeCli=probeCompose();
 
 // ---- 验收 1a：compose 加固字段（G-2 三件套 + cap + 资源上限正值） -------------------------------
 
-test('compose 加固（验收 1）：host 补齐 read_only/tmpfs/no-new-privileges/cap_drop ALL，agent 补 cap_drop ALL+cap_add SETUID/SETGID，两服务 mem/cpus/pids 正值',()=>{
+test('compose 加固（验收 1）：Host 和 Along Agent 的只读根、能力与资源上限',()=>{
   const services=composeDoc.services;
-  assert.ok(services.host&&services.agent,'host 与 agent 服务存在');
+  assert.ok(services.host&&services.superagent);
+  assert.deepEqual(services.superagent.cap_drop,['ALL']);
+  assert.equal(services.superagent.cap_add,undefined);
+  assert.equal(services.superagent.read_only,true);
   // host 三件套（G-2，§3.3-(1)）：唯一可写面 = /data 卷 + /tmp tmpfs；不加非 root USER（SD-H5）
   assert.equal(services.host.read_only,true,'host 只读根：封死落盘持久化');
   const hostTmpfs=services.host.tmpfs;
@@ -76,17 +78,6 @@ test('compose 加固（验收 1）：host 补齐 read_only/tmpfs/no-new-privileg
   assert.ok((services.host.security_opt??[]).some(entry=>String(entry).startsWith('no-new-privileges')),
     'host security_opt 含 no-new-privileges：封死 setuid 提权路径');
   assert.deepEqual(services.host.cap_drop,['ALL'],'host cap_drop [ALL]（写 /data、spawn openssl 同 uid、绑 4176>1024 都不需要能力位）');
-  // agent（验收 1）：cap_drop ALL + cap_add SETUID/SETGID——仅为 M2 读入 secrets 后整进程降权保留
-  assert.deepEqual(services.agent.cap_drop,['ALL'],'agent cap_drop [ALL]');
-  assert.deepEqual(services.agent.cap_add,['SETUID','SETGID'],'agent cap_add [SETUID,SETGID]（NNP 不拦 syscall 降权，SD-H5）');
-  // agent 三件套是 M3 之前就有的既有加固（host 以它为模板「同款」）：防本模块改 host 时误伤 agent
-  assert.equal(services.agent.read_only,true,'agent 只读根（既有，回归保护）');
-  assert.ok((services.agent.security_opt??[]).some(entry=>String(entry).startsWith('no-new-privileges')),
-    'agent no-new-privileges（既有，回归保护）');
-  const agentTmpfs=String((services.agent.tmpfs??[])[0]??'');
-  for (const flag of ['noexec','nosuid','nodev']) {
-    assert.ok(agentTmpfs.includes(flag),`agent /tmp tmpfs 带 ${flag}（既有，回归保护）`);
-  }
   // 两服务资源上限为正值（G-1/G-3；SD-H9：数值为常数初值，验收只要求正值，冒烟后可调）
   for (const [name,service] of Object.entries(services)) {
     const mem=memLimitBytes(service.mem_limit);
@@ -105,7 +96,7 @@ function composeWithoutApns(source) {
   return source.split('\n')
     .filter(line=>!/^\s*ALONG_APNS_(KEY_FILE|TEAM_ID|KEY_ID):/.test(line))
     .filter(line=>!/^\s*apns-key:\s*\{file/.test(line))
-    .map(line=>line.includes('apns-key, runner-token')?line.replace('apns-key, runner-token','runner-token'):line)
+    .map(line=>line.includes('apns-key, bridge-token')?line.replace('apns-key, bridge-token','bridge-token'):line)
     .join('\n');
 }
 
@@ -121,7 +112,7 @@ test('docker compose config 通过且 apns 删除变体仍通过（验收 1，�
     const stripped=composeWithoutApns(compose);
     assert.ok(!/^\s*ALONG_APNS_/m.test(stripped),'变体删除了 host 的三个 APNs env');
     assert.ok(!/^\s*apns-key:\s*\{file/m.test(stripped),'变体删除了顶层 secrets.apns-key 定义');
-    assert.ok(/^\s*secrets:\s*\[runner-token\]/m.test(stripped),'变体保留 runner-token 引用（host 分流必需）');
+    assert.ok(/^\s*secrets:\s*\[bridge-token\]/m.test(stripped),'变体保留桥接凭证');
     const variant=join(dir,'compose-noapns.yml');
     writeFileSync(variant,stripped);
     run(['-f',variant,'--project-directory',DEPLOY_DIR,'config','-q'],'apns 删除变体的 compose config 校验');
@@ -160,32 +151,6 @@ test('Dockerfile.host（验收 2）：FROM node:22-bookworm-slim@sha256:<64hex>�
   }
 });
 
-// ---- 验收 3：Dockerfile.agent digest pin + dsh 锁文件安装形态 ------------------------------------
-
-test('Dockerfile.agent（验收 3）：FROM node:24-bookworm-slim@sha256:<64hex>；无 npm install -g；npm ci --ignore-scripts 于 deploy/agent-dsh；ln -s 建 dsh；ALONG_DSH_VERSION 与清单一致',()=>{
-  assert.match(dockerAgent,/^\s*FROM node:24-bookworm-slim@sha256:[0-9a-f]{64}\s*$/m,
-    'node:24 基础镜像按 digest pin（@deepseek-ai/dsh@0.2.2-rc.5 的 engines 是 node>=24.9.0）');
-  assert.ok(!/\bnpm\s+(?:install|i)\b[^\n]*\s(?:-g|--global)\b/m.test(dockerAgent),
-    '不得用 npm install -g（传递依赖无锁、postinstall 以 root 执行，G-8）');
-  const lines=dockerAgent.split('\n');
-  // dsh 两个清单 COPY 进镜像，且先于 npm ci（构建顺序前提）
-  const manifestCopy=lines.findIndex(line=>line.startsWith('COPY ')
-    &&line.includes('deploy/agent-dsh/package.json')&&line.includes('deploy/agent-dsh/package-lock.json'));
-  assert.ok(manifestCopy>=0,'dsh 的 package.json 与 package-lock.json 被 COPY 进镜像');
-  const npmCi=lines.findIndex(line=>/\bRUN\b/.test(line)&&/\bnpm\s+ci\b/.test(line));
-  assert.ok(npmCi>=0,'有 RUN npm ci 安装步');
-  assert.ok(npmCi>manifestCopy,'清单 COPY 先于 npm ci');
-  assert.ok(lines[npmCi].includes('--prefix deploy/agent-dsh'),'npm ci 安装 deploy/agent-dsh（替代全局安装）');
-  assert.ok(lines[npmCi].includes('--ignore-scripts'),'--ignore-scripts 挡传递依赖在构建期以 root 执行 postinstall');
-  const ln=lines.find(line=>/\bln\s+-s\b/.test(line));
-  assert.ok(ln&&ln.includes('node_modules/.bin/dsh')&&ln.includes('/usr/local/bin/dsh'),
-    'ln -s 把 node_modules/.bin/dsh 提供到 /usr/local/bin（runner spawn dsh 走 PATH）');
-  // 跨文件一致（验收 3）：版本唯一源头 = deploy/agent-dsh/package.json，compose 记录值与之相等
-  assert.equal(dshManifest.dependencies['@deepseek-ai/dsh'],DSH_PIN,'清单 pin @deepseek-ai/dsh@0.2.2-rc.5');
-  assert.equal(composeDoc.services.agent.environment.ALONG_DSH_VERSION,dshManifest.dependencies['@deepseek-ai/dsh'],
-    'ALONG_DSH_VERSION 与 deploy/agent-dsh/package.json 的 dsh pin 跨文件一致');
-});
-
 // ---- 验收 4：agent-dsh 锁文件解析断言 ------------------------------------------------------------
 
 test('deploy/agent-dsh/package-lock.json（验收 4）：存在且锁定 @deepseek-ai/dsh@0.2.2-rc.5，packages 含传递依赖条目',()=>{
@@ -216,10 +181,9 @@ test('.dockerignore（验收 5）：白名单数组更新（两条 agent-dsh 清
   const lines=source.split('\n').map(line=>line.trim()).filter(line=>line&&!line.startsWith('#'));
   // 数组 = pre-M3 白名单（git show HEAD:.dockerignore 基线，7 行）+ 两条 agent-dsh 清单放行
   assert.deepEqual(lines,[
-    '*','!package.json','!package-lock.json','!host/*.mjs','!host/schemas/task-reply.schema.json','!web/*.mjs',
+    '*','!package.json','!package-lock.json','!host/*.mjs','!web/*.mjs',
     // 云端 Host 镜像整目录 COPY web/（deploy/Dockerfile.host.cloud），静态资源也要放行。
     '!web/*.html','!web/*.css','!web/*.png','!web/*.webmanifest',
-    '!deploy/agent-runner.mjs',
     '!deploy/agent-dsh/package.json','!deploy/agent-dsh/package-lock.json',
     // Tier 2 长驻镜像（deploy/Dockerfile.superagent）的启动脚本与设置播种脚本。
     '!deploy/superagent-start.sh','!deploy/superagent-seed.mjs',

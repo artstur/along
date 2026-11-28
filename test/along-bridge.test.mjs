@@ -87,21 +87,6 @@ test('bridge.receipt 透传 200/400/409 回执，其余状态仍按上游故障�
   } finally { await agent.close(); }
 });
 
-test('bridge.ready 容忍旧版 Along Agent 的 404，其余非 2xx 按 503 未就绪处理；网络不通也是 503',async()=>{
-  const agent=await stubAlongAgent(()=>({status:404,body:{}}));
-  try {
-    assert.equal(await createBridge({url:agent.url,token:TOKEN}).ready(),true);
-  } finally { await agent.close(); }
-  const broken=await stubAlongAgent(()=>({status:500,body:{}}));
-  try {
-    await assert.rejects(()=>createBridge({url:broken.url,token:TOKEN}).ready(),error=>error instanceof HostError&&error.status===503);
-  } finally { await broken.close(); }
-  await assert.rejects(()=>createBridge({url:'http://127.0.0.1:1',token:TOKEN}).ready(),error=>error instanceof HostError&&error.status===503);
-});
-
-// Tier 2 的真实就绪契约（docs/cloud-deploy-multi-user.md §3.5）：判定按**状态码与 body**，
-// 不靠「路径是否存在」——另造一条 Super Agent 侧没实现的 /ready 路径时它会 404，
-// 而 404 被当成「旧版没契约 → 就绪」，恰好把要防的启动窗口又放回去。
 test('bridge.readyStrict：只有 200 且 body 为 {service:along-source,ready:true} 才算就绪',async()=>{
   const identity={userId:USER_A,deviceId:DEVICE_A};
   const ready=await stubAlongAgent(({path,headers})=>{
@@ -157,8 +142,8 @@ test('bridge.readyStrict：只有 200 且 body 为 {service:along-source,ready:t
 
 const hostSource=readFileSync(new URL('../host/agent-host.mjs',import.meta.url),'utf8');
 const newLinkSource=hostSource.slice(
-  hostSource.indexOf('const eventIngest = process.env.ALONG_EVENT_INGEST'),
-  hostSource.indexOf('function requestId(value)'));
+  hostSource.indexOf('const newLinkPaths'),
+  hostSource.indexOf('const server=createServer'));
 
 test('new events stay retryable while the paired identity cannot be registered upstream',async()=>{
   const link=newLinkContext({env:{ALONG_EVENT_INGEST:'on'},bridgeCall:()=>{throw new HostError('upstream unavailable',502);}});
@@ -207,14 +192,7 @@ function newLinkContext(overrides={}) {
     run:(path,input)=>handle({input},null,path)};
 }
 
-test('新端点在 ALONG_EVENT_INGEST 未开启时按 503 拒绝，不发起任何事件/同步回环调用',async()=>{
-  const link=newLinkContext({env:{}});
-  await assert.rejects(()=>link.run('/events',{event_id:'evt-1'}),error=>error instanceof HostError&&error.status===503&&/新链路/.test(error.message));
-  await assert.rejects(()=>link.run('/sync',{}),error=>error.status===503);
-  assert.deepEqual(link.calls.filter(item=>!item.path.includes('/pairing')),[],'被拒端点不进回环（启动注册不受开关影响）');
-});
-
-test('新端点在未配置桥接凭证时按 503 拒绝（旧链路不受影响由调用点保证）',async()=>{
+test('新端点在未配置桥接凭证时按 503 拒绝',async()=>{
   const link=newLinkContext({env:{ALONG_EVENT_INGEST:'on'},bridgeToken:null});
   await assert.rejects(()=>link.run('/sync',{}),error=>error.status===503&&/桥接凭证/.test(error.message));
   assert.deepEqual(link.calls,[]);
@@ -280,49 +258,8 @@ test('/sync 与 /sync/ack 把绑定身份带进回环调用，ack 序号非法�
 
 test('新链路路由行必须 await：未 await 的异步处理函数会把设计内错误变成未处理拒绝、打崩进程',()=>{
   // P0 回归锚（agent-host.mjs 路由区）：handleAlongNewLink 是 async，路由行若写成
-  // `return handleAlongNewLink(...)`，off→503、ack 非法→400、上游故障→502 都到不了外层
+  // `return handleAlongNewLink(...)`，缺凭证→503、ack 非法→400、上游故障→502 都到不了外层
   // try/catch，进程直接退出；必须 `return await` 才能按设计语义应答手机。
   assert.match(hostSource,/return await handleAlongNewLink\(req,res,path\)/);
   assert.doesNotMatch(hostSource,/return handleAlongNewLink\(req,res,path\);/);
-});
-
-// ---- 旧链路 409：新链路开启后 DSH 分支停止消费用户输入（BC-09-03）------------------------------------------------
-
-function routeSlice(startMarker,endMarker,context) {
-  const start=hostSource.indexOf(startMarker);
-  const end=hostSource.indexOf(endMarker,start);
-  return vm.runInNewContext(`(async(req,res,path)=>{${hostSource.slice(start,end)}})`,context);
-}
-
-test('ALONG_EVENT_INGEST=on 时旧 /super-agent/goals|tasks 的 DSH 分支 409，Kimi 分支不受影响',async()=>{
-  const seen=[];
-  const shared={
-    body:async req=>req.input,requestedRuntime:r=>r,KIMI_RUNTIME:'kimi-code-swarm',DSH_RUNTIME:'dsh-superagent',
-    respond:(res,status,data)=>({status,data}),upstream:fn=>fn(),
-    cleanGoal:v=>v,cleanSnapshot:v=>v??{},clientText:s=>s,requestId:s=>s,normalizeGoalRun:r=>r,
-    agentHealthSnapshot:v=>v?.context,
-    // 每请求身份（M2）：Kimi 运行键带 userId 前缀，路由把请求自己的绑定传给 kimiAgent。
-    who:{userId:'u_aaaa1111',deviceId:'d_aaaa1111'},
-    dshRunnerURL:null, // M3 云端 runner 分支：切片里保持关闭（runner 路径由 host-runner-agreement 覆盖）。
-    kimiAgent:{startGoal:async input=>{seen.push(['kimi-goal',input]);return {};},startTask:async input=>{seen.push(['kimi-task',input]);return {};}},
-    superAgentCall:async (path,{value})=>{seen.push(['dsh',path,value]);return {};},
-  };
-  const goalsRoute=routeSlice("if (req.method==='POST' && path==='/super-agent/goals') {","if (req.method==='POST' && path==='/super-agent/goals/status')",{...shared,eventIngest:true});
-  const tasksRoute=routeSlice("if (req.method==='POST' && path==='/super-agent/tasks') {","if (req.method==='POST' && path==='/super-agent/tasks/status')",{...shared,eventIngest:true});
-  for (const [route,kind,routePath] of [[goalsRoute,'goal','/super-agent/goals'],[tasksRoute,'task','/super-agent/tasks']]) {
-    seen.length=0;
-    assert.deepEqual(JSON.parse(JSON.stringify(await route({method:'POST',input:{runtime:'dsh-superagent'}},null,routePath))),{status:409,data:{error:'已切换新链路'}});
-    assert.deepEqual(seen,[],'新链路开启后 DSH 分支停止消费用户输入');
-    seen.length=0;
-    assert.equal(JSON.parse(JSON.stringify(await route({method:'POST',input:{runtime:'kimi-code-swarm',goal:{domain:'health'},snapshot:{},message:'继续',requestId:'r1'}},null,routePath))).status,200);
-    assert.deepEqual(seen.map(([who])=>who),[`kimi-${kind}`],'Kimi 分支不经 DSH 适配器，不受开关影响');
-  }
-  const offGoals=routeSlice("if (req.method==='POST' && path==='/super-agent/goals') {","if (req.method==='POST' && path==='/super-agent/goals/status')",{...shared,eventIngest:false});
-  const offTasks=routeSlice("if (req.method==='POST' && path==='/super-agent/tasks') {","if (req.method==='POST' && path==='/super-agent/tasks/status')",{...shared,eventIngest:false});
-  seen.length=0;
-  assert.equal(JSON.parse(JSON.stringify(await offGoals({method:'POST',input:{runtime:'dsh-superagent',goal:{domain:'health'},snapshot:{},message:'继续',requestId:'r1'}},null,'/super-agent/goals'))).status,200);
-  assert.deepEqual(seen.map(([who])=>who),['dsh'],'off 时旧链路照旧');
-  seen.length=0;
-  assert.equal(JSON.parse(JSON.stringify(await offTasks({method:'POST',input:{runtime:'dsh-superagent',goal:{domain:'health'}}},null,'/super-agent/tasks'))).status,200);
-  assert.deepEqual(seen.map(([who])=>who),['dsh']);
 });

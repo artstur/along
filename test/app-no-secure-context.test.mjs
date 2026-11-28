@@ -10,25 +10,33 @@ async function withoutCrypto(value,run) {
   finally { Object.defineProperty(globalThis,'crypto',{value:original,configurable:true}); }
 }
 
-test('the app still works when crypto.randomUUID is missing, as in a non-secure context',async()=>{
-  const dom=installDomStub({});
-  await withoutCrypto({},async()=>{
-    await import('../web/app.mjs');
-    await dom.click({action:'new-goal'});
-    assert.match(dom.app.innerHTML,/定义我的新目标/,'没有 crypto.randomUUID 也不能建不了新目标');
-    await dom.submit();
-    assert.match(dom.app.innerHTML,/agent-page/,'没有 crypto.randomUUID 也不能发不出消息');
+for (const [label,value] of [['no randomUUID',{}],['no crypto',undefined]]) {
+  test(`event chat can send when the WebView has ${label}`,async()=>{
+    const requests=[];
+    const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify({
+      baseURL:'https://along.example.com',token:'a'.repeat(64),bindingScopeId:'scope',
+    })}});
+    document.visibilityState='visible';
+    window.AlongAgentBridge={request:async ({path,body})=>{
+      if (path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:'u_crypto'};
+      if (path==='/sync') return {items:[]};
+      if (path==='/events') {
+        requests.push(body);
+        return {event_id:body.event_id,status:'accepted'};
+      }
+      throw Error(path);
+    }};
+    await withoutCrypto(value,async()=>{
+      await import(`../web/app.mjs?${encodeURIComponent(label)}`);
+      await new Promise(resolve=>setTimeout(resolve,0));
+      await dom.click({action:'new-goal'});
+      assert.match(dom.app.innerHTML,/id="agent-form"/);
+      await dom.submit();
+      assert.equal(requests.length,1);
+      assert.equal(requests[0].event_type,'along.user_message');
+    });
   });
-});
-
-test('the app still works when the crypto object itself is missing',async()=>{
-  const dom=installDomStub({});
-  await withoutCrypto(undefined,async()=>{
-    await import('../web/app.mjs?no-crypto');
-    await dom.click({action:'new-goal'});
-    assert.match(dom.app.innerHTML,/定义我的新目标/);
-  });
-});
+}
 
 test('the injected iOS bridge script does not touch a bare crypto identifier',()=>{
   const source=readFileSync(new URL('../ios/AlongHealth/Sources/AlongShellView.swift',import.meta.url),'utf8');

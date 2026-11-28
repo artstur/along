@@ -2,25 +2,26 @@
 
 先按目标选择编排，不把不同形态的证书、路径或版本来源混用：
 
-- **Tier 1 兼容路径**：`docker-compose.yml`，事件接入关闭，按[多用户 Runbook §6.4](../docs/cloud-deploy-multi-user.md#64-上线-runbook由用户手动执行)。
-- **Tier 2 事件工作区**：基础 Compose 加 `docker-compose.tier2.yml`，按[开启与回退 §6.5](../docs/cloud-deploy-multi-user.md#tier2-runbook)。固定公网 IPv4 按下文[独立运维步骤](#固定公网-ipv4-直连)。
+- **基础编排**使用 `docker-compose.yml`，启动 Host 和常驻 Along Agent。
+- **独立网络锚点**在基础编排上叠加 `docker-compose.tier2.yml`。固定公网 IPv4 再叠加公网入口，按下文[独立运维步骤](#固定公网-ipv4-直连)。
 - **Linux 实测栈**：`docker-compose.cloud.yml` 是独立三容器编排，不是叠加文件；其端口、宿主 nginx、证书与卷按 [Host 云端部署经验](../docs/host-cloud-deploy.md) 核对。该文件的 `ALONG_SUPERAGENT_SOURCE` 默认取相邻 checkout；复现时显式指定经验证的提交，不把本地 HEAD 当固定版本——钉远端提交要写完整 Git URL（`https://github.com/artstur/along-superagent.git#<40 位 SHA>`），只写裸 SHA 会被 compose 当成相对 `deploy/` 的本地路径（`deploy/<SHA>`，目录不存在），构建直接失败；该变量只固定 Agent 的构建上下文，Along 源码仍取所用的 Along checkout。**这台形态的日常部署走[自动部署](#自动部署每小时检查主干并部署)**：调度在 Multica，机器上只有一次性入口 `sudo systemctl start along-auto-deploy.service`；查当前跑的是哪一版用 `/usr/local/libexec/along/auto-deploy.sh status`，探活用 `verify`，回退用 `rollback`。
 
-## 两个 HTTPS 入口别混用
+## HTTPS 入口
 
 | 入口 | TLS 终结处 | 到 Host 的路径 | 构建输入 |
 | --- | --- | --- | --- |
 | 固定公网 IPv4 直连（Tier 2 + `docker-compose.public-ip.yml`） | nginx edge 终结（Let's Encrypt IP 证书，HTTP-01 签发，`deploy/nginx/https.conf`） | 专用 Unix socket `/run/along-proxy/host.sock`；Host 不发布端口 | 基础编排：远端 pin 的提交 |
 | Linux 实测栈（`docker-compose.cloud.yml` + 宿主 nginx） | 宿主 nginx 终结（Let's Encrypt IP 证书，`deploy/nginx/along-10531.conf` 监听 10531） | `127.0.0.1:4176` → Host 的私 CA 自签叶证书（对内） | 编排文件默认取相邻 checkout；线上那一份由自动部署按双 SHA 干净构建 |
 
+已安装旧自动部署器的主机需要先从本版本执行 `sudo deploy/auto-deploy-install.sh`，并核对本机配置中的 `ALONG_DEPLOY_EXPECT_SECRETS` 已移除旧 runner 约束，再切换到本版本。
+
 ## 文件清单
 
 | 文件 | 内容 |
 | --- | --- |
 | `Dockerfile.host` | Host 镜像包含 Node 22、生成证书所需的 OpenSSL、锁文件锁定的 npm 生产依赖、Host 模块与 web 共享依赖。 |
-| `Dockerfile.agent` | agent 镜像：node:24-bookworm-slim + `@deepseek-ai/dsh@0.2.2-rc.5`（版本写死 pin，engines node>=24.9.0）；携带 `deploy/agent-runner.mjs`（M3）与其 import 的 `web/{super-agent,goal-agent-core,contextual-planning}.mjs`；经 `additional_contexts` 预置 along bundle |
 | `Dockerfile.superagent` | Tier 2 长驻镜像：同一个 node:24 摘要与同一份 dsh 锁文件；携带 **bundle 编译产物** `lib/`（V-1 的 ERR_MODULE_NOT_FOUND 根因就是只配层不装包）；入口 `deploy/superagent-start.sh` |
-| `docker-compose.yml` | 编排：host 443→4176、agent `agent:3088` 仅 compose 内网（不发布端口）、bind 卷 `../../data/host:/data`、compose secrets（runner-token 两服务共用） |
+| `docker-compose.yml` | 编排：host 443→4176、Along Agent 只监听共享网络命名空间内的回环地址。Host 和 Along Agent 读取同一份桥接凭证。 |
 | `docker-compose.public-ip.yml`、`nginx/` | Tier 2 公网 IPv4 入口及 HTTP-01 |
 | `public-ip-certificate.py` | 首次签发、定期续期、nginx 校验证书和失败回退 |
 | `superagent-start.sh` | Tier 2 启动脚本：铺 profile、把 bundle 链进 `profile/node_modules`、绑 `127.0.0.1:3082`、播种设置，然后 exec 常驻 dsh |
@@ -32,9 +33,8 @@
 | `netns-proxy.mjs` | 锚点里的裸 TCP 跳板：`0.0.0.0:3083 → 127.0.0.1:3082`，让宿主够得到绑回环的 DSH 管理面 |
 | `nginx/along-10531.conf` | 云端对外入口：TLS 在宿主 nginx 用 Let's Encrypt IP 证书终结，反代到 Host（对内是私 CA 自签叶证书——`host/tls-material.mjs` 要求根直接签叶，LE 链不满足） |
 | `superagent-profile.patch.yml` | Super Agent profile 的 patch 层**规范副本**：容器启动时复制进 profile 目录，所以「改配置 → 重启 → 生效」不依赖手工编辑状态目录。含 Hy-Memory 接线（`alongMemory`）与 MiniMax 路由 |
-| `../.dockerignore` | 两个主构建上下文都用仓库根目录的白名单，只放行 npm 清单、Host 模块及任务协议、web 模块和 runner 入口。 |
-| `agent-runner.mjs` | 内网 HTTP runner，使用 Along 专用 DSH profile；模块自检 `node --check deploy/agent-runner.mjs` |
-| `agent-dsh/` | dsh 安装清单：`package.json` + `package-lock.json` 锁定 `@deepseek-ai/dsh@0.2.2-rc.5`，镜像内 `npm ci --ignore-scripts` 安装。升级 dsh 版本时在本目录 `npm install --package-lock-only --ignore-scripts` 重新生成 lock 并入库，同时同步 `Dockerfile.agent` 的 pin 与 compose 的 `ALONG_DSH_VERSION` |
+| `../.dockerignore` | 两个主构建上下文都用仓库根目录的白名单，只放行 npm 清单、Host 模块、web 资源与 Along Agent 安装脚本。 |
+| `agent-dsh/` | dsh 安装清单：`package.json` + `package-lock.json` 锁定 `@deepseek-ai/dsh@0.2.2-rc.5`，镜像内 `npm ci --ignore-scripts` 安装。升级 dsh 版本时在本目录 `npm install --package-lock-only --ignore-scripts` 重新生成 lock 并入库，同时同步 `Dockerfile.superagent` 的版本记录 |
 | `auto-deploy.sh` | 部署器：检查 Along 与 Super Agent 的 `main`，有更新就构建并切换，切换后探活失败回退到上一成功版本。调度由 Multica 的每小时 wakeup 驱动，它调起目标机上的一次性入口。见下文[自动部署](#自动部署每小时检查主干并部署) |
 | `auto-deploy-install.sh` | 把部署器装到目标机（脚本进 `/usr/local/libexec/along/`，unit 进 `/etc/systemd/system/`，配置进 `/etc/along-auto-deploy.env`）。**不装定时器**——调度归 Multica |
 | `along-auto-deploy.service` | systemd 单元：一次性部署入口（`sudo systemctl start along-auto-deploy.service`）。**没有 timer**——调度归 Multica |
@@ -44,9 +44,7 @@
 
 ## Tier 2：长驻 Super Agent（§3.5，验证项 V-1）
 
-Tier 1 的 `agent` 服务跑**一次性** headless runner（每个目标聊天请求拉起一个 dsh 进程）。
-Tier 2 增加 `superagent` 服务跑**长驻** DSH profile，承载新链路数据面：
-`/along-source/api/*`、`along.sqlite`、投递泵。两个服务共用同一份 dsh 锁文件，版本不分叉。
+常驻 Along Agent 提供 `/along-source/api/*`，维护业务库并执行投递。
 
 ### 网络
 
@@ -70,7 +68,7 @@ ENOENT 分支），Host 那份就永远对不上，桥接调用全量 401。所�
 
 ### 开启、锚点维护、换证与回退
 
-按 [部署手册 §6.5](../docs/cloud-deploy-multi-user.md#tier2-runbook) 操作。开启时叠加 `docker-compose.tier2.yml`，以 `ALONG_EVENT_INGEST=on` 启用事件链路。维护锚点使用 `deploy/tier2-stack.sh rebuild-anchor`。换叶保留叠加文件，只重建 Host。回退先停 Super Agent 和锚点，再用主 Compose 重建 Host，恢复 `ALONG_EVENT_INGEST=off` 并保留持久卷。
+叠加锚点时使用 `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.tier2.yml --profile tier2 up -d`。维护锚点使用 `deploy/tier2-stack.sh rebuild-anchor`。换叶保留叠加文件，只重建 Host。还原上一版应用使用部署器的 `rollback`。
 
 ### 就绪判定
 
@@ -78,7 +76,7 @@ Host 通过私有回环探测 `/along-source/api/goals/along-status-probe`，带
 
 ### 上游来源是钉死的提交
 
-基础 Compose 中两个镜像的构建输入都取
+基础 Compose 中 Along Agent 镜像的上游输入取
 `${ALONG_SUPERAGENT_SOURCE:-https://github.com/artstur/along-superagent.git#<40 位提交>}`，
 **不指向相邻 checkout 的工作区**：那个 HEAD 是可变的，运维切个分支镜像就跟着变，
 而旧版探针恒答 200，Host 侦测不到装错版本——镜像里若是没有就绪修复的 bundle，
@@ -130,7 +128,7 @@ Super Agent 跑，它会在重启恢复那一步失败并报 `filtered / source_
 
 compose 的 project directory = 本文件所在目录 `deploy/`，因此：
 
-- `../../data/host` → `/opt/along/data/host`（bind 到容器 `/data`）。**卷挂到空目录只会静默落空**：host 以本地单用户模式启动并在日志打通用码；冒烟时必须核对 `/data/users.json` 可见。
+- `../../data/host` → `/opt/along/data/host`（bind 到容器 `/data`）。云端 Host 启动前要求此卷内能读到 `users.json`。
 - `../../secrets/*` → `/opt/along/secrets/*`。file secret 指向不存在的文件是 `docker compose up` 的**硬错误**（不会静默降级）。
 - `additional_contexts: {along: ../../along-superagent}` → 相邻仓库布局 `/opt/along/along-superagent`。注意 compose 对 additional_contexts 的相对路径按 project directory（deploy/）解析，与 volumes/secrets 同基准；手工 `docker build --build-context` 则从 cwd=仓库根解析（写 `../along-superagent`）。
 
@@ -142,8 +140,6 @@ docker compose -f deploy/docker-compose.yml build
 docker compose -f deploy/docker-compose.yml up -d
 ```
 
-手工等价的 agent 构建（cwd=仓库根）：`docker build --build-context along=../along-superagent -f deploy/Dockerfile.agent . -t along-agent:local`——位置参数必须是 `.`（仓库根）。
-
 **不部署远程通知**：先删 `docker-compose.yml` 里 apns-key 的三处引用（host `environment` 的 `ALONG_APNS_KEY_FILE`/`ALONG_APNS_TEAM_ID`/`ALONG_APNS_KEY_ID`、host `secrets` 列表的 `apns-key`、顶层 `secrets.apns-key` 定义），再 `up`；否则 file secret 缺失直接报错。provider 未创建只是远程通知不可用（`host/apns.mjs:8-14`），其余功能不受影响。
 
 ## 冒烟（验收 #5；Runbook §6.4 第 5 步）
@@ -153,49 +149,8 @@ docker compose -f deploy/docker-compose.yml up -d
    - 描述文件与带外核验用 `node tools/ca-profile.mjs profile|verify`（见 [CA 方案](../docs/iphone-ca-profile-design.md) §3.2/§4.1）。根私钥不在这台机器上。
 2. `docker exec along-host sh -c 'ls -l /data/users.json'`：可见（卷没挂错、多用户形态生效）。
 3. 宿主机 `curl -k https://127.0.0.1/health`：200。
-4. `docker exec along-agent node -e "fetch('http://127.0.0.1:3088/health').then(r=>r.json()).then(console.log)"`：返回 ready。
-5. 通过 runner 发送一次无私密内容的任务，并查询该请求直到返回 `done`。此步骤覆盖实际读取模型凭证、启动 DSH 和接收模型结果。
-
-   ```sh
-   docker exec -i along-agent node <<'NODE'
-   const {readFileSync} = require("node:fs");
-   const {randomUUID} = require("node:crypto");
-   const {setTimeout: delay} = require("node:timers/promises");
-   const base = "http://127.0.0.1:3088";
-   const userId = "smoke";
-   const requestId = randomUUID();
-   const headers = {"runner-token": readFileSync(process.env.ALONG_RUNNER_TOKEN_FILE, "utf8").trim()};
-
-   async function readRun(path, options) {
-     const response = await fetch(base + path, {...options, signal: AbortSignal.timeout(15000)});
-     const {run} = await response.json();
-     if (!response.ok || run?.requestId !== requestId) throw Error("Invalid run");
-     return run;
-   }
-
-   async function smoke() {
-     let run = await readRun("/run", {
-       method: "POST",
-       headers: {...headers, "content-type": "application/json"},
-       body: JSON.stringify({
-         userId, requestId, kind: "task",
-         input: {requestId, task: {title: "列出一项简单的晨间整理任务"}}
-       })
-     });
-     const deadline = Date.now() + 31 * 60000;
-     while (run.status === "working" && Date.now() < deadline) {
-       await delay(3000);
-       run = await readRun("/run/" + requestId, {headers: {...headers, "x-along-user": userId}});
-     }
-     if (run.status !== "done" || !run.result?.summary) throw Error("Run did not complete");
-     console.log("DSH smoke passed");
-   }
-   smoke().catch(() => {
-     console.log("DSH smoke failed");
-     process.exitCode = 1;
-   });
-   NODE
-   ```
+4. 用隔离账户完成配对，确认 `POST /connection/status` 返回 `eventProtocol:1` 和该账户的身份。
+5. 通过 App 发一条合成目标消息，确认事件获接收、同步页收到回复和目标快照。重建 Host 后用原配对重查。
 
 日志红线自查（§3.7）：`docker logs` 里不出现请求体、运行内容（用户消息/模型输出）、配对码与凭证；`users.json` 存在时启动横幅不打通用码。
 
@@ -203,8 +158,6 @@ docker compose -f deploy/docker-compose.yml up -d
 
 见 `env.example`（逐项注释）。补充口径：
 
-- `ALONG_EVENT_INGEST=off` 是云端 v1 的预期值：新链路端点 503 属预期不是故障（验收 #10）；`/goal/event` 因镜像无 codex 报「Along 暂时不可用」、Kimi 运行时报「未找到 Kimi Code Web Server token」同为预期（§1）。
-- 云端不配置 `ALONG_CONTEXT_REVIEW_*`、`ALONG_BRIDGE_TOKEN_FILE`、Kimi 相关 env，相关守卫自然跳过（§3.5 开关语义）。
 
 ## V-1 预置（Tier 2 验证项，验收 #9）
 
@@ -219,14 +172,12 @@ docker run --rm --entrypoint sh -w /opt/along-superagent along-agent:local \
 
 ## 凭证红线（AGENTS.md §5）
 
-- 三个 secret 文件 0600：`runner-token`、`model-credentials`、`apns-key.p8`。APNs key 额外要求 prime256v1 且权限严格 0600（`host/apns.mjs:12` 校验，不过则远程通知静默失效并打 warn）。
-- **写入/更新 secret 用安全形态**，杜绝 key 明文进 shell 历史与进程列表：`umask 077` 预设权限、`HISTFILE=/dev/null`（或执行前 `set +o history`）、`install -m 600 /dev/null <目标文件>` 预建空文件、`read -rs` 静默读入后重定向写入。完整命令以 Runbook §6.4 第 3 步为准（`docs/cloud-security-hardening.md` §6 步骤 2）。权限过宽会被 0600 校验拒绝启动（host、runner 均为 fail-closed）。
+- 桥接、模型凭证和可选的 APNs 私钥文件使用 0600。APNs key 额外要求 prime256v1 且权限严格 0600（`host/apns.mjs:12` 校验，不过则远程通知静默失效并打 warn）。
+- **写入/更新 secret 用安全形态**，杜绝 key 明文进 shell 历史与进程列表：`umask 077` 预设权限、`HISTFILE=/dev/null`（或执行前 `set +o history`）、`install -m 600 /dev/null <目标文件>` 预建空文件、`read -rs` 静默读入后重定向写入。完整命令以 Runbook §6.4 第 3 步为准（`docs/cloud-security-hardening.md` §6 步骤 2）。权限过宽时服务拒绝使用该文件。
 - **恢复/搬运 secret 文件后统一 `chmod 600`**：相邻仓库备份脚本只有备份链路、恢复未实现（恢复演练在阶段 E）；手工 `cp`/`mv` 或未来的恢复链路都可能改变权限位，搬运后先核对再启动。
-- `model-credentials` 只填一个 DeepSeek API key，可带结尾换行。runner 启动时读取；更新 secret 后重建 agent 容器。runner 只在启动 DSH 子进程时设置 `DEEPSEEK_API_KEY`。
+- `model-credentials` 只填一个 DeepSeek API key，可带结尾换行。Along Agent 启动时读取。更新后重建 Along Agent 容器。
 - secrets 只经 compose 挂载进容器（`/run/secrets/*`），不进构建上下文（`.dockerignore` 白名单）、不进镜像层（可用 `docker history` 抽查）、不进日志。
-- runner-token 是服务端内部凭证，只在 host↔agent 的 compose 内网请求头里走，绝不下发 iPhone/网页，不写运行结果。
 - 每次 `dsh --profile along-headless` 都从 stdin 读取请求，使用独立的工作目录、`HOME` 和 `DSH_HOME`。该 profile 只加载模型与会话所需的插件，工具注册表为空。容器根文件系统只读，临时目录位于 `/tmp` 的 tmpfs，运行结束后清理。
-- dsh 的 stdout/stderr 就是运行内容：runner 只解析、不落日志（`deploy/agent-runner.mjs` 头注释，§3.7）。
 
 ## 固定公网 IPv4 直连
 

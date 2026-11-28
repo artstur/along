@@ -285,31 +285,17 @@ test('真实 Host：旧绑定升级 + 鉴权门 + 自报身份拒绝 + 归属拒
   assert.deepEqual(ackCall.body,{seqs:[3,4]});
   assert.equal(ackCall.headers['x-along-user'],upgraded.user_id);
 
-  // 情境评估专用凭证：只加在情境 URL 的调用上，且桥接凭证同时在场（回写记录③）。
-  agent.script.set('/along-source/api/goals/along-review-1',()=>({status:200,body:{}}));
-  const review=await phoneCall(host.port,'/super-agent/goals/status',{method:'POST',
-    headers:bearer,body:{runtime:'dsh-superagent',requestId:'along-review-1',contextReview:true}});
-  assert.equal(review.status,200);
-  const reviewCall=agent.calls.find(item=>item.path==='/along-source/api/goals/along-review-1');
-  assert.equal(reviewCall.method,'GET');
-  assert.equal(reviewCall.headers['x-along-bridge-token'],BRIDGE_TOKEN,'情境评估调用同样带桥接凭证');
-  assert.equal(reviewCall.headers['x-along-context-token'],CTX_TOKEN,'专用情境凭证只发本机 DSH');
-
   // Token 只留 Mac：回环头永远是我们配置的桥接凭证；手机收到的每个响应体都不含桥接/情境凭证。
   for (const call of agent.calls) {
     if (call.headers['x-along-bridge-token']!==undefined) {
       assert.equal(call.headers['x-along-bridge-token'],BRIDGE_TOKEN);
     }
   }
-  for (const response of [anonymous,claimedUser,claimedDevice,claimedSync,foreign,conflict,sync,ack,review]) {
+  for (const response of [anonymous,claimedUser,claimedDevice,claimedSync,foreign,conflict,sync,ack]) {
     assert.equal(response.text.includes(BRIDGE_TOKEN)||response.text.includes(CTX_TOKEN),false,
       `手机响应不得含凭证：${response.text.slice(0,120)}`);
   }
 
-  // 路径注入边界：requestId 是手机可控的路径段，必须过校验（防 /along-source 前缀穿越）。
-  const injection=await phoneCall(host.port,'/super-agent/goals/status',{method:'POST',
-    headers:bearer,body:{runtime:'dsh-superagent',requestId:'../pairing'}});
-  assert.equal(injection.status,400);
 });
 
 // 场景二：/pair 生命周期——新配对生成 {hash,user_id,device_id}；换手机（重启后重新 /pair）
@@ -368,43 +354,29 @@ test('真实 Host：/pair 生成绑定，重启后重新配对 user_id 不变、
   assert.equal(rebind.headers['x-along-device'],rebound.device_id);
 });
 
-// 场景三：新旧单消费开关在真实进程里的表现（BC-09-03 的手机侧）：off 新端点 503、旧 DSH 链路照旧
-// 且带桥接凭证；on 新端点生效、旧 /super-Along Agent/tasks 的 DSH 分支 409 且不进回环。
-test('真实 Host：ALONG_EVENT_INGEST off/on 的单消费切换',async t=>{
+test('the real Host accepts events and rejects every retired orchestration route',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'along-pairing-verify-'));
+  const token='e'.repeat(64);
   writeFileSync(join(dir,'pairing.json'),JSON.stringify({
-    hash:sha256hex('e'.repeat(64)),user_id:'u_aaaa1111',device_id:'d_aaaa1111'}),{mode:0o600});
+    hash:sha256hex(token),user_id:'u_aaaa1111',device_id:'d_aaaa1111'}),{mode:0o600});
   writeFileSync(join(dir,'bridge-token'),BRIDGE_TOKEN,{mode:0o600});
-  const phoneToken='e'.repeat(64);
-  const bearer={authorization:`Bearer ${phoneToken}`};
-
-  const agentOff=await stubAlongAgent();
-  agentOff.script.set('/along-source/api/tasks',()=>({status:200,body:{ok:true}}));
-  const hostOff=await spawnHost({dir,agentPort:agentOff.port,eventIngest:false});
-  t.after(async()=>{ await hostOff.stop(); await agentOff.close(); });
-  const eventsOff=await phoneCall(hostOff.port,'/events',{method:'POST',headers:bearer,body:{event_id:'evt-1'}});
-  assert.equal(eventsOff.status,503);
-  assert.match(eventsOff.json.error,/新链路/);
-  assert.equal(agentOff.calls.filter(item=>item.path==='/along-source/api/events').length,0,'off 时 /events 不进回环');
-  const oldLink=await phoneCall(hostOff.port,'/super-agent/tasks',{method:'POST',headers:bearer,
-    body:{runtime:'dsh-superagent',goal:{domain:'custom',title:'x',target:null}}});
-  assert.equal(oldLink.status,200);
-  assert.deepEqual(oldLink.json,{ok:true},'off 时旧 DSH 链路照旧');
-  const oldCall=agentOff.calls.find(item=>item.path==='/along-source/api/tasks');
-  assert.equal(oldCall.method,'POST');
-  assert.equal(oldCall.headers['x-along-bridge-token'],BRIDGE_TOKEN,'旧链路调用同样带桥接凭证');
-  assert.equal(oldCall.headers['x-along-user'],undefined,'旧链路不注入身份头（兼容现状）');
-
-  const agentOn=await stubAlongAgent();
-  const hostOn=await spawnHost({dir,agentPort:agentOn.port,eventIngest:true});
-  t.after(async()=>{ await hostOn.stop(); await agentOn.close(); rmSync(dir,{recursive:true,force:true}); });
-  const tasksOn=await phoneCall(hostOn.port,'/super-agent/tasks',{method:'POST',headers:bearer,
-    body:{runtime:'dsh-superagent',goal:{domain:'custom',title:'x',target:null}}});
-  assert.equal(tasksOn.status,409);
-  assert.deepEqual(tasksOn.json,{error:'已切换新链路'});
-  assert.equal(agentOn.calls.filter(item=>item.path==='/along-source/api/tasks').length,0,'on 时旧 DSH 分支不进回环');
-  agentOn.script.set('/along-source/api/events',()=>({status:200,body:{status:'accepted',event_id:'evt-1',received_seq:1}}));
-  const eventsOn=await phoneCall(hostOn.port,'/events',{method:'POST',headers:bearer,body:{event_id:'evt-1'}});
-  assert.equal(eventsOn.status,200);
-  assert.deepEqual(eventsOn.json,{status:'accepted',event_id:'evt-1',received_seq:1},'on 时新端点生效');
+  const agent=await stubAlongAgent();
+  agent.script.set('/along-source/api/goals/along-status-probe',()=>({status:200,body:{service:'along-source',ready:true}}));
+  agent.script.set('/along-source/api/events',()=>({status:200,body:{status:'accepted',event_id:'evt-1',received_seq:1}}));
+  const host=await spawnHost({dir,agentPort:agent.port,eventIngest:false});
+  t.after(async()=>{await host.stop();await agent.close();rmSync(dir,{recursive:true,force:true});});
+  const post=(path,body)=>phoneCall(host.port,path,{method:'POST',headers:{authorization:`Bearer ${token}`},body});
+  const status=await post('/connection/status',{});
+  assert.equal(status.status,200);
+  assert.deepEqual(status.json,{along:true,ready:true,eventProtocol:1,userId:'u_aaaa1111'});
+  const events=await post('/events',{event_id:'evt-1'});
+  assert.deepEqual(events.json,{status:'accepted',event_id:'evt-1',received_seq:1});
+  const calls=agent.calls.length;
+  for (const path of ['/goal/chat','/goal/event','/super-agent/goals','/super-agent/goals/status',
+    '/super-agent/tasks','/super-agent/tasks/status','/super-agent/daily-delegation']) {
+    for (const runtime of ['dsh-superagent','kimi-code-swarm']) {
+      assert.equal((await post(path,{runtime})).status,404,path);
+    }
+  }
+  assert.equal(agent.calls.length,calls,'removed routes never reach Along Agent');
 });

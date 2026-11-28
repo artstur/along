@@ -86,7 +86,7 @@ async function spawnHost(t,{dir,env={}}={}) {
   const port=await freePort();
   // 云端形态（配置了云端 Runner）必须加载预签发的 CA 叶证书，缺失就在监听前拒启
   // （docs/iphone-ca-profile-design.md §3.1）。这里铺一套隔离测试 CA。
-  const cloudCa=env.ALONG_DSH_RUNNER_URL?provideCloudCa(dir,{host:'along.test.local'}):null;
+  const cloudCa=env.ALONG_TLS_MODE==='ca'?provideCloudCa(dir,{host:'along.test.local'}):null;
   const child=spawn(process.execPath,[HOST_FILE],{env:{
     ...process.env,
     ALONG_AGENT_STATE_DIR:dir,
@@ -225,7 +225,7 @@ test('多用户全链路：CLI 发码、用户表热更新、按来源失败窗�
     assert.deepEqual((await verify(tokenA1)).json,{paired:true},'A 的 token 在 B 配对后仍然有效');
     const stranger=await phoneCall(host.port,'/connection/verify',{method:'POST',headers:{authorization:`Bearer ${'9'.repeat(64)}`}});
     assert.equal(stranger.status,401,'表外 token → 401');
-    assert.deepEqual(stranger.json,{error:'请先配对这台 Mac'},'401 文案不变（§3.2）');
+    assert.deepEqual(stranger.json,{error:'请先配对 Along 服务'},'401 文案不变（§3.2）');
 
     // pairings.json：数组、每用户一条、字段恰为 {hash,user_id,device_id,expiresAt}（G-5）
     const table=readPairingsFile(dir);
@@ -419,7 +419,7 @@ test('云端形态：缺少 users.json 时拒绝启动，运行期也不降级',
   try {
     const runnerToken=join(dir,'runner-token');
     writeFileSync(runnerToken,'c'.repeat(64),{mode:0o600});
-    const runnerEnv={ALONG_DSH_RUNNER_URL:'http://127.0.0.1:3088',ALONG_RUNNER_TOKEN_FILE:runnerToken};
+    const runnerEnv={ALONG_TLS_MODE:'ca'};
     const run=spawnSync(process.execPath,[HOST_FILE],{env:{
       ...process.env,ALONG_AGENT_STATE_DIR:dir,ALONG_AGENT_HOST:'127.0.0.1',
       ALONG_AGENT_PORT:String(await freePort()),...runnerEnv,
@@ -440,7 +440,7 @@ test('云端形态：缺少 users.json 时拒绝启动，运行期也不降级',
     writeUsers(dir,[{userId:USER_A}]);
     const restored=await pair();
     assert.equal(restored.status,200);
-    assert.equal(restored.json.runtime,'dsh-superagent');
+    assert.deepEqual(Object.keys(restored.json),['token']);
     assert.doesNotMatch(host.text(),/一次性配对码/);
   } finally {cleanup();}
 });

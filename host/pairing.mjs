@@ -114,7 +114,7 @@ export function loadPairings(dir) {
   return upgraded;
 }
 
-// 原子写：temp 写 + renameSync 替换（参照 host/daily-action-history.mjs 的手法）。
+// 原子写：temp 写 + renameSync 替换。
 export function savePairings(dir,entries) {
   writeJsonAtomically(join(dir,'pairings.json'),entries);
 }

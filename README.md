@@ -47,7 +47,7 @@ Along 把一个目标拆成三样东西，并让它们保持联动：
 
 阶段 C 已接入健康事件自动跟进：在目标页授权所选 Apple Health 摘要后，iPhone 在前台及系统允许的后台机会自动补传；服务端按目标筛选变化并建立评估工单，经校验调整任务。无须再发聊天，也无采用步骤。原始样本仍留在手机。设计与验收见 [阶段 C](docs/stage-c-tech-design.md)。
 
-Along Host 负责配对与协议代理，Along Agent（基于 DSH Super Agent）保存业务状态并执行编排；iPhone 提供聊天、授权摘要、离线缓存和待同步队列。新事件链路可在 Mac 本机或启用事件接入的云端栈运行。两种形态及验收入口见[架构与开发入口](docs/agent-architecture.md)。
+Along Host 负责配对与协议代理，Along Agent（基于 DSH Super Agent）保存业务状态并执行编排；iPhone 提供聊天、授权摘要、离线缓存和待同步队列。新事件链路可在 Mac 本机或云端栈运行。两种形态及验收入口见[架构与开发入口](docs/agent-architecture.md)。
 
 已确定的交互边界：
 
@@ -60,11 +60,7 @@ Along Host 负责配对与协议代理，Along Agent（基于 DSH Super Agent）
 - **首期按本人自用简化**。不做额外的健康授权撤回及关联历史数据清理流程，系统数据不可用时仍正常处理。
 - **不设应用侧模型用量上限**。不设每日预算或累计调用额度；批量作业、超时和失败重试仍按技术方案运行。
 
-启用事件接入后，App 自动协商使用 Along Agent。旧 Host 保留双运行时和采用相关流程；云端 Tier 1 的 DSH Runner 也能自动应用经校验的目标对话结果，但不提供事件工作区。Linux 云端已记录一轮真实模型建目标与容器重建持久化验证，这不等于个人工作区交接、自然健康补传或通知送达均已验收。
-
 ## 能体验什么
-
-以下演示入口属于旧 Host 兼容路径；新事件链路由 Along Agent 自动维护目标，不显示采用或直接编辑入口。
 
 顶部下拉即可在目标之间切换。一屏只做一件事：看清进度，知道下一步。
 
@@ -72,11 +68,7 @@ Along Host 负责配对与协议代理，Along Agent（基于 DSH Super Agent）
 | --- | --- | --- |
 | **健康** · 本周累计运动 120 分钟 | iPhone App 连接 Apple Health；普通网页可选演示数据 | 按所选摘要计算进度与下一步，连接页可一键选择全部可读指标 |
 | **理财** · 三个月存下 ¥10,000 应急金 | 纯演示：点「体验连接」出现 ¥3,200 余额 | 「模拟 +¥800」后进度与任务文字随之更新 |
-| **＋ 定义新目标** | 你用自然语言描述期限、偏好和约束 | Agent 分析与综合；首次结果完整时自动创建，后续调整通常仍待采用 |
-
-此外还有两处值得一看：
-
-- **动态任务详情**：点任意任务卡片，进入真实的 DSH Super Agent 协作视图，看到 Trigger → Eval → Ticket → Assignment，以及 Main Session、Worker Session、Report 与 Mandate。进度来自 DSH 的持久化状态，不是本地计时器。
+| **＋ 定义新目标** | 你用自然语言描述期限、偏好和约束 | Along Agent 校验后自动更新，后续通过聊天调整 |
 
 > [!NOTE]
 > 上述理财示例仍用演示数据。真实目标中的 OKX 由 iPhone 原生验证只读权限、采集交易账户摘要及有界的近三个月成交、账单，凭证只存本机钥匙串；Host 保存私有规范化明细，计算分币种费用与普通交易收益分量，再通过来源能力交给 Agent 按目标读取。不支持转账或交易。见 [设备采集通用规则](docs/device-data-sources.md)。
@@ -98,17 +90,9 @@ flowchart LR
     H --> A
 ```
 
-以下为旧 Host 兼容路径的具体行为（新事件链路见上文及阶段 B/C）：
-
-- **手机整理观察数据**。Apple Health 提供已选指标的汇总。运动摘要同时保留本周进度、最近两个完整七日的记录总量和最近四周的时段分布。在 iPhone 预览并确认后，睡眠与体重也可比较两个七日。每段都标明有记录的天数。
-- **Agent 判断要不要调整计划**。新观察、目标反馈和到期复查会连同已有任务提交给当前连接的 Agent。Agent 可维持原计划、提出逐项更改，或提出一个需要用户回答的问题。健康计划中的「动态任务 → 补充信息」可直接告诉 Agent 想做什么，包括按近期作息安排一次定时提醒。
-- **每日行动由 DSH 规划**。在健康目标的「补充信息」明确委托每天提醒睡觉和运动后，睡眠卡显示今天的睡前准备提醒和可选的就寝建议，运动卡显示当天建议的分钟及提醒时间。周目标仍保留。点卡片可查看依据和真实工单；“iPhone 已安排”来自 iOS 待发队列。说“停止每日提醒”可以撤回委托。
-- **Agent 输出先校验**。结果先过 `validateGoalReply` 与 `safeAdaptiveLayout`，绑定可信指标后再渲染。首次自定义目标在结果完整时自动创建，已有目标的调整仍有采用流程；新架构将统一为校验后自动生效。
-- **可执行结果会进系统通知**。iPhone 上第一次把目标或动态任务交给 Agent 时请求通知权限；编排完成且结果中确实有“下一步”后才发通知。相同 Request ID 只发一次，点通知回到对应目标或任务。
-
 ## 快速开始
 
-健康情境可用广州样本回放。`node examples/guangzhou-health-replay.mjs` 输出完整合成数据集，加上 `--stage short-sleep` 或 `--stage friday-weekend` 会生成与手机同格式的请求。每个阶段只使用当时已出现的睡眠、运动和外部材料。输出请求不会调用 Agent 或排入通知。
+健康情境可用广州样本回放。`node examples/guangzhou-health-replay.mjs` 输出完整合成数据集，加上 `--stage short-sleep` 或 `--stage friday-weekend` 会输出各阶段的合成观察摘要。每个阶段只使用当时已出现的睡眠、运动和外部材料。脚本只输出本地样本。
 
 ### 只想看看
 
@@ -132,39 +116,6 @@ npm run dev        # http://localhost:4173，仅监听 127.0.0.1
 
 没有打包器：`web/` 就是前端唯一源码，改完刷新即可。
 
-### 连接 Agent
-
-下述为旧 Host 兼容接入；新事件链路使用上面的 `npm run activate`。
-
-「定义新目标」和任务提案需要运行 Along Agent Host。旧 Host 沿用配对或本地保存的运行时，无配置时默认用 Kimi。两种运行时的历史记录相互隔离。
-
-<details open>
-<summary><b>Kimi Swarm</b>：需要 Kimi Code 2.5.0 或更新版本</summary>
-
-```sh
-curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash
-kimi                                  # 输入 /login 完成登录后退出
-kimi web --no-open --port 58627       # 启动本机 Web Server
-npm run agent-host
-```
-
-Agent Host 只从 Mac 本机读取 `~/.kimi-code/server.token`，不会把它发给 iPhone，也不会写进运行结果。Kimi 未登录或 Web Server 未运行时，只有 `Kimi Swarm` 显示不可用，`DSH Agents` 可继续使用。
-
-</details>
-
-<details>
-<summary><b>DSH Agents</b>：需要本机 DSH Super Agent</summary>
-
-先启动 DSH Super Agent（默认 `http://127.0.0.1:3082`）并加载 Along Source，然后：
-
-```sh
-npm run agent-host
-```
-
-Along 本地部署启用 Along Source 并关闭 GitHub Source，不需要 GitHub 账号。另行配置 GitHub 部署时，账号用于分支、提交和 PR 交付，默认不自动合并。
-
-</details>
-
 ### 和 iPhone 配对
 
 打开 iPhone App 的「设置 → Along 服务」，输入云端部署提供的 HTTPS 地址和一次性配对码。首次配对和换服务都走这个入口。已有云端配对随 App 更新继续使用。私有 CA 需要在 iPhone 系统设置中安装并信任其根证书。
@@ -180,20 +131,11 @@ iPhone App 的签名、安装与 HealthKit 读取口径见 [ios/README.md](ios/R
 | `PORT` / `HOST` | `4173` / `127.0.0.1` | `npm run dev` 本地服务 |
 | `ALONG_AGENT_PORT` | `4176` | Agent Host 的 HTTPS 端口 |
 | `ALONG_AGENT_HOST` | `en0` 的 IPv4，取不到时为 `127.0.0.1` | Agent Host 绑定地址 |
-| `ALONG_AGENT_STATE_DIR` | `~/.along/agent-host` | 服务端状态目录（配对绑定、用户表、每日委托、Kimi 运行记录等） |
+| `ALONG_AGENT_STATE_DIR` | `~/.along/agent-host` | 服务端状态目录（配对绑定、用户表、来源和通知状态） |
 | `ALONG_SUPERAGENT_URL` | `http://127.0.0.1:3082` | DSH Super Agent 地址 |
-| `ALONG_EVENT_INGEST` | `off` | `on` 启用新聊天链路；App 自动协商，停止旧 DSH 写入 |
 | `ALONG_BRIDGE_TOKEN_FILE` | 未设置 | Along Agent 的 `alongBridgeTokenFile` 对应文件绝对路径；凭证只在服务端两个进程间传递 |
-| `ALONG_KIMI_CODE_URL` | `http://127.0.0.1:58627` | Kimi Code Web Server 地址 |
-| `ALONG_KIMI_CODE_TOKEN` | 读取 `~/.kimi-code/server.token` | 覆盖 Kimi token |
-| `ALONG_KIMI_CODE_MODEL` | `kimi-code/kimi-for-coding` | Kimi 模型 |
-| `ALONG_KIMI_WORKSPACE` | 当前目录 | Kimi 会话工作目录 |
-| `ALONG_CONTEXT_REVIEW_URL` | 同 DSH 服务地址 | 专用健康情境评估服务 |
-| `ALONG_CONTEXT_REVIEW_TOKEN_FILE` | 未设置 | 本机情境评估服务的凭据文件 |
-| `CODEX_BIN` | `~/.local/bin/codex`，否则 PATH 中的 `codex` | 健康变化任务提案使用的 Codex |
+| `ALONG_TLS_MODE` | `local` | 云端编排设为 `ca`，要求用户表和预签发的 TLS 证书。 |
 | `ALONG_TLS_DAYS` / `ALONG_TLS_CN` | `30` / `Along Local Agent` | 本地自签证书的天数与 CN，只在生成证书时生效。云端形态不再自签：`ALONG_TLS_CN` 是期望的 DNS 主机名，Host 读状态目录里预签发的 CA 叶证书（`tls/current`），缺证或不合规则监听前拒启（[CA 方案](docs/iphone-ca-profile-design.md)） |
-| `ALONG_DSH_RUNNER_URL` | 未设置 | 设置后 DSH 分支走云端 Runner，Host 启动前要求有效的 `users.json`；未设置走 Mac 本地 bridge |
-| `ALONG_RUNNER_TOKEN_FILE` | 未设置 | runner 内网令牌文件；设置了 `ALONG_DSH_RUNNER_URL` 就必须配，缺失拒绝启动 |
 | `ALONG_PAIR_FAIL_LIMIT` | `10` | 公网配对失败窗口上限，按来源（连接 IP）分桶计数。某来源满窗时对该来源停止验码，可将上限调低 |
 
 ## 隐私与安全
@@ -204,10 +146,10 @@ Along 处理的是健康这类敏感数据，所以边界写得很死：
 | --- | --- |
 | 授权的数据范围 | 旧授权限于已选的周运动总时长。确认导入情境评估后，Agent 可收到所选健康类型的汇总、当前计划、观察变化和近期反馈 |
 | 健康数据范围 | 新事件链路在已配对的服务端保存授权摘要，手机保存本地摘要及待同步事件；原始 HealthKit 样本仍留在手机 |
-| 凭证只留服务端 | Kimi、模型、桥接、APNs 凭证只保存在服务端安全存储（Mac 或云主机的卷/secrets/env），绝不发给 iPhone 或网页，也不写进运行结果和日志；配对 token 只在配对响应出现一次，服务端只存哈希 |
+| 凭证只留服务端 | 模型、桥接和 APNs 凭证只保存在服务端安全存储（Mac 或云主机的卷/secrets/env），绝不发给 iPhone 或网页，也不写进运行结果和日志；配对 token 只在配对响应出现一次，服务端只存哈希 |
 | 部署面收敛 | Mac 本地模式默认不发布公网入口。基础云端 Compose 对外只开放 443 一个端口提供 Along 服务；公共 IP 叠加另开放 80 用于 HTTP-01。其他实测入口见[部署说明](deploy/README.md)。云端配对码另有按来源（连接 IP）失败限速 |
 | TLS 信任 | iPhone 使用云端 HTTPS：服务端读预签发的 CA 叶证书；若由 nginx 终止公网 TLS，手机校验 nginx 的证书。iPhone 按系统信任评估校验链/主机名/有效期，公网 IPv4 核对 IP SAN。仅私有 CA 需要安装根描述文件并开启完全信任（[CA 方案](docs/iphone-ca-profile-design.md)） |
-| 通过聊天纠正 | 新事件链路与云端目标聊天的变更经校验后自动生效。Mac 旧兼容链路保留原有采用流程 |
+| 通过聊天纠正 | Along Agent 校验目标变更后自动生效 |
 | 忘记与历史分开 | 新架构中「忘记这件事」撤回对应记忆，不删除历史聊天；旧聊天不能重新激活已撤回的记忆 |
 
 连接凭证的哈希只保存在服务端状态目录的 `pairings.json`（每用户一条；本地模式在 `~/.along/agent-host/` 或 `~/.along/phone-test/host/`，云端在 `/opt/along/data/host`），连接信息同时保存在 iPhone Keychain。
@@ -219,15 +161,13 @@ Along 处理的是健康这类敏感数据，所以边界写得很死：
 ├── web/                                   # 前端唯一源码（保持平铺）
 │   ├── index.html  app.mjs  style.css     # 页面与交互
 │   ├── sw.js  manifest.webmanifest        # 离线缓存与 PWA
-│   ├── health.mjs  loop.mjs               # 目标进度、健康摘要与变化循环
+│   ├── health.mjs                        # 目标进度与健康摘要
 │   ├── workspace.mjs  adaptive-ui.mjs     # 目标空间与自适应布局校验
 │   ├── goal-agent-core.mjs                # Agent 回复解析、路由与校验
-│   └── super-agent.mjs  agent-client.mjs  # 运行时定义与前端 Agent 客户端
+│   └── event-workspace.mjs  agent-client.mjs  # 事件工作区与前端 Agent 客户端
 ├── host/                                  # Mac 和云端共用的服务源码
 │   ├── agent-host.mjs                     # HTTPS Agent Host
-│   ├── kimi-code-agent.mjs  codex-agent.mjs # 各 Agent 运行时适配
-│   ├── server.mjs                         # npm run dev 本地服务
-│   └── schemas/                           # Agent 输出的 JSON Schema
+│   └── server.mjs                         # npm run dev 本地服务
 ├── test/                                  # *.test.mjs，npm run check 自动运行
 ├── tools/                                 # build.mjs 构建脚本
 ├── ios/                                   # iPhone App（HealthKit + WKWebView）
@@ -268,8 +208,8 @@ Host 逐事件保存待发记录。APNs 拒收或短时失败后，已授权 iPh
 
 坦白说，这还是一个 Demo，下面这些是有意为之或尚未完成的：
 
-- **健康更新按授权触发**。锁屏读取、系统唤醒与网络可达仍受环境限制，真机边界见[阶段 C](docs/stage-c-tech-design.md)。旧 Host 的逐目标后台评估是兼容流程。
-- **通知由 iOS 处理**。新事件链路维护已同步任务的本地预约，明确的推荐与任务结果可走配对通知通道；普通进度和 keep 保持安静。APNs 需要对应签名与 Host 配置，预约成功、提供方接单、设备展示与点开应分别验收，详见[新协议通知](#新协议任务通知与到期复查)。旧 Host 仍保留采用后的提醒兼容流程。
+- **健康更新按授权触发**。锁屏读取、系统唤醒与网络可达仍受环境限制，真机边界见[阶段 C](docs/stage-c-tech-design.md)。
+- **通知由 iOS 处理**。新事件链路维护已同步任务的本地预约，明确的推荐与任务结果可走配对通知通道；普通进度和 keep 保持安静。APNs 需要对应签名与 Host 配置，预约成功、提供方接单、设备展示与点开应分别验收，详见[新协议通知](#新协议任务通知与到期复查)。
 - **新一轮 Agent 处理依赖配对 Host 和运行时可达**。本机模式依赖 Mac，云端模式不要求 Mac 在线。断网仍可读已保存内容；事件工作区的待发数据待连接恢复后同步。GitHub Pages 是静态站，不运行 Agent。
 - **OKX 支持 iPhone 只读历史复盘**。其他理财示例仍为演示。原生采集近三个月有界成交与账单，保留完整/截断/不可用覆盖状态；Agent 可读取分币种费用和实际普通交易分量，策略归属与完整收益仍依赖真实成本、规则和数据覆盖。见[历史契约](docs/okx-trade-history.md)。不转账、不交易。
 - **个人团队签名**。Xcode 个人团队的配置文件通常 7 天后到期，需要重新构建安装。
