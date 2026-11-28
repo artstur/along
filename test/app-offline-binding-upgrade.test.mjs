@@ -149,7 +149,7 @@ for(const [label,next] of Object.entries({
 test('explicit re-pairing to another user isolates old goals even if the same origin and token are returned',async()=>{
   let paired=false;
   const original=seed(),dom=await start(original,{native:CURRENT,save:()=>CURRENT,request:async input=>{
-    if(input.path==='/pair'){paired=true;return {token:OLD.token};}
+    if(input.path==='/pair'){paired=true;return {token:OLD.token,eventProtocol:1};}
     if(!paired)throw Error('isolated offline transport');
     if(input.path==='/connection/status')return {along:true,ready:true,eventProtocol:1,userId:'u_new',runtime:'dsh-superagent'};
     if(input.path==='/sync')return {items:[]};

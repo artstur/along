@@ -206,7 +206,7 @@ test('多用户全链路：CLI 发码、用户表热更新、按来源失败窗�
     assert.match(codeA1,/^\d{8}$/);
     const pairA=await pairWith(codeA1);
     assert.equal(pairA.status,200);
-    assert.deepEqual(Object.keys(pairA.json),['token'],'/pair 响应只有配对 token');
+    assert.deepEqual(Object.keys(pairA.json),['token','eventProtocol'],'配对响应只含 token 和协议版本');
     assert.match(pairA.json.token,/^[a-f0-9]{64}$/);
     const tokenA1=pairA.json.token;
     assert.equal(statSync(join(dir,'pairings.json')).mode&0o777,0o600,'pairings.json 0600（§3.3）');
@@ -373,7 +373,7 @@ test('本地形态：通用码成功即作废，公网失败限额不影响本�
     }
     const paired=await phoneCall(host.port,'/pair',{method:'POST',body:{code:universal}});
     assert.equal(paired.status,200,'本地上限仍为五次');
-    assert.deepEqual(Object.keys(paired.json),['token']);
+    assert.deepEqual(Object.keys(paired.json),['token','eventProtocol']);
     const token1=paired.json.token;
     const table1=readPairingsFile(dir);
     assert.equal(table1.length,1,'本地整表一条');
@@ -440,7 +440,7 @@ test('云端形态：缺少 users.json 时拒绝启动，运行期也不降级',
     writeUsers(dir,[{userId:USER_A}]);
     const restored=await pair();
     assert.equal(restored.status,200);
-    assert.deepEqual(Object.keys(restored.json),['token']);
+    assert.deepEqual(Object.keys(restored.json),['token','eventProtocol']);
     assert.doesNotMatch(host.text(),/一次性配对码/);
   } finally {cleanup();}
 });

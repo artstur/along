@@ -65,7 +65,7 @@ test('an asynchronous read failure shows up on the page that is open',async()=>{
 });
 
 test('two Hosts returning the same UID never see each other nickname',async()=>{
-  const bridge=async input=>input.path==='/pair'?{token:'b'.repeat(64)}
+  const bridge=async input=>input.path==='/pair'?{token:'b'.repeat(64),eventProtocol:1}
     :input.path==='/connection/status'?READY:{items:[]};
   const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge});
   await dom.submitForm('nickname-form',{nickname:'OnlyHostA'});
@@ -79,7 +79,7 @@ test('two Hosts returning the same UID never see each other nickname',async()=>{
 
 test('another UID neither sees nor overwrites the nickname, and the old one comes back',async()=>{
   let current=USER_ID;
-  const bridge=async input=>input.path==='/pair'?{token:'c'.repeat(64)}
+  const bridge=async input=>input.path==='/pair'?{token:'c'.repeat(64),eventProtocol:1}
     :input.path==='/connection/status'?{...READY,userId:current}:{items:[]};
   const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge});
   await dom.submitForm('nickname-form',{nickname:'FirstProfile'});
@@ -242,7 +242,7 @@ test('a real Host that pairs but is not ready is reported as paired and unavaila
 // —— 第二轮复验补的五个场景（ats88-reverify-55daf1d.md）——
 
 test('an unsaved nickname draft does not follow a rebind to another Host',async()=>{
-  const bridge=async input=>input.path==='/pair'?{token:'b'.repeat(64)}
+  const bridge=async input=>input.path==='/pair'?{token:'b'.repeat(64),eventProtocol:1}
     :input.path==='/connection/status'?READY:{items:[]};
   const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge});
   await dom.app.dispatch('input',{target:{matches:selector=>selector.includes('nickname'),value:'DraftA'}});
@@ -261,7 +261,7 @@ test('an unsaved nickname draft does not follow a rebind to another Host',async(
 
 test('two connected legacy Hosts that do not return a UID keep separate nicknames',async()=>{
   // 旧协议 Host 的就绪回包带 ready 与 runtime，不带 userId。
-  const legacy=async input=>input.path==='/pair'?{token:'d'.repeat(64)}
+  const legacy=async input=>input.path==='/pair'?{token:'d'.repeat(64),eventProtocol:1}
     :input.path==='/connection/status'?{along:true,ready:true,runtime:'dsh-superagent'}:{items:[]};
   const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge:legacy});
   await dom.submitForm('nickname-form',{nickname:'LegacyA'});
@@ -350,7 +350,7 @@ test('a save while a rebind is in flight does not write the old draft into the n
   let finishStatus;
   const bridge=async input=>{
     if (input.path==='/connection/status'&&input.baseURL===HOST_B) return new Promise(resolve=>{finishStatus=resolve;});
-    return input.path==='/pair'?{token:'b'.repeat(64)}:READY;
+    return input.path==='/pair'?{token:'b'.repeat(64),eventProtocol:1}:READY;
   };
   const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge});
   await dom.submitForm('nickname-form',{nickname:'SavedBeforeSwitch'});
@@ -368,7 +368,7 @@ test('a save while a rebind is in flight does not write the old draft into the n
 
 test('an explicit same-address re-pair with new credentials leaves the new UID independent',async()=>{
   let advertisesUid=false;
-  const transitions=async input=>input.path==='/pair'?{token:'e'.repeat(64)}
+  const transitions=async input=>input.path==='/pair'?{token:'e'.repeat(64),eventProtocol:1}
     :input.path==='/connection/status'?(advertisesUid?READY:{along:true,ready:true,runtime:'dsh-superagent'}):{items:[]};
   const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge:transitions});
   await dom.submitForm('nickname-form',{nickname:'PreviousBinding'});
@@ -410,7 +410,7 @@ test('a late status probe does not override a newer successful retry',async()=>{
 });
 
 test('a nickname saved before the first pairing belongs to the identity once the UID is confirmed',async()=>{
-  const dom=await app({bridge:async input=>input.path==='/pair'?{token:'b'.repeat(64)}:READY});
+  const dom=await app({bridge:async input=>input.path==='/pair'?{token:'b'.repeat(64),eventProtocol:1}:READY});
   await dom.submitForm('nickname-form',{nickname:'FirstPair'});
   assert.equal(JSON.parse(dom.storage.get(PROFILE_KEY)).nicknames['|'],'FirstPair','还没配对时昵称先记在本机桶');
   await dom.submitForm('pair-form',{baseURL:HOST_A,code:'stub'});

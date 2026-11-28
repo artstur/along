@@ -291,7 +291,7 @@ async function handleAlongNewLink(req,res,path) {
 const server=createServer(proxySocket?{}:{key:tlsKey,cert:tlsCert},async(req,res)=>{
   try {
     const path=new URL(req.url,'https://along.local').pathname;
-    if (req.method==='GET' && path==='/health') return respond(res,200,{service:'along-agent-host',ready:true,contextReviewVersion:1});
+    if (req.method==='GET' && path==='/health') return respond(res,200,{service:'along-agent-host',ready:true});
     if (req.method==='POST' && path==='/pair') {
       // Only the nginx/Host Unix socket transport trusts this header. nginx replaces
       // the incoming value with its TCP peer address before forwarding.
@@ -345,7 +345,7 @@ const server=createServer(proxySocket?{}:{key:tlsKey,cert:tlsCert},async(req,res
       ensurePairingRegistered({userId:entry.user_id,deviceId:entry.device_id});
       // 审计（G-15）：成功一行，天然受配对码约束（15 分钟 TTL、管理员发放）。
       if (multiUser) console.log(`配对成功 user=${userId} 来源=${source}（${new Date().toISOString()}）`);
-      return respond(res,200,{token});
+      return respond(res,200,{token,eventProtocol:1});
     }
     // 每请求身份只来自请求自己的 token 在绑定表中的命中。
     const binding=authorized(req);

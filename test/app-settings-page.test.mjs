@@ -42,7 +42,7 @@ async function app({storage={},paired=false,health=null,healthRefresh=null,reque
   globalThis.window.AlongAgentBridge={
     connection:async action=>action==='load'?(paired?{baseURL:HOST,token:'b'.repeat(64),trustPolicy:'system-pki-v1',bindingScopeId:'scope-1'}:null):null,
     request:async input=>{calls.push(input.path);
-      if (input.path==='/pair') return {token:'c'.repeat(64)};
+      if (input.path==='/pair') return {token:'c'.repeat(64),eventProtocol:1};
       if (input.path==='/connection/verify') return {paired:true};
       if (input.path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID};
       return {};},
@@ -116,7 +116,7 @@ test('two Hosts returning the same UID do not see or overwrite each other nickna
 test('another UID on the same Host neither sees nor overwrites the nickname',async()=>{
   let current=UID;
   const dom=await app({paired:true,request:async input=>{
-    if (input.path==='/pair') return {token:'c'.repeat(64)};
+    if (input.path==='/pair') return {token:'c'.repeat(64),eventProtocol:1};
     if (input.path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:current};
     return {};}});
   await dom.click({action:'open-settings'});
@@ -181,7 +181,7 @@ test('a paired user keeps connecting after an upgrade and can retry a broken con
 
 test('pairing that succeeds while the service is unavailable is not reported as connected',async()=>{
   const dom=await app({request:async input=>{
-    if (input.path==='/pair') return {token:'c'.repeat(64)};
+    if (input.path==='/pair') return {token:'c'.repeat(64),eventProtocol:1};
     throw Object.assign(Error('DSH Along Source 未就绪（503）'),{status:503});}});
   await dom.click({action:'open-settings'});
   await dom.submitForm('pair-form',{baseURL:HOST,code:'123456'});

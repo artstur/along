@@ -85,6 +85,29 @@ test('a cloud pair saves the native binding and switches from setup to event cha
   assert.match(dom.app.innerHTML,/id="agent-form"/);
 });
 
+test('re-pairing to a service with the retired protocol preserves the current binding',async()=>{
+  const oldest={baseURL:'https://old.example.com',token:'d'.repeat(64)};
+  const saves=[];
+  const dom=start({[AGENT_KEY]:JSON.stringify(HOST)},async ({path,token})=>{
+    if (path==='/pair') return {token:oldest.token};
+    if (path==='/connection/status') return token===HOST.token?EVENT_STATUS:{ready:true,runtime:'kimi-code-swarm'};
+    if (path==='/sync') return {items:[]};
+    throw Error(path);
+  },async (action,value)=>{
+    if (action==='load') return HOST;
+    saves.push(value);
+    return value;
+  });
+  await import('../web/app.mjs?event-repair-retired-host');
+  await settle();
+  await dom.click({action:'open-settings'});
+  await dom.submitForm('pair-form',{baseURL:oldest.baseURL,code:'12345678'});
+  assert.deepEqual(saves,[]);
+  assert.deepEqual(JSON.parse(dom.storage.get(AGENT_KEY)),HOST);
+  assert.equal(JSON.parse(dom.storage.get(EVENT_KEY)).userId,'u_cloud');
+  assert.match(document.querySelector('#toast').textContent,/Along 服务版本不兼容/);
+});
+
 test('failed re-pairing keeps the original workspace, and an old sync cannot overwrite a successful re-pair',async()=>{
   const next={baseURL:'https://next.example.com',token:'b'.repeat(64),bindingScopeId:'scope-next'};
   let stage='code',finishOldSync;
@@ -94,7 +117,7 @@ test('failed re-pairing keeps the original workspace, and an old sync cannot ove
     switch (input.path) {
       case '/pair':
         if (stage==='code') throw Error('连接码无效');
-        return {token:next.token};
+        return {token:next.token,eventProtocol:1};
       case '/connection/status':
         return {...EVENT_STATUS,userId:input.token===HOST.token?'u_cloud':'u_next'};
       case '/sync':
