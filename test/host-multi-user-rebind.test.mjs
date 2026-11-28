@@ -26,28 +26,14 @@ import * as policyMod from '../web/contextual-planning.mjs';
 // 1. 绑定一致性复查（§3.2「同一用户重新配对会整条替换绑定→旧绑定的在途守卫立即失效；
 //    其他用户的绑定不受影响」）跨 task-notifications / device-source-routes / source-event-bridge 三个守卫实体；
 // 2. 后台泵逐用户：source 事件泵按调用方给定的绑定跑，只处理本用户的 journal 行，不代取他人数据；
-// 3. Kimi 两个用户用同一个 requestId 各得各的会话（实现者只测了 B 查 A 的编号）；
-// 4. /super-agent/goals 的 include（includeEarlierDailyAction）与 remember（normalizeGoalRun 的 pair 参数）
-//    都用请求自身绑定的 token 哈希（验收 #2 只断言了 /super-agent/daily-delegation 查询）；
-// 5. 真实进程重配对全链路：旧 token 401、新 token 接管同一份每用户通知文件、B 完全不受影响。
+
+// 3. 真实进程重配对后旧 token 返回 401，原用户使用新 token，另一用户继续可用。
 
 const USER_A='u_aaaa1111',USER_B='u_bbbb2222';
 const HOST_FILE=fileURLToPath(new URL('../host/agent-host.mjs',import.meta.url));
 const PAIR_CODE_FILE=fileURLToPath(new URL('../host/pair-code.mjs',import.meta.url));
-const HOST_SOURCE=readFileSync(HOST_FILE,'utf8');
 const sha256hex=value=>createHash('sha256').update(value).digest('hex');
 
-// ---- Kimi：两个用户同一个 requestId（§3.2「同一个 requestId 由不同手机发出时互不可见」）-----------
-
-const layout={
-  version:1,title:'日语阅读 60 天',badge:'试运行',summary:'每天用碎片时间阅读。',
-  modules:[{kind:'summary',id:'plan',title:'方案',content:'以读为主。'}],
-  tasks:[{id:'read-10',when:'今天',title:'阅读 10 分钟',detail:'选一段入门材料。',state:'planned'}],questions:[],
-};
-const goalResult={reply:'已拆成一个可持续的 60 天方案。',proposal:{active:true,title:'60 天学会基础日语',target:120,task:'今天阅读 10 分钟',reason:'符合每天 30 分钟的限制'},layout};
-const goalInput={goal:{domain:'health',title:'运动',target:120},snapshot:{},message:'做一个计划',history:[]};
-
-function json(data) { return new Response(JSON.stringify({code:0,msg:'success',data,request_id:'test'}),{status:200,headers:{'content-type':'application/json'}}); }
 test('通知登记：重配对后旧设备的登记与派发立即失效，新设备重写同一份每用户文件，他人文件不动',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'along-rebind-notes-'));
   try {
@@ -211,12 +197,6 @@ test('source 事件泵的一致性复查：重配对整条替换绑定后旧绑�
   assert.equal(sent[0].device,'d_pumpnew2');
   assert.equal(f.journal.outbox(A).length,0,'新绑定接手把待发事件发完');
 });
-
-// ---- /super-agent/goals 的 recipient：include 与 remember 都用请求自身绑定的 token 哈希（§4 M2）------
-
-const goalsSrc=HOST_SOURCE.slice(
-  HOST_SOURCE.indexOf("if (req.method==='POST' && path==='/super-agent/goals') {"),
-  HOST_SOURCE.indexOf("if (req.method==='POST' && path==='/super-agent/goals/status')"));
 
 function freePort() {
   return new Promise(resolve=>{

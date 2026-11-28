@@ -4,8 +4,8 @@ import {spawn, spawnSync} from 'node:child_process';
 import {request as tlsRequest} from 'node:https';
 import {createServer} from 'node:http';
 import net from 'node:net';
-import {createHash, generateKeyPairSync} from 'node:crypto';
-import {mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, chmodSync} from 'node:fs';
+import {generateKeyPairSync} from 'node:crypto';
+import {mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -22,7 +22,6 @@ const USER_A='u_aaaa1111',USER_B='u_bbbb2222';
 const BRIDGE_TOKEN='c'.repeat(64);
 const HOST_FILE=fileURLToPath(new URL('../host/agent-host.mjs',import.meta.url));
 const PAIR_CODE_FILE=fileURLToPath(new URL('../host/pair-code.mjs',import.meta.url));
-const sha256hex=value=>createHash('sha256').update(value).digest('hex');
 
 // ---- 单元切片：Kimi 运行键与通知登记 --------------------------------------------------------------------------------
 
@@ -119,7 +118,6 @@ async function spawnHost(t,{dir,agentPort}) {
     ALONG_APNS_KEY_FILE:apnsKey,
     ALONG_APNS_TEAM_ID:'ABCDEFGHIJ',
     ALONG_APNS_KEY_ID:'1234567890',
-    CODEX_BIN:join(dir,'codex-stub.mjs'),
   },stdio:['ignore','pipe','pipe']});
   const output=[];
   child.stdout.on('data',data=>output.push(String(data)));

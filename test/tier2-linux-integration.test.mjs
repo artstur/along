@@ -48,7 +48,7 @@ const CONTAINER_PREFIX=PROJECT;
 // 而那个用例的容器还在跑着那个标签——它的下一次重建就会拿到别人的镜像。
 const IMAGE_TAG=`${PROJECT}:local`;
 
-// Docker 分配锚点端口，回退时由 Tier 1 Host 接管同一个端口。
+// Docker 分配锚点的隔离回环端口。
 let port;
 
 // Docker 探测 ----------------------------------------------------------
@@ -74,9 +74,6 @@ const SUPER_STATE=join(BASE,'superagent');
 const DSH_HOME=join(BASE,'dsh-home');
 const SECRETS=join(BASE,'secrets');
 const OVERLAY=join(BASE,'compose.test.yml');
-// 回退形态（Tier 1）的叠加文件：Tier 1 的 Host 自己发布端口（不再是锚点发布），
-// 而且它不需要 netns / superagent 两个服务。
-// Tier 2 专用的叠加文件：netns 与 superagent 两个服务（只在 Tier 2 形态存在）。
 const TIER2_OVERLAY=join(BASE,'compose.tier2.yml');
 
 // ---- 栈内调用 --------------------------------------------------------------
@@ -214,14 +211,6 @@ function compose(args,{cwd=DEPLOY_DIR,input,timeout=90_000}={}) {
     {cwd,encoding:'utf8',input,timeout});
   return {status:result.status,stdout:result.stdout??'',stderr:result.stderr??''};
 }
-
-/**
- * Tier 1 形态的 compose 调用（**不叠加** tier2 文件）。
- *
- * 回退就是「去掉 Tier 2 叠加文件」——用 Tier 2 的文件重建出来的不是回退形态：
- * ALONG_EVENT_INGEST 还是 on、443 的发布还在锚点上。
- * 所以回退那一步必须走这个。
- */
 
 /** 直接读栈内业务库（沿用 V-1 的取证口径）。 */
 function readRows(dbPath,sql) {
