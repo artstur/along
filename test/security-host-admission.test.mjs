@@ -133,7 +133,7 @@ function issueCodeViaCli(dir,userId) {
     {env:{...process.env,ALONG_AGENT_STATE_DIR:dir},encoding:'utf8'});
 }
 const pairCode=(host,code)=>phoneCall(host.port,'/pair',{method:'POST',body:{code}});
-const verifyToken=(port,token)=>phoneCall(port,'/connection/verify',{method:'POST',headers:{authorization:`Bearer ${token}`}});
+const verifyToken=(port,token)=>phoneCall(port,'/connection/status',{method:'POST',headers:{authorization:`Bearer ${token}`}});
 
 async function waitFor(predicate,label,timeout=6_000) {
   const deadline=Date.now()+timeout;
@@ -345,7 +345,7 @@ test('验收#4 G-4/G-12/G-15：来源 A 打满 limit 后有效码 403 且未消�
     // 来源 B（如 127.0.0.3）同刻用另一有效码成功
     const ok=await phoneCallFrom(host.port,sourceB,'/pair',{method:'POST',body:{code:codeB}});
     assert.equal(ok.status,200,'来源 B 不受 A 的满窗影响，另一有效码成功');
-    assert.deepEqual((await verifyToken(host.port,ok.json.token)).json,{paired:true});
+    assert.equal((await verifyToken(host.port,ok.json.token)).status,503);
 
     // 成功只清 B 的桶；A 的桶原样
     assert.equal(readCodes(dir).failures[sourceB.ip],undefined,'成功只清 B 自己的桶');
@@ -384,8 +384,8 @@ test('验收#5 G-5：--revoke 后被吊销 token 下一个请求 401（host 不�
     await waitFor(()=>host.text().includes('证书指纹'),'启动横幅');
     const tokenA=(await pairCode(host,issueCodeViaCli(dir,USER_A).stdout.trim())).json.token;
     const tokenB=(await pairCode(host,issueCodeViaCli(dir,USER_B).stdout.trim())).json.token;
-    assert.deepEqual((await verifyToken(host.port,tokenA)).json,{paired:true});
-    assert.deepEqual((await verifyToken(host.port,tokenB)).json,{paired:true});
+    assert.equal((await verifyToken(host.port,tokenA)).status,503);
+    assert.equal((await verifyToken(host.port,tokenB)).status,503);
 
     // 吊销 A：CLI exit 0，绑定条目消失
     const revoked=runPairCli(dir,'--revoke',USER_A);
@@ -397,7 +397,7 @@ test('验收#5 G-5：--revoke 后被吊销 token 下一个请求 401（host 不�
     // 被吊销 token 的下一个请求即 401（同一 host 进程，不重启）
     assert.equal((await verifyToken(host.port,tokenA)).status,401,'被吊销 token → 401');
     assert.deepEqual((await verifyToken(host.port,tokenA)).json,{error:'请先配对 Along 服务'});
-    assert.deepEqual((await verifyToken(host.port,tokenB)).json,{paired:true},'其他用户不受影响');
+    assert.equal((await verifyToken(host.port,tokenB)).status,503,'其他用户不受影响');
 
     // CLI 失败路径：缺参 / 未知用户 → exit 1
     const failuresBefore=readCodes(dir).failures;
@@ -430,7 +430,7 @@ test('验收#6 G-5：过期 token 401；剩余<7 天成功请求续期到 now+30
     await waitFor(()=>host.text().includes('证书指纹'),'启动横幅');
     const startedAt=Date.now();
     const tokenA=(await pairCode(host,issueCodeViaCli(dir,USER_A).stdout.trim())).json.token;
-    assert.deepEqual((await verifyToken(host.port,tokenA)).json,{paired:true});
+    assert.equal((await verifyToken(host.port,tokenA)).status,503);
     // /pair 写入 expiresAt=配对时刻+30 天
     const pairedEntry=readPairingsFile(dir)[0];
     assert.ok(Number.isFinite(pairedEntry.expiresAt)&&pairedEntry.expiresAt>startedAt+BINDING_TTL_MS-120_000
@@ -448,7 +448,7 @@ test('验收#6 G-5：过期 token 401；剩余<7 天成功请求续期到 now+30
     // 剩余 <7 天（BINDING_RENEW_AHEAD_MS）：成功请求续期到 now+30 天（续期为异步写盘，轮询等待）
     const renewAt=Date.now();
     rewrite([{...pairedEntry,expiresAt:renewAt+3*24*60*60_000}]);
-    assert.deepEqual((await verifyToken(host.port,tokenA)).json,{paired:true});
+    assert.equal((await verifyToken(host.port,tokenA)).status,503);
     await waitFor(()=>Number.isFinite(expiresOf())&&expiresOf()>renewAt+BINDING_TTL_MS-5_000,
       '滑动续期把 expiresAt 续到 now+30d',3_000);
     assert.ok(expiresOf()<=renewAt+BINDING_TTL_MS+5_000,'续期目标恰为 now+30 天');
@@ -457,7 +457,7 @@ test('验收#6 G-5：过期 token 401；剩余<7 天成功请求续期到 now+30
     const ample=renewAt+20*24*60*60_000;
     rewrite([{...pairedEntry,expiresAt:ample}]);
     const beforeAmple=readFileSync(file,'utf8');
-    assert.deepEqual((await verifyToken(host.port,tokenA)).json,{paired:true});
+    assert.equal((await verifyToken(host.port,tokenA)).status,503);
     await sleep(400);
     assert.equal(readFileSync(file,'utf8'),beforeAmple,'剩余充足不写盘（无写放大）');
 
@@ -465,13 +465,13 @@ test('验收#6 G-5：过期 token 401；剩余<7 天成功请求续期到 now+30
     const legacy={hash:pairedEntry.hash,user_id:pairedEntry.user_id,device_id:pairedEntry.device_id};
     rewrite([legacy]);
     const beforeLegacy=readFileSync(file,'utf8');
-    assert.deepEqual((await verifyToken(host.port,tokenA)).json,{paired:true},'无 expiresAt 旧条目不过期');
+    assert.equal((await verifyToken(host.port,tokenA)).status,503,'无 expiresAt 旧条目不过期');
     await sleep(400);
     assert.equal(readFileSync(file,'utf8'),beforeLegacy,'grandfathered 条目不被续期改写');
 
     // 重新配对恢复正常路径（供后续断言使用）
     const tokenA2=(await pairCode(host,issueCodeViaCli(dir,USER_A).stdout.trim())).json.token;
-    assert.deepEqual((await verifyToken(host.port,tokenA2)).json,{paired:true});
+    assert.equal((await verifyToken(host.port,tokenA2)).status,503);
   } finally {cleanup();}
 });
 
@@ -500,7 +500,7 @@ test('验收#6 G-5：过期绑定在 source 泵/登记的每用户迭代中被�
     await waitFor(()=>host.text().includes('证书指纹'),'启动横幅');
 
     // 现役 token 通过；过期 token 立即 401
-    assert.deepEqual((await verifyToken(host.port,tokenA)).json,{paired:true});
+    assert.equal((await verifyToken(host.port,tokenA)).status,503);
     assert.equal((await verifyToken(host.port,tokenB)).status,401,'过期绑定 → 401');
 
     // 泵/登记迭代（每 3s 一轮）：现役绑定被注册并泵轮，过期绑定在整个观测窗内零流量
@@ -624,8 +624,8 @@ test('验收#12 G-5/SD-H15：删除 pairings.json 后所有绑定 401、重新�
     await waitFor(()=>host.text().includes('证书指纹'),'启动横幅');
     const tokenA=(await pairCode(host,issueCodeViaCli(dir,USER_A).stdout.trim())).json.token;
     const tokenB=(await pairCode(host,issueCodeViaCli(dir,USER_B).stdout.trim())).json.token;
-    assert.deepEqual((await verifyToken(host.port,tokenA)).json,{paired:true});
-    assert.deepEqual((await verifyToken(host.port,tokenB)).json,{paired:true});
+    assert.equal((await verifyToken(host.port,tokenA)).status,503);
+    assert.equal((await verifyToken(host.port,tokenB)).status,503);
 
     // 误删 pairings.json：文件即唯一事实来源，所有绑定立即丢失（fail-closed，不做内存兜底）
     rmSync(join(dir,'pairings.json'));
@@ -636,9 +636,9 @@ test('验收#12 G-5/SD-H15：删除 pairings.json 后所有绑定 401、重新�
     // 恢复路径=重新发码配对：即恢复
     const tokenA2=(await pairCode(host,issueCodeViaCli(dir,USER_A).stdout.trim())).json.token;
     assert.equal((await verifyToken(host.port,tokenA)).status,401,'旧 token 仍是 401');
-    assert.deepEqual((await verifyToken(host.port,tokenA2)).json,{paired:true},'重新配对即恢复');
+    assert.equal((await verifyToken(host.port,tokenA2)).status,503,'重新配对即恢复');
     const tokenB2=(await pairCode(host,issueCodeViaCli(dir,USER_B).stdout.trim())).json.token;
-    assert.deepEqual((await verifyToken(host.port,tokenB2)).json,{paired:true},'B 重新配对后恢复');
+    assert.equal((await verifyToken(host.port,tokenB2)).status,503,'B 重新配对后恢复');
     assert.equal(readPairingsFile(dir).length,2);
     assert.ok(readPairingsFile(dir).every(item=>Number.isFinite(item.expiresAt)),'重新写入的绑定带 expiresAt');
   } finally {cleanup();}

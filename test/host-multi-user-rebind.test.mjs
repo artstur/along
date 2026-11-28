@@ -106,9 +106,7 @@ test('设备来源连接：按 userId 解析现役绑定，重配对后旧捕获
   const facade=deviceAwareSourceConnection({binding:id=>bindings[id]??null,
     gateway:{hasScope:()=>true,owned:()=>true,
       handle:async args=>{seen.push(args);return {state:'connected'};},
-      sourceSnapshot:async args=>{seen.push(args);return null;}},
-    legacy:{hasSavedSource:()=>{throw Error('有 scope 时 legacy 不应被触达');},
-      sourceSnapshot:async()=>{throw Error('legacy 不应被触达');},handle:async()=>{throw Error('legacy 不应被触达');}}});
+      sourceSnapshot:async args=>{seen.push(args);return null;}}});
   await facade.handle({userId:USER_A,goalId,input:{action:'status'}});
   assert.equal(seen[0].deviceId,'d_rebinda1');
   const captured=seen[0].stillAuthorized;
@@ -328,14 +326,14 @@ test('真实进程：A 重配对整条替换绑定——旧 token 401、新 toke
   // A 重配对：换码换绑定；旧 token 全面失效（authorized 按绑定表查找，替换后未命中）。
   const tokenA2=await pair(USER_A);
   assert.notEqual(tokenA2,tokenA1);
-  const staleVerify=await call(tokenA1,'/connection/verify',{});
+  const staleVerify=await call(tokenA1,'/connection/status',{});
   assert.equal(staleVerify.status,401);
   assert.equal(staleVerify.json.error,'请先配对 Along 服务');
   assert.equal((await call(tokenA1,'/notifications/device',{expectedUserId:USER_A,token:'11'.repeat(16),environment:'development'})).status,401,
     '旧 token 连通知登记也被拒');
   // 新 token 接管；B 完全不受影响。
-  assert.deepEqual((await call(tokenA2,'/connection/verify',{})).json,{paired:true});
-  assert.deepEqual((await call(tokenB,'/connection/verify',{})).json,{paired:true});
+  assert.equal((await call(tokenA2,'/connection/status',{})).status,503);
+  assert.equal((await call(tokenB,'/connection/status',{})).status,503);
   const regA2=await call(tokenA2,'/notifications/device',{expectedUserId:USER_A,token:'ee'.repeat(32),environment:'development'});
   assert.deepEqual(regA2.json,{userId:USER_A,remoteNotifications:true});
   // 绑定表：恰好两条，A 的 device 换新、hash 是新 token 的 SHA-256；B 的 hash/device 原样。

@@ -13,6 +13,8 @@ Along 提供 iPhone、Web 和 Host；相邻 `../along-superagent/` 是 Along Age
 | E：批量作业 | [定时记忆维护](https://github.com/artstur/along-superagent/blob/main/docs/along/008-scheduled-maintenance.md)已接通，可配置 `alongMaintenanceTime`；完整复盘、Skill 自动发布及回退待实现 |
 | 运行拓扑 | 本机用 `npm run activate`。云端见[部署入口](../deploy/README.md)。Host 代理 `/events`、`/sync` 和 `/sync/ack`，Along Agent 是目标、任务和对话的持久写端。 |
 
+App 仅连接声明 `eventProtocol: 1` 的服务。离线工作区校验绑定作用域和 HTTPS origin；同一个 UID 在不同服务地址上的草稿、缓存和待发队列按 origin 隔离。同步始终请求当前对话投影，通知按当前绑定与用户登记。
+
 ## 文档分工
 
 完整导航见[文档索引](README.md)。

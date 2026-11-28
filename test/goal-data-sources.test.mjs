@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {installDomStub} from './dom-stub.mjs';
 import {safeWorkspaceGoal,createEventWorkspace} from '../web/event-workspace.mjs';
 
-const config={userId:'u_sources',baseURL:'https://localhost:4176',fingerprint:'a'.repeat(64),token:'b'.repeat(64)};
+const config={userId:'u_sources',baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
 const source={provider:'okx',status:'recommended',reason:'读取成交与持仓，用于复盘策略 <script>bad()</script>'};
 const snapshot=(id='g_okx',dataSources=[source],domain='custom')=>({
   goal:{id,domain,status:'active',currentRevision:1},

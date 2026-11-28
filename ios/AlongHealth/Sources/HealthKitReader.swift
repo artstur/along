@@ -403,40 +403,15 @@ enum ReaderError: LocalizedError {
         return Set((defaults.stringArray(forKey: "along.health.selectedTypes") ?? []).compactMap(HealthMetric.init(rawValue:)))
     }
     private func connectionHash(_ c: [String: String]) throws -> String {
-        guard let seed = AlongConnectionStore.scopeSeed(c) else { throw AgentBridgeError.invalidConfiguration }
+        guard let seed = c["bindingScopeId"] else { throw AgentBridgeError.invalidConfiguration }
         return SHA256.hash(data: Data(seed.utf8)).map { String(format: "%02x", $0) }.joined()
     }
     private func connection() throws -> ([String: String], String) {
         guard let c = AlongConnectionStore.load() else { throw AgentBridgeError.invalidConfiguration }
         return (c, try connectionHash(c))
     }
-    private func owns(_ state: [String: Any], connection c: [String: String], hash: String) -> Bool {
-        guard let identity = state["binding"] as? String, defaults.string(forKey: enabledKey) == identity else { return false }
-        return identity == hash || installedCloudNotificationScope(state, connection: c) != nil
-    }
-
-    func notificationScope(_ c: [String: String], user: String) -> String? {
-        guard let state = try? load(createDirectory: false), state["user"] as? String == user else { return nil }
-        return installedCloudNotificationScope(state, connection: c)
-    }
-
-    // Existing installs may have an outbox and notification IDs issued before
-    // the current cloud binding. The old journal is read only after Keychain has
-    // switched to its exact target. No prior credential or migration file is loaded.
-    private func installedCloudNotificationScope(_ state: [String: Any], connection c: [String: String]) -> String? {
-        guard let record = state["workspaceHandoff"] as? [String: Any],
-              ["prepared", "committed"].contains(record["phase"] as? String ?? ""),
-              let binding = state["binding"] as? String, let user = state["user"] as? String, !user.isEmpty,
-              record["binding"] as? String == binding, record["userId"] as? String == user,
-              defaults.string(forKey: enabledKey) == binding,
-              c["trustPolicy"] == AlongConnectionStore.systemTrustPolicy, let token = c["token"],
-              let base = c["baseURL"], base == record["targetBaseURL"] as? String,
-              let scope = c["bindingScopeId"], scope == record["targetBindingScopeId"] as? String,
-              let notificationScope = record["notificationScope"] as? String,
-              notificationScope.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil else { return nil }
-        let digest = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
-        guard digest == record["targetCredentialSHA256"] as? String else { return nil }
-        return notificationScope
+    private func owns(_ state: [String: Any], hash: String) -> Bool {
+        state["binding"] as? String == hash && defaults.string(forKey: enabledKey) == hash
     }
 
     private func stateURL(createDirectory: Bool = true) throws -> URL {
@@ -463,19 +438,6 @@ enum ReaderError: LocalizedError {
         input["path"] = path; input["body"] = body
         return try await AlongWebView.Coordinator.agentRequest(input, background: UIApplication.shared.applicationState == .background)
     }
-    // Read-only recovery proof for Build78's origin-less Web event binding. No health
-    // samples, permissions, observers, delivery requests or outbox writes occur here.
-    func cachedWorkspaceBinding(_ c: [String: String]) -> [String: String] {
-        guard UIApplication.shared.isProtectedDataAvailable,
-              let base = c["baseURL"], let token = c["token"], let scope = c["bindingScopeId"],
-              AlongConnectionStore.bindingScopeId(baseURL: base, token: token) == scope,
-              let seed = AlongConnectionStore.scopeSeed(c) else { return [:] }
-        let hash = SHA256.hash(data: Data(seed.utf8)).map { String(format: "%02x", $0) }.joined()
-        guard let state = try? load(createDirectory: false), owns(state, connection: c, hash: hash),
-              let user = state["user"] as? String,
-              user.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"#, options: .regularExpression) != nil else { return [:] }
-        return ["baseURL": base, "bindingScopeId": scope, "userId": user]
-    }
     func configure() async throws -> [String: Any] {
         guard let c = AlongConnectionStore.load() else { throw AgentBridgeError.invalidConfiguration }
         let hash = try connectionHash(c)
@@ -483,7 +445,7 @@ enum ReaderError: LocalizedError {
         guard status["eventProtocol"] as? Int == 1, status["ready"] as? Bool == true,
               let user = status["userId"] as? String, !user.isEmpty, try connection().0 == c else { throw AgentBridgeError.invalidConfiguration }
         var state = try load()
-        if !owns(state, connection: c, hash: hash) || state["user"] as? String != user {
+        if !owns(state, hash: hash) || state["user"] as? String != user {
             // Keep an old outbox on disk for its original identity instead of sending it to the new one.
             if !state.isEmpty {
                 let archived = try stateURL().deletingLastPathComponent().appendingPathComponent("previous-" + UUID().uuidString + ".json")
@@ -525,7 +487,7 @@ enum ReaderError: LocalizedError {
         guard let c = AlongConnectionStore.load() else { return }
         let hash = try connectionHash(c)
         var state = try load()
-        guard owns(state, connection: c, hash: hash), let identity = state["binding"] as? String,
+        guard owns(state, hash: hash), let identity = state["binding"] as? String,
               let user = state["user"] as? String else { return }
         let types = selected
         if !types.isEmpty {
@@ -533,7 +495,7 @@ enum ReaderError: LocalizedError {
             guard types == selected, try connection().0 == c else { return }
             // Re-read after awaiting collection to retain concurrent changes to the queue.
             state = try load()
-            guard owns(state, connection: c, hash: hash), state["binding"] as? String == identity,
+            guard owns(state, hash: hash), state["binding"] as? String == identity,
                   state["user"] as? String == user else { return }
             let summaries = summary.eventSummaries()
             let content = try HealthEventOutbox.content(summaries)
@@ -563,7 +525,7 @@ enum ReaderError: LocalizedError {
             state = try load()
             let (current, currentHash) = try connection()
             if c != current { return }
-            guard owns(state, connection: current, hash: currentHash), state["binding"] as? String == identity,
+            guard owns(state, hash: currentHash), state["binding"] as? String == identity,
                   state["user"] as? String == user,
                   let first = (state["pending"] as? [[String: Any]])?.first,
                   try JSONSerialization.data(withJSONObject: first, options: [.sortedKeys]) == JSONSerialization.data(withJSONObject: event, options: [.sortedKeys])

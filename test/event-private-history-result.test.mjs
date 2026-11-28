@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installDomStub} from './dom-stub.mjs';
-const config={baseURL:'https://localhost:4176',fingerprint:'A'.repeat(64),token:'b'.repeat(64)};
+const config={baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
 const RESULT='已读取合成历史：手续费 -1.25 USDT；策略规则仍待补充。';
 let instance=0;
 async function fixture(patch={},taskPatch={}) {
@@ -9,7 +9,7 @@ async function fixture(patch={},taskPatch={}) {
  Object.assign(goal.tasks[0],taskPatch);
  const message={eventId:event,role:'assistant',goalId:goal.id,taskId:goal.tasks[0].id,text:RESULT,audience:'background',status:'received',notificationEventId:event,notificationRevision:3,resultEvidence:{kind:'research',id:event},...patch};
  const cache={version:1,recommendationsVersion:1,conversationVersion:1,dataSourcesVersion:1,executionVersion:1,taskCapabilityVersion:1,userId:'u_private_detail',cursor:109,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{[message.eventId]:message},drafts:{}};
- const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_private_detail':JSON.stringify(cache)}});const calls=[];
+ const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'u_private_detail',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:u_private_detail':JSON.stringify(cache)}});const calls=[];
  window.AlongAgentBridge={request:async r=>{calls.push(r);if(r.path==='/connection/status')return {along:true,ready:true,eventProtocol:1,userId:cache.userId};if(r.path==='/sync')return {items:[]};if(r.path==='/sync/ack')return {acked:0};throw Error(r.path);},notification:async()=>({})};
  await import('../web/app.mjs?private-history-detail='+ ++instance);await new Promise(r=>setTimeout(r,30));return {dom,calls};
 }

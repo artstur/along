@@ -36,7 +36,7 @@ async function app({connection=null,bridge=null,health=null,source=null}={}) {
   document.documentElement.classList={add(){},remove(){}};
   window.dispatchEvent=event=>{void dom.fireWindow(event.type,event);return true;};
   window.AlongHealthBridge=health;
-  window.AlongAgentBridge={connection:async action=>action==='load'?connection:null,request:bridge,source};
+  window.AlongAgentBridge={connection:async (action,value)=>action==='load'?connection:{...value,bindingScopeId:value.token},request:bridge,source};
   await import(`../web/app.mjs?ats88=${++serial}`);
   await settle();
   await dom.click({action:'open-settings'});
@@ -67,7 +67,7 @@ test('an asynchronous read failure shows up on the page that is open',async()=>{
 test('two Hosts returning the same UID never see each other nickname',async()=>{
   const bridge=async input=>input.path==='/pair'?{token:'b'.repeat(64),eventProtocol:1}
     :input.path==='/connection/status'?READY:{items:[]};
-  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge});
+  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),bindingScopeId:'scope-a'},bridge});
   await dom.submitForm('nickname-form',{nickname:'OnlyHostA'});
   await dom.submitForm('pair-form',{baseURL:HOST_B,code:'stub'});
   assert.doesNotMatch(dom.app.innerHTML,/OnlyHostA/,'Host B 不能看到 Host A 的昵称');
@@ -81,7 +81,7 @@ test('another UID neither sees nor overwrites the nickname, and the old one come
   let current=USER_ID;
   const bridge=async input=>input.path==='/pair'?{token:'c'.repeat(64),eventProtocol:1}
     :input.path==='/connection/status'?{...READY,userId:current}:{items:[]};
-  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge});
+  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),bindingScopeId:'scope-a'},bridge});
   await dom.submitForm('nickname-form',{nickname:'FirstProfile'});
   current='u_87654321';
   await dom.submitForm('pair-form',{baseURL:HOST_A,code:'stub'});
@@ -213,7 +213,7 @@ test('a real Host that pairs but is not ready is reported as paired and unavaila
   const token=JSON.parse(dom.storage.get(AGENT_KEY)).token;
   const authority=JSON.parse(readFileSync(join(state,'pairings.json'),'utf8'))[0];
   assert.equal(authority.hash,createHash('sha256').update(token).digest('hex'),'凭据按既有方式落盘');
-  assert.equal((await tls(port,'/connection/verify',{},token)).status,200,'绑定仍然有效');
+  assert.equal((await tls(port,'/connection/status',{},token)).status,503,'有效凭据已通过鉴权，服务仍未就绪');
   // Agent 就绪后，手动重试即可恢复：复用原凭据，不重新配对。
   ready=true;
   await dom.click({action:'settings-retry-connection'});
@@ -244,7 +244,7 @@ test('a real Host that pairs but is not ready is reported as paired and unavaila
 test('an unsaved nickname draft does not follow a rebind to another Host',async()=>{
   const bridge=async input=>input.path==='/pair'?{token:'b'.repeat(64),eventProtocol:1}
     :input.path==='/connection/status'?READY:{items:[]};
-  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge});
+  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),bindingScopeId:'scope-a'},bridge});
   await dom.app.dispatch('input',{target:{matches:selector=>selector.includes('nickname'),value:'DraftA'}});
   // 同一对身份内的重画不能把草稿抹掉。
   await dom.click({action:'settings-retry-connection'});
@@ -259,23 +259,9 @@ test('an unsaved nickname draft does not follow a rebind to another Host',async(
   assert.equal(stored.nicknames['https://a.example.invalid:443|u_12345678'],undefined,'不能写进原来那台 Host');
 });
 
-test('two connected legacy Hosts that do not return a UID keep separate nicknames',async()=>{
-  // 旧协议 Host 的就绪回包带 ready 与 runtime，不带 userId。
-  const legacy=async input=>input.path==='/pair'?{token:'d'.repeat(64),eventProtocol:1}
-    :input.path==='/connection/status'?{along:true,ready:true,runtime:'dsh-superagent'}:{items:[]};
-  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge:legacy});
-  await dom.submitForm('nickname-form',{nickname:'LegacyA'});
-  await dom.submitForm('pair-form',{baseURL:HOST_B,code:'stub'});
-  assert.doesNotMatch(dom.app.innerHTML,/LegacyA/,'另一台旧协议 Host 不能看到 A 的昵称');
-  await dom.submitForm('nickname-form',{nickname:'LegacyB'});
-  await dom.submitForm('pair-form',{baseURL:HOST_A,code:'stub'});
-  assert.match(dom.app.innerHTML,/LegacyA/,'切回 A 要拿回 A 自己的昵称');
-  assert.doesNotMatch(dom.app.innerHTML,/LegacyB/,'B 的昵称不能跟过来');
-});
-
 test('a cold start whose credential check returns 401 updates the open settings page',async()=>{
   let rejectStatus;
-  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},
+  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),bindingScopeId:'scope-a'},
     bridge:async input=>{
       if (input.path==='/connection/status') return new Promise((_,reject)=>{rejectStatus=()=>reject(Object.assign(Error('请先配对这台 Mac'),{status:401}));});
       return {};}});
@@ -352,7 +338,7 @@ test('a save while a rebind is in flight does not write the old draft into the n
     if (input.path==='/connection/status'&&input.baseURL===HOST_B) return new Promise(resolve=>{finishStatus=resolve;});
     return input.path==='/pair'?{token:'b'.repeat(64),eventProtocol:1}:READY;
   };
-  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge});
+  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),bindingScopeId:'scope-a'},bridge});
   await dom.submitForm('nickname-form',{nickname:'SavedBeforeSwitch'});
   await dom.app.dispatch('input',{target:{matches:()=>true,value:'DraftDuringSwitch'}});
   const pending=dom.submitForm('pair-form',{baseURL:HOST_B,code:'stub'});
@@ -366,34 +352,9 @@ test('a save while a rebind is in flight does not write the old draft into the n
   assert.equal(stored.nicknames['https://a.example.invalid:443|u_12345678'],'SavedBeforeSwitch','原来那对身份不受影响');
 });
 
-test('an explicit same-address re-pair with new credentials leaves the new UID independent',async()=>{
-  let advertisesUid=false;
-  const transitions=async input=>input.path==='/pair'?{token:'e'.repeat(64),eventProtocol:1}
-    :input.path==='/connection/status'?(advertisesUid?READY:{along:true,ready:true,runtime:'dsh-superagent'}):{items:[]};
-  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge:transitions});
-  await dom.submitForm('nickname-form',{nickname:'PreviousBinding'});
-  advertisesUid=true;
-  await dom.submitForm('pair-form',{baseURL:HOST_A,code:'stub'});
-  const stored=JSON.parse(dom.storage.get(PROFILE_KEY));
-  assert.equal(stored.nicknames['https://a.example.invalid:443|u_12345678'],undefined,'换配对码取得的新身份要独立显示');
-  assert.equal(stored.nicknames['https://a.example.invalid:443|'],'PreviousBinding','旧昵称仍留在旧绑定名下');
-});
-
-test('the same binding that starts returning a UID keeps the nickname',async()=>{
-  let advertisesUid=false;
-  const transitions=async input=>input.path==='/connection/status'
-    ?(advertisesUid?READY:{along:true,ready:true,runtime:'dsh-superagent'}):{items:[]};
-  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},bridge:transitions});
-  await dom.submitForm('nickname-form',{nickname:'SameBinding'});
-  advertisesUid=true;
-  await dom.click({action:'settings-retry-connection'});
-  await settle();
-  assert.match(dom.app.innerHTML,/SameBinding/,'同一绑定升级协议时昵称要续用');
-});
-
 test('a late status probe does not override a newer successful retry',async()=>{
   const probes=[];
-  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),fingerprint:'f'.repeat(64)},
+  const dom=await app({connection:{baseURL:HOST_A,token:'a'.repeat(64),bindingScopeId:'scope-a'},
     bridge:async input=>input.path==='/connection/status'
       ?new Promise((resolve,reject)=>{probes.push({resolve,reject});}):{items:[]}});
   await settle();

@@ -47,17 +47,6 @@ test('a restart during the experiment brings the real summary back and keeps the
   assert.equal(saved.snapshot,null);
 });
 
-test('clearing also removes a real proposal even while the demo data is on screen',async()=>{
-  const demoState={...healthkitState,source:'demo',snapshot:{...healthkitState.snapshot,selectedTypes:null}};
-  const ticket={id:'ticket-2',source:'healthkit',trigger:{from:75,to:110},eval:'replan',
-    mandate:'仅提出任务，用户确认后才采用',reason:'本周新增 35 分钟',status:'assigned'};
-  const dom=installDomStub({storage:{[HEALTH_KEY]:JSON.stringify(demoState),[TICKET_KEY]:JSON.stringify(ticket)}});
-  globalThis.window.AlongHealthBridge={clear:()=>Promise.resolve()};
-  await import('../web/app.mjs?clear-health-demo-ticket');
-  await dom.click({action:'clear-health-data'});
-  assert.equal(dom.storage.get(TICKET_KEY),null,'任务票里存着真实分钟数，任何一次清除健康数据都要一起清掉');
-});
-
 test('the demo data can still be left without touching the native bridge',async()=>{
   const demoState={...healthkitState,source:'demo',snapshot:{...healthkitState.snapshot,selectedTypes:null}};
   const dom=installDomStub({storage:{[HEALTH_KEY]:JSON.stringify(demoState)}});
@@ -67,14 +56,4 @@ test('the demo data can still be left without touching the native bridge',async(
   await dom.click({action:'clear-health-data'});
   assert.equal(cleared,0,'演示数据不走原生侧');
   assert.equal(JSON.parse(dom.storage.get(HEALTH_KEY)).source,null);
-});
-
-test('clearing removes the pending proposal that carries real minutes',async()=>{
-  const ticket={id:'ticket-1',source:'healthkit',trigger:{from:45,to:75},eval:'replan',
-    mandate:'仅提出任务，用户确认后才采用',reason:'本周新增 30 分钟，距目标从 75 分钟变为 45 分钟',status:'assigned'};
-  const dom=installDomStub({storage:{[HEALTH_KEY]:JSON.stringify(healthkitState),[TICKET_KEY]:JSON.stringify(ticket)}});
-  globalThis.window.AlongHealthBridge={clear:()=>Promise.resolve()};
-  await import('../web/app.mjs?clear-health-ticket');
-  await dom.click({action:'clear-health-data'});
-  assert.equal(dom.storage.get(TICKET_KEY),null,'待处理任务票里存着真实健身分钟数，要一起清掉');
 });

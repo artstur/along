@@ -6,7 +6,7 @@ import {installDomStub} from './dom-stub.mjs';
 import {createEventWorkspace} from '../web/event-workspace.mjs';
 import {pendingEvents,queueEvent,readEventFailures} from '../web/agent-client.mjs';
 
-const config={userId:'u_complete',baseURL:'https://localhost:4176',fingerprint:'a'.repeat(64),token:'b'.repeat(64)};
+const config={userId:'u_complete',baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
 const GOAL='g_complete';
 const wire=(status='open')=>({goal:{id:GOAL,domain:'custom',status:'active',currentRevision:1},
   revision:{goalId:GOAL,revision:1,title:'睡眠目标',status:'active'},
@@ -257,7 +257,8 @@ async function pageFixture({pending=false,offline=false,refused=false,syncFails=
     taskCapabilityVersion:1,resultPresentationVersion:1,userId:config.userId,cursor:3,
     activeGoalId:GOAL,conversationId:null,goals:{[GOAL]:goal},messages:{},drafts:{}};
   if(completions) saved.completions=completions;
-  const fresh={'along.agent.v1':JSON.stringify({baseURL:config.baseURL,fingerprint:config.fingerprint,token:config.token}),
+  const fresh={'along.agent.v1':JSON.stringify({baseURL:config.baseURL,bindingScopeId:config.bindingScopeId,token:config.token}),
+    'along.event-connection.v1':JSON.stringify({userId:config.userId,bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),
     ['along.event-workspace.v1:'+config.userId]:JSON.stringify(saved)};
   if(pending) fresh['along.events.pending.v1:'+config.userId]=JSON.stringify([
     {event_id:'evt_queued_one',envelope:{event_id:'evt_queued_one',schema_version:'1',event_type:'along.message',kind:'task.completed',
@@ -315,7 +316,7 @@ async function pageFixture({pending=false,offline=false,refused=false,syncFails=
 }
 const sheetClick=dataset=>document.querySelector('#sheet').dispatch('click',{target:{closest:()=>({dataset})}});
 // 重载页面：把本地存储原样带过去，模拟刷新／重新进入。
-const STORAGE_KEYS=['along.agent.v1','along.event-workspace.v1:'+config.userId,
+const STORAGE_KEYS=['along.agent.v1','along.event-connection.v1','along.event-workspace.v1:'+config.userId,
   'along.events.pending.v1:'+config.userId,'along.events.failed.v1:'+config.userId];
 const reloadedStorage=dom=>Object.fromEntries(STORAGE_KEYS.map(key=>[key,dom.storage.get(key)]).filter(([,value])=>value!==null));
 

@@ -321,13 +321,13 @@ test('自动部署器的隔离集成验证', {skip:!ENABLED?'未设置 ALONG_AUT
     // 台账目录对服务账号不可写（root 登记过基线、目录留成 root 所有的典型后果）。
     // 预期：本轮在切换**之前**就失败，容器保持上一版本，台账不变。
     const runningContainers=()=>{
-      const result=spawnSync('docker',['ps','--filter',`label=com.docker.compose.project=${PROJECT}`,'--format','{{.ID}} {{.Names}}'],
+      const result=spawnSync('docker',['ps','--filter',`name=^/${CONTAINER_PREFIX}-(anchor|superagent|host)$`,'--format','{{.ID}} {{.Names}}'],
         {encoding:'utf8',timeout:60_000});
       assert.equal(result.status,0,result.stderr);
       return result.stdout.trim().split('\n').filter(Boolean).sort();
     };
     const before=runningContainers();
-    assert.equal(before.length,3,'隔离栈的三个服务都在运行');
+    assert.equal(new Set(before.map(line=>line.split(' ')[0])).size,3,'隔离栈的三个服务都在运行');
     const versionsDir=join(BASE,'state','versions');
     mkdirSync(versionsDir,{recursive:true});
     const mode=statSync(versionsDir).mode&0o777;

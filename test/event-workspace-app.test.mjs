@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {installDomStub} from './dom-stub.mjs';
 
-const config={baseURL:'https://localhost:4176',fingerprint:'A'.repeat(64),token:'b'.repeat(64)};
+const config={baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
 
 function installEventBridge(state={syncItems:[]}) {
   const requests=[];
@@ -90,7 +90,7 @@ test('task reminder text preserves the Agent timezone, cadence and escaped expla
     {id:'t_off',goalId:'g_plan_ui',status:'open',content:'已退出的提醒',revision:1,reminderPlan:{state:'off',reason:'opt_out'}},
   ]};
   const saved={version:1,userId:'u_app_b',cursor:1,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{},drafts:{}};
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
   installEventBridge();await import(`../web/app.mjs?reminder-timezone=${Date.now()}`);await settle();
   const expected=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Shanghai'}).format(new Date('2099-01-01T17:30:00Z'));
   assert.ok(dom.app.innerHTML.includes(expected));
@@ -109,7 +109,7 @@ test('offline recurring task never labels an elapsed anchor as its next reminder
     {id:'t_elapsed_ui',goalId:'g_elapsed_ui',status:'open',content:'整理物品',revision:1,scheduledAt:'2020-01-01T17:30:00Z',
       reminderPlan:{state:'scheduled',source:'agent',repeat:'daily',timezone:'Asia/Shanghai',explanation:'提前留出准备时间'}}]};
   const saved={version:1,userId:'u_app_b',cursor:1,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{},drafts:{}};
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
   installEventBridge();await import(`../web/app.mjs?elapsed-reminder-review=${Date.now()}`);await settle();
   assert.doesNotMatch(dom.app.innerHTML,/下次 2020/);
   assert.match(dom.app.innerHTML,/每天 .*01:30/);
@@ -212,19 +212,18 @@ test('a system notification opens its bound goal and focuses the exact task befo
   document.getElementById=id=>dom.app.innerHTML.includes('id="'+id+'"')?{focus:()=>focused.push(id),scrollIntoView(){}}:null;
   await import(`../web/app.mjs?event-click=${Date.now()}`);await settle();
   await dom.fireWindow('along-notification-open',{detail:{userId:'u_other',goalId:'goal_two',taskId:'t_goal_two',eventId:'e_one'}});
+  await dom.fireWindow('along-notification-open',{detail:{userId:'u_app_b',goalId:'goal_two',taskId:'t_goal_two',eventId:'e_old'}});
+  assert.match(dom.app.innerHTML,/<h1>goal_one<\/h1>/);
   assert.equal(receipts.length,0);
-  await dom.fireWindow('along-notification-open',{detail:{userId:'u_app_b',goalId:'goal_two',taskId:'t_goal_two',eventId:'e_two'}});
+  await dom.fireWindow('along-notification-open',{detail:{kind:'reminder_due',userId:'u_app_b',goalId:'goal_two',taskId:'t_goal_two',eventId:'e_two'}});
   await settle();assert.match(dom.app.innerHTML,/<h1>测试任务 goal_two<\/h1>/);
   assert.deepEqual(focused,['event-task-t_goal_two']);assert.equal(receipts.at(-1).taskId,'t_goal_two');
 });
 
-function localNoticeSeed() {
-  const localKey='custom:legacy';
-  const layouts={[localKey]:{version:1,title:'本机原目标',summary:'旧记录',modules:[],questions:[],connections:[],
-    tasks:[{id:'task_old',title:'原任务',detail:'原来保存的行动细节',when:'今天',state:'planned'}]}};
-  return {'along.agent.v1':JSON.stringify(config),'along.event-connection.v1':JSON.stringify({userId:'u_app_b',fingerprint:config.fingerprint}),
-    'along.adaptive-layouts.v1':JSON.stringify(layouts),'along.goal-custom.v1':JSON.stringify({[localKey]:{title:'本机原目标'}}),
-    'along.active-goal.v1':localKey};
+function boundSeed() {
+  return {'along.agent.v1':JSON.stringify(config),'along.event-connection.v1':JSON.stringify({
+    userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176',
+  })};
 }
 function savedEventWorkspace() {
   const goal={id:'g_saved',domain:'custom',status:'active',revision:1,title:'已设定的目标',metric:null,context:[],
@@ -234,7 +233,7 @@ function savedEventWorkspace() {
 const healthStateKey='along.health.v1';
 const defaultWorkout={id:'along-health-weekly-workout',type:'workout',target:120};
 test('bound health storage removes only the exact legacy default and keeps imports, observations and offline data',async()=>{
-  const seed=localNoticeSeed(),customWorkout={...defaultWorkout,target:135},annotated={...defaultWorkout,origin:'user'};
+  const seed=boundSeed(),customWorkout={...defaultWorkout,target:135},annotated={...defaultWorkout,origin:'user'};
   const kept=[customWorkout,annotated,{id:'independent',type:'workout',target:120}];
   seed[healthStateKey]=JSON.stringify({version:1,source:'healthkit',snapshot:{steps:10,selectedTypes:['steps']},goals:[defaultWorkout,...kept]});
   seed['along.event-workspace.v1:u_app_b']=savedEventWorkspace();
@@ -256,7 +255,7 @@ test('bound health storage removes only the exact legacy default and keeps impor
   assert.match(again.app.innerHTML,/<h1>已设定的目标<\/h1>/);
 });
 test('bound health storage stays empty on fresh observation and manual import even when pairing is discovered late',async()=>{
-  const seed=localNoticeSeed();delete seed['along.event-connection.v1'];
+  const seed=boundSeed();delete seed['along.event-connection.v1'];
   const dom=installDomStub({storage:seed});document.visibilityState='visible';installEventBridge();
   window.AlongHealthBridge={connect:async()=>({steps:42,selectedTypes:['steps']}),healthEvents:async()=>({enabled:true})};
   await import(`../web/app.mjs?later-bound-health=${Date.now()}`);await settle();
@@ -267,20 +266,8 @@ test('bound health storage stays empty on fresh observation and manual import ev
   await dom.click({action:'event-health-connect'});await settle();
   assert.deepEqual(read().goals,[]);assert.equal(read().snapshot.steps,42);
 });
-test('bound health storage preserves a saved legacy health plan or task matching the default workout target',async()=>{
-  for (const [source,record] of [['along.goal-custom.v1',{health:{task:'已采用的任务'}}],['along.adaptive-layouts.v1',{
-    health:JSON.parse(localNoticeSeed()['along.adaptive-layouts.v1'])['custom:legacy']} ]]) {
-    const seed=localNoticeSeed();seed[source]=JSON.stringify(record);
-    seed[healthStateKey]=JSON.stringify({version:1,source:null,snapshot:null,goals:[defaultWorkout]});
-    const dom=installDomStub({storage:seed});installEventBridge();document.visibilityState='visible';
-    await import(`../web/app.mjs?keep-health-plan=${source}`);await settle();
-    await dom.fireWindow('along-health-update',{detail:{steps:12,selectedTypes:['steps']}});
-    assert.deepEqual(JSON.parse(localStorage.getItem(healthStateKey)).goals,[defaultWorkout]);
-    assert.match(dom.app.innerHTML,/value="local:health"/);
-  }
-});
 test('task reminder plans render source, time, frequency or question and survive an offline restart',async()=>{
-  const seed=localNoticeSeed(),dom=installDomStub({storage:seed}),when='2099-11-23T02:00:00Z';
+  const seed=boundSeed(),dom=installDomStub({storage:seed}),when='2099-11-23T02:00:00Z';
   const timed=(source,repeat,fields={})=>({scheduledAt:when,reminderPlan:{state:'scheduled',source,repeat,explanation:'提前安排准备',...fields}});
   const cases={weekly:timed('agent','weekly',{weekday:1}),daily:timed('agent','daily'),once:timed('agent','once'),
     user:timed('user','once'),question:{reminderPlan:{state:'needs_time',question:'何时提醒你 <准备>？'}},
@@ -307,174 +294,6 @@ test('task reminder plans render source, time, frequency or question and survive
   assert.ok(projections.at(-1).reminders.every(r=>r.scheduledAt===new Date(when).toISOString()));
   const reopened=installDomStub({storage:Object.fromEntries(dom.store)});window.AlongAgentBridge={request:async()=>{throw Error('offline');}};
   await import(`../web/app.mjs?reminder-plan-offline=${Date.now()}`);await settle();await check(reopened);
-});
-test('saved goal inventory excludes source data, demo records, drafts and stale selections after restart',async()=>{
-  const seed=localNoticeSeed(),key='along.event-workspace.v1:u_app_b';
-  seed[key]=savedEventWorkspace();
-  Object.assign(seed,{
-    'along.health.v1':JSON.stringify({version:1,source:'healthkit',goals:[],snapshot:{contextReviewAllowed:true,selectedTypes:[]}}),
-    'along.finance-demo.v1':JSON.stringify({version:1,connected:true,saved:4000,recordCount:1}),
-    'along.active-goal.v1':'finance',
-    'along.goal-conversations.v1':JSON.stringify({health:[{role:'user',text:'尚未设定'}]}),
-  });
-  const before=installDomStub({storage:seed});installEventBridge();
-  await import(`../web/app.mjs?before-removal=${Date.now()}`);await settle();
-  assert.match(before.app.innerHTML,/value="local:custom:legacy"/);
-  const restored=Object.fromEntries(before.store);
-  restored['along.goal-custom.v1']=JSON.stringify({health:{healthTypes:['steps']},finance:{},custom:{title:'  '}});
-  restored['along.adaptive-layouts.v1']='{}';
-  const after=installDomStub({storage:restored});installEventBridge();
-  await import(`../web/app.mjs?removed-records=${Date.now()}`);await settle();
-  assert.doesNotMatch(after.app.innerHTML,/<optgroup label="本机已存目标"|value="local:/);
-  assert.match(after.app.innerHTML,/<h1>已设定的目标<\/h1>/);
-  assert.match(after.app.innerHTML,/已设定的任务/);
-  assert.doesNotMatch(after.app.innerHTML,/Apple Health|event-health-connect/,'独立保存的健康摘要不能把无关联目标变成健康目标');
-  assert.equal(after.storage.get('along.health.v1'),seed['along.health.v1']);
-});
-test('saved goal inventory preserves an accepted task or validated layout even without a goal proposal',async()=>{
-  const seed=localNoticeSeed(),layout=JSON.parse(seed['along.adaptive-layouts.v1'])['custom:legacy'];
-  seed['along.adaptive-layouts.v1']=JSON.stringify({health:layout});
-  seed['along.goal-custom.v1']=JSON.stringify({'custom:taskonly':{task:'已确认的行动',reason:'已保存的详情'},finance:{task:'已确认的演示行动',reason:'已存演示任务详情'}});
-  const dom=installDomStub({storage:seed});installEventBridge();
-  await import(`../web/app.mjs?saved-task-only=${Date.now()}`);await settle();
-  for (const key of ['health','finance','custom:taskonly']) assert.ok(dom.app.innerHTML.includes('value="local:'+key+'"'));
-  await dom.fireWindow('along-notification-open',{detail:{kind:'task',goalKey:'custom:taskonly',taskId:'primary'}});
-  assert.match(dom.app.innerHTML,/<h1>已确认的行动<\/h1>/);
-  assert.match(dom.app.innerHTML,/已保存的详情/);
-  await dom.fireWindow('along-notification-open',{detail:{kind:'task',goalKey:'finance',taskId:'primary'}});
-  assert.match(dom.app.innerHTML,/<h1>已确认的演示行动<\/h1>/);
-  assert.match(dom.app.innerHTML,/已存演示任务详情/);
-});
-test('obsolete legacy notification preserves the visible saved goal and acknowledges only its legacy queue entry',async()=>{
-  const seed=localNoticeSeed();seed['along.event-workspace.v1:u_app_b']=savedEventWorkspace();
-  const dom=installDomStub({storage:seed});installEventBridge();
-  const acks=[];
-  window.AlongAgentBridge.notification=async (name,value)=>{if (name==='legacyNotificationOpened') acks.push(value.id);return {};};
-  await import(`../web/app.mjs?obsolete-notification=${Date.now()}`);await settle();
-  const route={kind:'task',goalKey:'custom:removed',taskId:'old',reminderTitle:'已移除的提醒',legacyOpenId:'queued-first'};
-  await dom.fireWindow('along-notification-open',{detail:route});
-  assert.match(dom.app.innerHTML,/<h1>已设定的目标<\/h1>/);
-  assert.doesNotMatch(dom.app.innerHTML,/local:custom:removed|已移除的提醒/);
-  await dom.app.dispatch('change',{target:{id:'event-goal-select',value:'local:custom:legacy'}});
-  await dom.fireWindow('along-notification-open',{detail:{...route,legacyOpenId:'queued-next'}});
-  assert.match(dom.app.innerHTML,/<h1>本机原目标<\/h1>/);
-  assert.deepEqual(acks,['queued-first','queued-next']);
-  await dom.fireWindow('along-notification-open',{detail:{userId:'wrong',eventId:'e',goalKey:'custom:legacy',legacyOpenId:'unrelated'}});
-  assert.deepEqual(acks,['queued-first','queued-next']);
-});
-test('obsolete legacy notification from the cold queue allows a subsequently discovered real goal to open',async()=>{
-  const seed=localNoticeSeed();
-  delete seed['along.event-connection.v1'];
-  const dom=installDomStub({storage:seed}),acks=[];
-  let connect;
-  const snapshot={goal:{id:'g_real',domain:'custom',status:'active',currentRevision:1},
-    revision:{goalId:'g_real',revision:1,title:'同步的目标',status:'active'},tasks:[]};
-  window.AlongAgentBridge={request:async input=>{
-    if (input.path==='/connection/status') return new Promise(resolve=>{connect=resolve;});
-    if (input.path==='/sync') return {items:input.body.after_seq?[]:[{seq:1,userId:'u_app_b',goalId:'g_real',kind:'goal_updated',payload:{snapshot}}]};
-    return {};
-  },notification:async (name,value)=>{
-    if (name==='pendingLegacyNotification') return {route:{kind:'goal',goalKey:'custom:removed',legacyOpenId:'queued-cold'}};
-    if (name==='legacyNotificationOpened') acks.push(value.id);
-    return {};
-  }};
-  await import(`../web/app.mjs?obsolete-cold=${Date.now()}`);await settle();
-  assert.equal(dom.storage.get('along.active-goal.v1'),'custom:legacy');
-  connect({along:true,ready:true,runtime:'dsh-superagent',eventProtocol:1,userId:'u_app_b'});await settle();
-  await dom.tick(3000);await settle();
-  assert.match(dom.app.innerHTML,/<h1>同步的目标<\/h1>/);
-  assert.doesNotMatch(dom.app.innerHTML,/local:custom:removed/);
-  assert.deepEqual(acks,['queued-cold']);
-});
-test('legacy notification reopens exactly its own saved task offline and returns to the event workspace',async()=>{
-  const seed=localNoticeSeed(),dom=installDomStub({storage:seed});
-  document.visibilityState='visible';
-  const calls=[];window.AlongAgentBridge={request:async input=>{calls.push(input.path);throw Error('offline');}};
-  await import(`../web/app.mjs?legacy-notice=${Date.now()}`);await settle();
-  await dom.fireWindow('along-notification-open',{detail:{kind:'task',goalKey:'custom:legacy',taskId:'task_old',requestId:'old_run'}});
-  assert.match(dom.app.innerHTML,/<h1>原任务<\/h1>/);
-  assert.match(dom.app.innerHTML,/原来保存的行动细节/);
-  assert.doesNotMatch(dom.app.innerHTML,/agent-composer|retry-task/);
-  await dom.click({action:'local-task-back'});assert.match(dom.app.innerHTML,/<h1>本机原目标<\/h1>/);
-  await dom.click({action:'new-goal'});assert.match(dom.app.innerHTML,/agent-composer/);
-  for(const key of ['along.adaptive-layouts.v1','along.goal-custom.v1','along.active-goal.v1'])assert.equal(dom.storage.get(key),seed[key]);
-  assert.ok(!calls.some(p=>p.startsWith('/super-agent')||p==='/events'));
-});
-test('a v1 event connection with only a leaf fingerprint is migrated once to the binding scope and stops using the fingerprint as identity',async()=>{
-  const seed=localNoticeSeed();
-  // 旧记录只有叶指纹（docs/iphone-ca-profile-design.md §2.2 迁移期双读）。
-  assert.deepEqual(JSON.parse(seed['along.event-connection.v1']),{userId:'u_app_b',fingerprint:config.fingerprint});
-  const dom=installDomStub({storage:seed});document.visibilityState='visible';
-  installEventBridge();
-  await import(`../web/app.mjs?event-connection-migrate=${Date.now()}`);await settle();
-  const migrated=JSON.parse(dom.storage.get('along.event-connection.v1'));
-  assert.equal(migrated.userId,'u_app_b');
-  assert.equal(migrated.bindingScopeId,config.token,'迁移后的归属身份是绑定作用域，不是叶指纹');
-  assert.equal(migrated.fingerprint,undefined,'迁移后不再保留叶指纹作为身份');
-  // 迁移只做一次：再次启动读到 v2 记录时不再重写，也不丢用户身份。
-  const before=dom.storage.get('along.event-connection.v1');
-  const again=installDomStub({storage:Object.fromEntries(dom.store)});installEventBridge();
-  await import(`../web/app.mjs?event-connection-migrate-again=${Date.now()}`);await settle();
-  assert.equal(again.storage.get('along.event-connection.v1'),before,'v2 记录不应被反复改写');
-});
-test('a legacy event connection whose fingerprint does not match the current connection is not adopted',async()=>{
-  const seed=localNoticeSeed();
-  seed['along.event-connection.v1']=JSON.stringify({userId:'u_app_b',fingerprint:'Z'.repeat(64)});
-  const dom=installDomStub({storage:seed});document.visibilityState='visible';
-  installEventBridge();
-  await import(`../web/app.mjs?event-connection-mismatch=${Date.now()}`);await settle();
-  const after=JSON.parse(dom.storage.get('along.event-connection.v1'));
-  assert.equal(after.fingerprint,undefined,'指纹对不上的旧记录不得被沿用为归属身份');
-  assert.equal(after.bindingScopeId,config.token,'归属身份必须来自当前连接，而不是旧记录的叶指纹');
-});
-test('an offline stale event connection is not adopted as the current user',async()=>{
-  const seed=localNoticeSeed();
-  seed['along.event-connection.v1']=JSON.stringify({userId:'u_app_b',fingerprint:'Z'.repeat(64)});
-  const dom=installDomStub({storage:seed});document.visibilityState='visible';
-  // 离线：没有 /connection/status 可用来重新确认身份。
-  window.AlongAgentBridge={request:async()=>{throw Error('offline');},notification:async()=>({})};
-  await import(`../web/app.mjs?event-connection-stale-offline=${Date.now()}`);await settle();
-  assert.deepEqual(JSON.parse(dom.storage.get('along.event-connection.v1')),{userId:'u_app_b',fingerprint:'Z'.repeat(64)},
-    '离线且指纹对不上的旧记录既不得被采用，也不得被改写成当前绑定');
-});
-test('already-saved event goals recover on launch without losing access to independent local records',async()=>{
-  const seed=localNoticeSeed(),eventKey='along.event-workspace.v1:u_app_b';
-  seed[eventKey]=JSON.stringify({version:1,userId:'u_app_b',cursor:1,activeGoalId:null,returnGoalId:null,conversationId:null,drafts:{},messages:{},
-    goals:{g_saved:{id:'g_saved',domain:'custom',status:'active',revision:1,title:'服务端已存目标',metric:null,context:[],tasks:[]}}});
-  const dom=installDomStub({storage:seed});installEventBridge();
-  await import(`../web/app.mjs?restore-saved-event=${Date.now()}`);await settle();
-  assert.match(dom.app.innerHTML,/<h1>服务端已存目标<\/h1>/);
-  assert.match(dom.app.innerHTML,/本机原目标/);
-  await dom.fireWindow('along-notification-open',{detail:{kind:'task',goalKey:'custom:legacy',taskId:'old_gone',reminderTitle:'调整前的原提醒'}});
-  assert.match(dom.app.innerHTML,/<h1>本机原目标<\/h1>/);assert.match(dom.app.innerHTML,/调整前的原提醒/);
-  await dom.click({action:'local-exit'});assert.match(dom.app.innerHTML,/<h1>服务端已存目标<\/h1>/);
-});
-test('cold legacy tap survives late pairing and live sync without stealing the view; new selection sees synced tasks',async()=>{
-  const seed=localNoticeSeed();delete seed['along.event-connection.v1'];
-  const dom=installDomStub({storage:seed});document.visibilityState='visible';
-  let connect;const calls=[],ack=[];
-  const snapshot={goal:{id:'legacy',domain:'custom',status:'active',currentRevision:1},revision:{goalId:'legacy',revision:1,title:'同名服务端目标',status:'active'},
-    tasks:[{id:'task_old',goalId:'legacy',status:'open',content:'另一份服务端任务',currentRevision:1}]};
-  window.AlongAgentBridge={
-    request:async input=>{
-      calls.push(input.path);
-      if(input.path==='/connection/status')return new Promise(resolve=>{connect=resolve;});
-      if(input.path==='/sync')return {items:input.body.after_seq?[]:[{seq:1,userId:'u_app_b',goalId:'legacy',kind:'task_updated',payload:{snapshot}}]};
-      return {};
-    },notification:async (name,value)=>{
-      if(name==='pendingLegacyNotification')return {route:{legacyOpenId:'open_old',kind:'task',goalKey:'custom:legacy',taskId:'daily-sleep-day',
-        planTaskId:'task_old',dailyTopic:'sleep',reminderTitle:'已预约的睡前提醒',reminderBody:'未授权睡眠摘要应隐藏'}};
-      if(name==='legacyNotificationOpened')ack.push(value.id);
-      return {};
-    }};
-  await import(`../web/app.mjs?late-local=${Date.now()}`);await settle();
-  connect({along:true,ready:true,runtime:'dsh-superagent',eventProtocol:1,userId:'u_app_b'});await settle();
-  await dom.tick(3000);await settle();assert.match(dom.app.innerHTML,/<h1>原任务<\/h1>/);
-  assert.match(dom.app.innerHTML,/已预约的睡前提醒/);assert.doesNotMatch(dom.app.innerHTML,/另一份服务端任务|未授权睡眠摘要应隐藏/);
-  assert.match(dom.app.innerHTML,/<option value="legacy"/);assert.deepEqual(ack,['open_old']);
-  await dom.app.dispatch('change',{target:{id:'event-goal-select',value:'legacy'}});
-  assert.match(dom.app.innerHTML,/<h1>同名服务端目标<\/h1>/);assert.match(dom.app.innerHTML,/另一份服务端任务/);
-  assert.ok(!calls.some(p=>p==='/events'||p.startsWith('/super-agent')));
 });
 test('initial network sync opens the saved goal; user can intentionally return to an empty new chat through reconnect',async()=>{
   const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
@@ -596,7 +415,7 @@ test('a recommendation is visible in its original goal and its notification open
   const result={eventId:'reply_source_ui',id:'msg_source_ui',role:'assistant',text:'已检索路线',seq:1,goalId:goal.id,taskId:'t_source_ui',
     recommendation:recommendation(),notificationEventId:'reply_source_ui',status:'received'};
   const saved={version:1,userId:'u_app_b',cursor:1,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{[result.eventId]:result},drafts:{}};
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
   const requests=installEventBridge(),receipts=[],scrolled=[];
   window.AlongAgentBridge.notification=async(name,value)=>{if(name==='eventTaskOpened')receipts.push(value);return {};};
   document.getElementById=id=>dom.app.innerHTML.includes('id="'+id+'"')?{focus(){},scrollIntoView:()=>scrolled.push(id)}:null;
@@ -621,7 +440,7 @@ test('visible and resumed recommendation cards re-evaluate expiry even when sync
     r.sources=r.sources.map(s=>({...s,retrievedAt:r.retrievedAt,expiresAt:r.validUntil}));
     const m={eventId:'reply_expiry',taskId:'t_g_expiry',role:'assistant',text:'结果',goalId:goal.id,status:'received',recommendation:r};
     const saved={version:1,userId:'u_app_b',cursor:1,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{[m.eventId]:m},drafts:{'goal:g_expiry':'保留未发送的补充'}};
-    const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+    const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
     document.visibilityState='visible';installEventBridge();
     await import(`../web/app.mjs?recommendation-expiry=${realNow()}`);await settle();await dom.click({action:'event-task-detail',taskId:'t_g_expiry'});assert.match(dom.app.innerHTML,/推荐已就绪/);
     now+=2000;await dom.tick(3000);await settle();assert.match(dom.app.innerHTML,/资料已过期/);
@@ -638,7 +457,7 @@ test('a recommendation notification waits for its own message through offline an
   const goal={id:'g_race',domain:'custom',status:'active',revision:1,title:'原目标',metric:null,context:[],tasks:[
     {id:'t_race',goalId:'g_race',status:'open',content:'原徒步研究任务',revision:1}]};
   const saved={version:1,userId:'u_app_b',cursor:1,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{},drafts:{}};
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
   document.visibilityState='visible';const state={syncItems:[]},requests=installEventBridge(state),receipts=[],scrolled=[];
   window.AlongAgentBridge.notification=async(name,value)=>{if(name==='eventTaskOpened')receipts.push(value);return {};};
   document.getElementById=id=>dom.app.innerHTML.includes('id="'+id+'"')?{focus(){},scrollIntoView:()=>scrolled.push(id)}:null;
@@ -664,7 +483,7 @@ test('a completed research task result opens the matching sourced recommendation
     {id:'t_outing',goalId:'g_research_done',status:'open',content:'周末完成徒步',revision:1}]};
   const result={eventId:'reply_research_done',role:'assistant',text:'研究结果',goalId:goal.id,taskId:'t_research_done',status:'received',recommendation:recommendation(),notificationEventId:'reply_research_done'};
   const saved={version:1,recommendationsVersion:1,userId:'u_app_b',cursor:1,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{[result.eventId]:result},drafts:{}};
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
   installEventBridge();const receipts=[],scrolled=[];
   window.AlongAgentBridge.notification=async(name,value)=>{if(name==='eventTaskOpened')receipts.push(value);return {};};
   document.getElementById=id=>dom.app.innerHTML.includes('id="'+id+'"')?{focus(){},scrollIntoView:()=>scrolled.push(id)}:null;
@@ -685,7 +504,7 @@ test('goal chat contains direct dialogue while background recommendations stay i
   const result={eventId:'background_recommendation',role:'assistant',text:'后台推荐任务完成',goalId:goal.id,taskId:'t_private_chat',
     audience:'background',recommendation:recommendation(),notificationEventId:'background_recommendation',status:'received'};
   const saved={version:1,conversationVersion:1,recommendationsVersion:1,userId:'u_app_b',cursor:4,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:Object.fromEntries([direct,answer,internal,result].map(m=>[m.eventId,m])),drafts:{}};
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
   installEventBridge();const receipts=[],scrolled=[];
   window.AlongAgentBridge.notification=async(name,value)=>{if(name==='eventTaskOpened')receipts.push(value);return {};};
   document.getElementById=id=>dom.app.innerHTML.includes('id="'+id+'"')?{focus(){},scrollIntoView:()=>scrolled.push(id)}:null;
@@ -707,7 +526,7 @@ test('leaving an opened notification lets the goal show a newer background recom
   const r=recommendation();r.title='旧方案';
   const m={eventId:'reply_old',taskId:'t_g_focus',role:'assistant',text:'旧结果',goalId:goal.id,audience:'background',status:'received',recommendation:r,notificationEventId:'reply_old'};
   const saved={version:1,conversationVersion:1,recommendationsVersion:1,userId:'u_app_b',cursor:1,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{reply_old:m},drafts:{}};
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
   document.visibilityState='visible';const state={syncItems:[]};installEventBridge(state);
   window.AlongAgentBridge.notification=async()=>({});
   document.getElementById=id=>dom.app.innerHTML.includes('id="'+id+'"')?{focus(){},scrollIntoView(){}}:null;
@@ -733,7 +552,7 @@ test('weather then access expiry updates offline cards independently and retains
     r.sources=r.sources.map(s=>({...s,retrievedAt:r.retrievedAt,expiresAt:new Date(now+(s.id==='source_weather'?1000:5000)).toISOString()}));
     const m={eventId:'reply_weather',taskId:'t_g_weather',role:'assistant',text:'结果',goalId:goal.id,status:'received',recommendation:r};
     const saved={version:1,userId:'u_app_b',cursor:1,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{[m.eventId]:m},drafts:{'goal:g_weather':'保留我的路线偏好'}};
-    const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+    const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
     document.visibilityState='visible';installEventBridge();
     await import(`../web/app.mjs?weather-expiry=${realNow()}`);await settle();await dom.click({action:'event-task-detail',taskId:'t_g_weather'});
     assert.match(dom.app.innerHTML,/推荐已就绪/);
@@ -759,7 +578,7 @@ test('a quiet Agent time task shows execution arrangement rather than claiming a
       reminderPlan:{state:'needs_time',question:'哪一段时间适合执行？'}},
   ]};
   const saved={version:1,userId:'u_app_b',cursor:1,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{},drafts:{}};
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
   installEventBridge();await import(`../web/app.mjs?execution-arrangement=${Date.now()}`);await settle();
   await dom.click({action:'event-task-detail',taskId:'t_execute_ui'});
   assert.match(dom.app.innerHTML,/执行安排 · 下次/);
@@ -874,7 +693,8 @@ test('switching goals keeps the request, the original message and the waiting ro
   const saved={version:1,userId:'u_app_b',cursor:0,activeGoalId:goalA.id,conversationId:null,returnGoalId:goalA.id,
     goals:{[goalA.id]:goalA,[goalB.id]:goalB},messages:{},drafts:{}};
   const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),
-    'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+      'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),
+      'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
   document.visibilityState='visible';
   const bridge={syncItems:[]};
   const requests=installEventBridge(bridge);

@@ -238,14 +238,14 @@ test('配对身份幂等注册：启动/首次调用都会把 {user_id,device_id
   const outcome=await retry.run('/sync',{after_seq:2,limit:10});
   assert.deepEqual(outcome,{status:200,data:{items:[]}});
   assert.equal(retry.calls.filter(item=>item.path.includes('/pairing')).length,2,'失败后下一次新端点调用会再试一次');
-  assert.equal(retry.calls.at(-1).path,'/along-source/api/sync?user_id=u_aaaa1111&after_seq=2&limit=10');
+  assert.equal(retry.calls.at(-1).path,'/along-source/api/sync?user_id=u_aaaa1111&after_seq=2&limit=10&conversation_version=1');
   assert.equal(retry.calls.at(-1).options.method,'GET');
 });
 
 test('/sync 与 /sync/ack 把绑定身份带进回环调用，ack 序号非法按 400 拒绝',async()=>{
   const link=newLinkContext({env:{ALONG_EVENT_INGEST:'on'}});
   await link.run('/sync',{});
-  assert.equal(link.calls.at(-1).path,'/along-source/api/sync?user_id=u_aaaa1111&after_seq=0&limit=50','缺省游标走 0/50');
+  assert.equal(link.calls.at(-1).path,'/along-source/api/sync?user_id=u_aaaa1111&after_seq=0&limit=50&conversation_version=1','缺省游标走 0/50');
   await assert.rejects(()=>link.run('/sync/ack',{seqs:[1,'x']}),/同步确认序号无效/);
   await assert.rejects(()=>link.run('/sync/ack',{seqs:[]}),/同步确认序号无效/);
   await link.run('/sync/ack',{seqs:[3,4]});
@@ -253,7 +253,6 @@ test('/sync 与 /sync/ack 把绑定身份带进回环调用，ack 序号非法�
     options:{value:{seqs:[3,4]},identity:{userId:USER_A,deviceId:DEVICE_A}}});
 });
 
-// 旧 pairing.json 的幂等升级测试随 M1 迁到 test/host-multi-user-pairing.test.mjs：
 // 配对逻辑收敛进 host/pairing.mjs 后可直接 import 断言，不再需要 VM 源码切片。
 
 test('新链路路由行必须 await：未 await 的异步处理函数会把设计内错误变成未处理拒绝、打崩进程',()=>{

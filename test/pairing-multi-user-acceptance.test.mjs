@@ -196,7 +196,7 @@ test('多用户全链路：CLI 发码、用户表热更新、按来源失败窗�
     await waitFor(()=>host.text().includes('证书指纹'),'启动横幅');
     assert.equal(host.pairingCode(),null,'users.json 存在 → 不生成、不打印通用码（§3.2/§3.7）');
     assert.equal(existsSync(join(dir,'pairings.json')),false,'空绑定表不落盘');
-    const verifyOn=port=>token=>phoneCall(port,'/connection/verify',{method:'POST',headers:{authorization:`Bearer ${token}`}});
+    const verifyOn=port=>token=>phoneCall(port,'/connection/status',{method:'POST',headers:{authorization:`Bearer ${token}`}});
     const verify=verifyOn(host.port);
     const pairWith=code=>phoneCall(host.port,'/pair',{method:'POST',body:{code}});
     const startedAt=Date.now();
@@ -220,10 +220,10 @@ test('多用户全链路：CLI 发码、用户表热更新、按来源失败窗�
     const tokenB1=pairB.json.token;
 
     // 验收 #1 核心：两个 token **同时**通过 authorized()（交替验证）
-    assert.deepEqual((await verify(tokenA1)).json,{paired:true});
-    assert.deepEqual((await verify(tokenB1)).json,{paired:true});
-    assert.deepEqual((await verify(tokenA1)).json,{paired:true},'A 的 token 在 B 配对后仍然有效');
-    const stranger=await phoneCall(host.port,'/connection/verify',{method:'POST',headers:{authorization:`Bearer ${'9'.repeat(64)}`}});
+    assert.equal((await verify(tokenA1)).status,503);
+    assert.equal((await verify(tokenB1)).status,503);
+    assert.equal((await verify(tokenA1)).status,503,'A 的 token 在 B 配对后仍然有效');
+    const stranger=await phoneCall(host.port,'/connection/status',{method:'POST',headers:{authorization:`Bearer ${'9'.repeat(64)}`}});
     assert.equal(stranger.status,401,'表外 token → 401');
     assert.deepEqual(stranger.json,{error:'请先配对 Along 服务'},'401 文案不变（§3.2）');
 
@@ -289,7 +289,7 @@ test('多用户全链路：CLI 发码、用户表热更新、按来源失败窗�
 
     // B 重配对只覆盖 B：旧 B token 失效，A 不受影响
     assert.equal((await verify(tokenB1)).status,401,'B 的旧 token 立即失效');
-    assert.deepEqual((await verify(tokenA1)).json,{paired:true},'A 的绑定不受 B 重配对影响');
+    assert.equal((await verify(tokenA1)).status,503,'A 的绑定不受 B 重配对影响');
     assert.equal(pairingEntry(dir,USER_B).hash,sha256hex(tokenB2));
 
     // A 再配对只覆盖 A（验收 #1：A 再配对只覆盖 A 的绑定，B 不受影响）
@@ -303,7 +303,7 @@ test('多用户全链路：CLI 发码、用户表热更新、按来源失败窗�
     assert.notEqual(pairingEntry(dir,USER_A).device_id,pairingEntry(dir,USER_B).device_id,'device_id 各自独立');
     assert.equal(pairingEntry(dir,USER_B).hash,sha256hex(tokenB2),'B 的绑定不受影响');
     assert.equal((await verify(tokenA1)).status,401,'A 的旧 token 立即失效');
-    assert.deepEqual((await verify(tokenB2)).json,{paired:true});
+    assert.equal((await verify(tokenB2)).status,503);
 
     // 公网窗口使用更严的环境变量限额（3）：窗口满后有效码被拒且不消费；发码不清窗；回拨失败桶=自然恢复。
     const codeB3=issueCodeViaCli(dir,USER_B).stdout.trim();
@@ -330,7 +330,7 @@ test('多用户全链路：CLI 发码、用户表热更新、按来源失败窗�
     assert.equal(rescued.status,200,'窗口过期自然恢复后原来的有效码仍可配对');
     const tokenB3=rescued.json.token;
     assert.deepEqual(readCodes(dir).failures,{},'成功只清本来源桶');
-    assert.deepEqual((await verify(tokenB3)).json,{paired:true});
+    assert.equal((await verify(tokenB3)).status,503);
 
     // 单次有效（E2E）：刚消费过的码再提交 → 403
     assert.equal((await pairWith(codeA2)).status,403,'已消费的码不能再用');
@@ -349,8 +349,8 @@ test('多用户全链路：CLI 发码、用户表热更新、按来源失败窗�
     await waitFor(()=>second.text().includes('证书指纹'),'第二次启动横幅');
     assert.equal(second.pairingCode(),null,'重启后 users.json 仍在场 → 仍无通用码');
     const verify2=verifyOn(second.port);
-    assert.deepEqual((await verify2(tokenA2)).json,{paired:true},'重启后 A 的 token 仍有效');
-    assert.deepEqual((await verify2(tokenB3)).json,{paired:true},'重启后 B 的 token 仍有效');
+    assert.equal((await verify2(tokenA2)).status,503,'重启后 A 的 token 仍有效');
+    assert.equal((await verify2(tokenB3)).status,503,'重启后 B 的 token 仍有效');
     assert.equal(readPairingsFile(dir).length,2,'重启不丢绑定');
   } finally {cleanup();}
 });
@@ -384,7 +384,7 @@ test('本地形态：通用码成功即作废，公网失败限额不影响本�
     const repaired=await phoneCall(host.port,'/pair',{method:'POST',body:{code:universal}});
     assert.equal(repaired.status,403,'成功后不能再用同一启动码配对');
     assert.deepEqual(readPairingsFile(dir),table1,'拒绝不改变已持久化的绑定');
-    assert.deepEqual((await phoneCall(host.port,'/connection/verify',{method:'POST',headers:{authorization:`Bearer ${token1}`}})).json,{paired:true});
+    assert.equal((await phoneCall(host.port,'/connection/status',{method:'POST',headers:{authorization:`Bearer ${token1}`}})).status,503);
     assert.equal(existsSync(join(dir,'pairing-codes.json')),false,'本地码不写公网失败窗口');
   } finally {cleanup();}
 });
@@ -405,7 +405,7 @@ test('本地形态：保存新绑定失败时答复 503，绑定表不可读按 
     assert.equal(failed.json.token,undefined);
     // G-5/SD-H15 新语义：绑定表每请求纯读 fail-closed——文件不可读时现有 token 也按未命中 401
     //（不做内存兜底，防吊销/过期失效），重新可写后重试即恢复。
-    assert.equal((await phoneCall(host.port,'/connection/verify',{method:'POST',headers:{authorization:`Bearer ${token}`}})).status,401,
+    assert.equal((await phoneCall(host.port,'/connection/status',{method:'POST',headers:{authorization:`Bearer ${token}`}})).status,401,
       'pairings.json 不可读 → fail-closed：现有 token 也 401（不做内存兜底）');
     rmSync(file,{recursive:true});
     const retried=await phoneCall(host.port,'/pair',{method:'POST',body:{code}});

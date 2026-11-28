@@ -23,7 +23,7 @@ test('retiring the Mac preserves its health outbox while cloud transport retains
   .replaceAll('attributes: [.protectionKey: FileProtectionType.complete]','attributes: nil')
   .replaceAll('options: [.atomic, .completeFileProtection]','options: [.atomic]');
  const collectors=readFileSync(new URL('../ios/AlongHealth/Sources/DeviceDataCollectors.swift',import.meta.url),'utf8').split('@MainActor struct OKXDeviceDataCollector')[0];
- const methods=['bindingScopeId','cloudHostAccepted','scopeSeed','clean','permitsPairedTransport','savePairedConnection'].map(name=>method(shell,`    static func ${name}(`)).join('\n');
+ const methods=['bindingScopeId','cloudHostAccepted','clean','permitsPairedTransport','savePairedConnection'].map(name=>method(shell,`    static func ${name}(`)).join('\n');
  const dir=mkdtempSync(join(tmpdir(),'along-health-transport-'));
  try {
   writeFileSync(join(dir,'Check.swift'),`import Foundation
@@ -34,16 +34,12 @@ import CryptoKit
 }
 enum AgentBridgeError:Error {case invalidConfiguration;case receipt([String:Any])}
 @MainActor enum AlongConnectionStore {
- static let legacyKey="along.test.legacy",systemTrustPolicy="system-pki-v1"
+ static let systemTrustPolicy="system-pki-v1"
  static var pair=[String:String](),failSave=false
  ${methods}
  static func storedConnection()->[String:Any]? {pair}
  static func load()->[String:String]? {clean(pair)}
  static func save(_ value:[String:Any])->[String:String]? {guard !failSave,let c=clean(value) else{return nil};pair=c;return c}
-}
-@MainActor final class BackgroundHealthReviews {
- static let shared=BackgroundHealthReviews();var usesEventProtocol:()->Bool={false}
- func disarm(){};func configureObservers(){}
 }
 @MainActor final class HealthKitReader {
  static var reads=0
@@ -59,7 +55,6 @@ enum AgentBridgeError:Error {case invalidConfiguration;case receipt([String:Any]
  static var onStatus:(()async throws->Void)?,onEvent:(()async throws->Void)?
  static func notificationOperation(_ input:[String:Any])async throws->[String:Any] {["status":"authorized"]}
  static func agentRequest(_ input:[String:Any],background:Bool=false)async throws->[String:Any] {
-  if input["path"] as? String=="/connection/verify" {return ["paired":true]}
   if input["path"] as? String=="/connection/status" {
    statusCalls+=1
    try await onStatus?()
@@ -84,7 +79,7 @@ ${core}
  @MainActor static func bytes(_ value:[String:Any])throws->Data {try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys])}
  @MainActor static func read()throws->[String:Any] {try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as! [String:Any]}
  @MainActor static func write(_ value:[String:Any])throws {try bytes(value).write(to:file,options:.atomic)}
- @MainActor static func hash(_ c:[String:String])->String {SHA256.hash(data:Data(AlongConnectionStore.scopeSeed(c)!.utf8)).map{String(format:"%02x",$0)}.joined()}
+ @MainActor static func hash(_ c:[String:String])->String {SHA256.hash(data:Data(c["bindingScopeId"]!.utf8)).map{String(format:"%02x",$0)}.joined()}
  @MainActor static var retired:[String:String] {["baseURL":"https://192.168.10.2:4176","token":String(repeating:"b",count:64),"fingerprint":String(repeating:"A",count:64)]}
  @MainActor static var cloud:[String:String] {AlongConnectionStore.clean(["baseURL":"https://along.example.com","token":String(repeating:"a",count:64)])!}
  @MainActor static func settle()async {for _ in 0..<30 {try? await Task.sleep(for:.milliseconds(3))}}
@@ -111,7 +106,6 @@ ${core}
   mgr.request();await settle()
   precondition(AlongWebView.Coordinator.events.isEmpty && HealthKitReader.reads==reads)
   precondition(try Data(contentsOf:file)==original)
-  precondition(mgr.cachedWorkspaceBinding(retired).isEmpty)
   var local=retired;local["baseURL"]="https://192.168.10.9:4176"
   precondition(AlongConnectionStore.savePairedConnection(local)==nil)
   local["baseURL"]=cloud["baseURL"]
@@ -145,30 +139,13 @@ ${core}
   precondition((try read()["pending"] as! [[String:Any]]).isEmpty)
   print("PASS: failed Keychain write leaves the cloud outbox retryable")
 
-  // A previously installed cloud binding uses the original outbox and notification IDs.
-  let oldScope=String(repeating:"e",count:64)
-  let tokenDigest=SHA256.hash(data:Data(cloud["token"]!.utf8)).map {String(format:"%02x",$0)}.joined()
-  for phase in ["committed","prepared"] {
-   var state=try seed(binding:"original-device")
-   let record=["phase":phase,"binding":"original-device","userId":"synthetic-user",
-               "targetBaseURL":cloud["baseURL"]!,"targetBindingScopeId":cloud["bindingScopeId"]!,
-               "targetCredentialSHA256":tokenDigest,"notificationScope":oldScope]
-   for field in ["binding","userId","targetBaseURL","targetBindingScopeId","targetCredentialSHA256","notificationScope"] {
-    var wrong=record;wrong[field]="wrong"
-    state["workspaceHandoff"]=wrong;try write(state)
-    precondition(mgr.notificationScope(cloud,user:"synthetic-user")==nil)
-    precondition(mgr.cachedWorkspaceBinding(cloud).isEmpty)
-   }
-   state["workspaceHandoff"]=record;try write(state)
-   precondition(mgr.notificationScope(cloud,user:"synthetic-user")==oldScope)
-   precondition(mgr.notificationScope(cloud,user:"different-user")==nil)
-   precondition(mgr.cachedWorkspaceBinding(cloud)["userId"]=="synthetic-user")
-   precondition(mgr.cachedWorkspaceBinding(cloudNext).isEmpty)
-   AlongWebView.Coordinator.failEvent=false;mgr.request();await settle()
-   precondition(AlongWebView.Coordinator.events.map{$0["event_id"] as? String}==["original-event"])
-   precondition((try read()["pending"] as! [[String:Any]]).isEmpty)
-  }
-  print("PASS: existing cloud owner keeps notifications and sends the original queued event")
+  _=try seed(binding:"other-scope")
+  let foreignBytes=try Data(contentsOf:file)
+  AlongWebView.Coordinator.failEvent=false
+  mgr.request();await settle()
+  precondition(AlongWebView.Coordinator.events.isEmpty)
+  precondition(try Data(contentsOf:file)==foreignBytes)
+  print("PASS: an outbox for another scope cannot be adopted by the current connection")
 
   // Keep all authorization guards, terminal holds and exact receipt matching.
   _=try seed()

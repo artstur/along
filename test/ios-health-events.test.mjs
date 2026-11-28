@@ -69,17 +69,11 @@ enum AgentBridgeError:Error {case invalidConfiguration; case receipt([String:Any
 @MainActor enum AlongConnectionStore {
  static var pair=["baseURL":"https://192.0.2.1:4176","token":String(repeating:"b",count:64)]
  static let systemTrustPolicy="system-pki-v1"
- static func load()->[String:String]? {pair}
- ${bindingScope}
- static func scopeSeed(_ connection:[String:String])->String? {
-  guard let base=connection["baseURL"],let token=connection["token"] else {return nil}
-  return connection["bindingScopeId"] ?? bindingScopeId(baseURL:base,token:token)
+ static func load()->[String:String]? {
+  guard let base=pair["baseURL"],let token=pair["token"],let scope=bindingScopeId(baseURL:base,token:token) else {return nil}
+  return pair.merging(["bindingScopeId":scope]) { _, value in value }
  }
-
-}
-@MainActor final class BackgroundHealthReviews {
- static let shared=BackgroundHealthReviews();var usesEventProtocol:()->Bool={false}
- func disarm(){};func configureObservers(){}
+ ${bindingScope}
 }
 @MainActor final class HealthKitReader {
  static var reads=0;static var steps=1000

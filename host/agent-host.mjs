@@ -6,17 +6,16 @@ import {execFileSync} from 'node:child_process';
 import {networkInterfaces} from 'node:os';
 import {isAbsolute,join} from 'node:path';
 import {mkdirSync, readdirSync, readFileSync, existsSync, chmodSync, lstatSync, unlinkSync} from 'node:fs';
-import {stateDir,loadUsers,loadPairings,savePairings,findPairing,consumeUserCode,failLimitFromEnv,newBoundId,CODE_TTL_MS,
+import {stateDir,loadUsers,savePairings,findPairing,consumeUserCode,failLimitFromEnv,newBoundId,CODE_TTL_MS,
   BINDING_TTL_MS,BINDING_RENEW_AHEAD_MS,readPairings,withPairingsLock} from './pairing.mjs';
 import {readJsonBody} from './request-body.mjs';
 import {HostError, upstream, statusForError} from './host-error.mjs';
 import {createApnsProvider} from './apns.mjs';
 import {taskNotifications} from './task-notifications.mjs';
-import {createOkxConnection} from './okx-connection.mjs';
 import {createSourceJournal,createHostSourceEventBridge} from './source-event-bridge.mjs';
 import {createDeviceSourceGateway} from './device-source-gateway.mjs';
 import {createDeviceSourceRoute,deviceAwareSourceConnection} from './device-source-routes.mjs';
-import {validateOkxSourceRequest,requireOkxGoal,requireOwnedSourceGoal,reconcileOkxSources} from './source-access.mjs';
+import {reconcileOkxSources} from './source-access.mjs';
 import {createBridge, readBridgeToken} from './along-bridge.mjs';
 import {loadCloudTlsMaterial} from './tls-material.mjs';
 
@@ -32,8 +31,7 @@ if ((tlsMode==='ca'||proxySocket)&&!multiUser) throw Error('云端 Along Host �
 if (proxySocket&&!isAbsolute(proxySocket)) throw Error('代理入口需要绝对 Unix socket 路径');
 const createServer=proxySocket?createHttpServer:createHttpsServer;
 // OKX 密钥库启动守卫（G-9）：云端多用户形态不允许携带 Mac 时代的可解密 OKX vault——vault 文件名
-// 与 okx-connection.mjs 的识别同一模式（/^[0-9a-f]{64}\.json$/）；只有 master.key 的空库不算
-// （没有密文可解）。不设豁免开关；Mac 本地形态不受影响。守卫放在创建 okxConnection 之前，拒即退出。
+// 是 64 位十六进制摘要。仅有 master.key 时无旧凭证文件。
 if (multiUser) {
   let vaultFiles=[];
   try { vaultFiles=readdirSync(join(dir,'okx-connections')); }
@@ -43,9 +41,8 @@ if (multiUser) {
   }
 }
 const sourceJournal=createSourceJournal({dir:join(dir,'source-events')});
-const okxConnection=createOkxConnection({dir:join(dir,'okx-connections'),sourceJournal});
 const deviceSources=createDeviceSourceGateway({dir:join(dir,'device-sources'),journal:sourceJournal});
-const sourceConnections=deviceAwareSourceConnection({gateway:deviceSources,legacy:okxConnection,binding:currentBinding});
+const sourceConnections=deviceAwareSourceConnection({gateway:deviceSources,binding:currentBinding});
 const key = join(dir, 'key.pem'), cert = join(dir, 'cert.pem');
 // 证书参数（docs/cloud-deploy-multi-user.md §4 M4）：ALONG_TLS_DAYS/ALONG_TLS_CN 只在生成时生效，
 // 默认 30 天 + CN=Along Local Agent 保持本地行为；云端 compose 设 3650 天 + 域名 CN（§3.1）。
@@ -99,13 +96,13 @@ function pairAuditRejection(reason,source) {
   }
   console.log(`配对失败 原因=${reason} 来源=${source}（${new Date().toISOString()}）`);
 }
-// 绑定表 pairings.json（数组，每用户一条）；旧单对象 pairing.json 启动时幂等升级为一元数组。
+// 绑定表 pairings.json（数组，每用户一条）。
 // M2 起没有模块级 identity/tokenHash 单例：身份一律每请求从绑定表解析（见下方 resolveBinding/
 // stillPaired/currentBinding），后台泵按绑定表逐用户处理。
 // G-5/SD-H4/SD-H15：绑定表取消启动时一次性缓存——authorized 在每个请求入口、两个后台泵在每轮、
 // /pair 在写入后都经 refreshPairings 从盘上重读（readPairings 纯读：缺失/损坏按空表 fail-closed，
 // 全部 401，重新发码配对自愈；不做内存兜底）。CLI --revoke 与滑动过期由此在下一个请求/泵轮即生效。
-let pairings = loadPairings(dir);
+let pairings = readPairings(dir);
 // 本地单用户形态的 /pair 沿用启动时加载的本机 user_id（Mac 行为不变，D1 单用户身份不漂移：
 // 绑定表不可读/被误删后重新配对仍是同一个本机身份）；多用户形态以盘上事实来源为准（SD-H15，
 // 误删 → 重新配对即恢复）。本地每次运行至多一次成功配对（启动码成功后即失效），快照即完整语义。
@@ -137,10 +134,16 @@ const lanHost = process.env.ALONG_AGENT_HOST || networkInterfaces().en0?.find(it
 const superAgentURL = (process.env.ALONG_SUPERAGENT_URL || 'http://127.0.0.1:3082').replace(/\/$/,'');
 const bridgeToken=readBridgeToken();
 const bridge=createBridge({url:superAgentURL,token:bridgeToken});
-const localHost=!multiUser;
 const deviceSourceRoute=createDeviceSourceRoute({gateway:deviceSources,stillBound:stillPaired,
   readGoal:(who,goalId)=>upstream(()=>bridge.call(`/along-source/api/goals/${encodeURIComponent(goalId)}`,{method:'GET',identity:who})),
-  retireLegacy:(who,goalId)=>okxConnection.handle({userId:who.userId,goalId,input:{action:'disconnect'},stillAuthorized:()=>stillPaired(who)}),
+  removeMacCredentials:(who,goalId)=>{
+    const vault=join(dir,'okx-connections');
+    const key=createHash('sha256').update(JSON.stringify([who.userId,goalId])).digest('hex');
+    try {
+      if (!lstatSync(vault).isDirectory()) throw new HostError('旧 OKX 凭证目录无效',503);
+      unlinkSync(join(vault,key+'.json'));
+    } catch (error) { if (error.code!=='ENOENT') throw error; }
+  },
   pump:who=>sourceEvents.pump(who),
 });
 
@@ -194,8 +197,8 @@ async function ensurePairingRegistered(who) {
 }
 // 启动即登记既有绑定（每用户各一条；多用户形态下每个绑定都单独注册）。
 for (const entry of pairings) ensurePairingRegistered({userId:entry.user_id,deviceId:entry.device_id});
-function readSyncPage(who,afterSeq,limit,conversationVersion=1) {
-  return upstream(()=>bridge.call(`/along-source/api/sync?user_id=${encodeURIComponent(who.userId)}&after_seq=${afterSeq}&limit=${limit}${conversationVersion===1?'&conversation_version=1':''}`,{method:'GET',identity:who}));
+function readSyncPage(who,afterSeq,limit) {
+  return upstream(()=>bridge.call(`/along-source/api/sync?user_id=${encodeURIComponent(who.userId)}&after_seq=${afterSeq}&limit=${limit}&conversation_version=1`,{method:'GET',identity:who}));
 }
 // 通知登记按用户各一份实例（M2）：notification-device.<userId>.json 互不覆盖；
 // 后台泵按绑定表逐用户派发。
@@ -203,7 +206,7 @@ const notificationServices=new Map();
 function notificationService(userId) {
   let service=notificationServices.get(userId);
   if (!service) {
-    service=taskNotifications({dir,userId,binding:()=>currentBinding(userId),migrateLegacy:localHost,
+    service=taskNotifications({dir,userId,binding:()=>currentBinding(userId),
       readPage:(who,cursor,limit)=>readSyncPage(who,cursor,limit),send:createApnsProvider()});
     notificationServices.set(userId,service);
   }
@@ -256,7 +259,7 @@ async function handleAlongNewLink(req,res,path) {
   if (path==='/sync') {
     const afterSeq=Number.isInteger(input?.after_seq)&&input.after_seq>=0?input.after_seq:0;
     const limit=Number.isInteger(input?.limit)?Math.min(Math.max(input.limit,1),200):50;
-    const result=await readSyncPage(who,afterSeq,limit,input?.conversation_version===1?1:0);
+    const result=await readSyncPage(who,afterSeq,limit);
     await reconcileOkxSources(result,who,{
       isCurrent:()=>stillPaired(who),
       status:goalId=>sourceConnections.handle({userId:who.userId,goalId,input:{action:'status'}}),
@@ -363,27 +366,6 @@ const server=createServer(proxySocket?{}:{key:tlsKey,cert:tlsCert},async(req,res
       if(!stillPaired(who))throw new HostError('配对已变化',403);
       const result=await deviceSourceRoute(input,who);
       return respond(res,result.status,result.value);
-    }
-    if(req.method==='POST'&&path==='/sources/okx') {
-      requireBridgeCredential();
-      const input=validateOkxSourceRequest(await body(req));
-      if(['connect','refresh'].includes(input.action))throw new HostError('请更新 Along，在 iPhone 上连接或刷新；凭证只保存在采集设备',409);
-      const allowed=async()=>{
-        if(!stillPaired(who))return false;
-        const detail=await upstream(()=>bridge.call(`/along-source/api/goals/${encodeURIComponent(input.goalId)}`,{method:'GET',identity:who}));
-        if(input.action==='disconnect')requireOwnedSourceGoal(detail,who,input.goalId);
-        else requireOkxGoal(detail,who,input.goalId);
-        return stillPaired(who);
-      };
-      if(!await allowed())throw new HostError('配对已变化，请重新打开连接',403);
-      const {goalId,...command}=input;
-      const result=await sourceConnections.handle({userId:who.userId,goalId,input:command,stillAuthorized:allowed});
-      if(!stillPaired(who))throw new HostError('配对已变化，请重新打开连接',403);
-      return respond(res,200,result);
-    }
-    if (req.method==='POST'&&path==='/connection/verify') {
-      console.log(`已验证原配对连接 (${new Date().toISOString()})`);
-      return respond(res,200,{paired:true});
     }
     if (req.method==='POST'&&path==='/connection/status') {
       requireBridgeCredential();

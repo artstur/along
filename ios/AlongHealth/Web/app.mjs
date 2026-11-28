@@ -5,11 +5,8 @@ import {recommendationCard} from './recommendations.mjs?v=115';
 import {dataSourceProvider} from './data-sources.mjs?v=115';
 import {taskResultBodyRelevant} from './task-results.mjs?v=115';
 import {taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=115';
-import {AGENT_KEY, GOALS_KEY, CONVERSATIONS_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=115';
-import {ADAPTIVE_LAYOUTS_KEY, goalDomain, isCustomGoalKey, safeAdaptiveLayout} from './adaptive-ui.mjs?v=115';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,isLegacyScope,bindingFingerprint,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=115';
-const TICKET_KEY = 'along.goal-ticket.v1';
-const PLANNING_STATE_KEY='along.contextual-planning.v1';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=115';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=115';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -66,8 +63,7 @@ let nicknameDraftScope = null;
 let agentBusy = false;
 let agentBusyOwner = null;
 let connectionBusy = false;
-const storedAgentConfig=readStored(AGENT_KEY,{});
-let agentConfig=nativePage&&isRetiredLocalConnection(storedAgentConfig)?{}:storedAgentConfig;
+let agentConfig=validConfig(readStored(AGENT_KEY,{}))??{};
 let agentConnection = {status:agentConfig.token?'checking':'unconfigured',error:''};
 let eventWorkspace=null,eventWorkspaceBinding=null;
 const okxStates=new Map();
@@ -79,45 +75,11 @@ let selectedEventTaskId=null;
 // 任务详情是从哪里进来的：动态任务列表还是历史任务列表——返回时回到同一处。
 let eventTaskDetailOrigin='home';
 let pendingRecommendationOpen=null;
-let localSelection=null,waitingForSavedGoal=false;
-let lastNotificationProjection='',lastNotificationCheck=0;
+let waitingForSavedGoal=false;
+let lastNotificationProjection='',lastNotificationCheck=0,notificationGeneration=0;
 let renderedRecommendationValidity='';
 const EVENT_CONNECTION_KEY='along.event-connection.v1';
-// 绑定标识（docs/iphone-ca-profile-design.md §2.2）：优先用原生给的 bindingScopeId；
-// 原生还没回填时退回配对 token —— 它同样稳定（换叶证书不变）、同样随换端变化，
-// 而且不是新暴露的凭证（token 本来就存在 AGENT_KEY 里）。
-// 叶指纹不再参与归属判定：换 CA 叶证书不该被当成换用户。
-function bindingKeyOf(config) {
-  return config?.bindingScopeId||config?.token||'';
-}
-// 「同一绑定」与「真换端」的判定（docs/iphone-ca-profile-design.md §2.2）。
-//
-// 升级到 CA 形态时，旧 App 的本地连接只有 {baseURL, fingerprint, token}，没有 bindingScopeId；
-// 升级当次原生回填了 bindingScopeId，于是「绑定键」从 token 变成 bindingScopeId。
-// 那是同一台设备、同一个 origin、同一个配对 token 的口径升级，不是换用户也不是换端——
-// 如果把它当成换端，每日委托授权会被静默撤销且无法自动恢复（数据丢失型回归）。
-//
-// 因此分两层看：
-//   - 身份身份层（origin + token）：换 origin 或换 token 才是真换端；
-//   - 归属键层（bindingScopeId）：口径升级时旧记录没有它，需要一次性映射。
-// 同一绑定的口径升级（origin 与 token 都没变）保留授权与提醒时间；
-// 真实换端仍然隔离（见 activateAgentConfig 的 replaceBinding）。
-function sameBindingIdentity(previous,config) {
-  if (!previous?.token||!config?.token) return false;
-  if (previous.token!==config.token) return false;
-  const previousOrigin=originOf(previous.baseURL);
-  const configOrigin=originOf(config.baseURL);
-  // 两边都解析不出 origin 时不能判成同一绑定：那会把两个不同的 host 当成同一台设备，
-  // 既不撤销委托也不隔离工作区。解析不出来一律按「不是同一绑定」处理。
-  if (!previousOrigin||!configOrigin) return false;
-  return previousOrigin===configOrigin;
-}
-// 规范化 origin（scheme/host/有效端口），与原生 bindingScopeId 的派生口径一致。
-//
-// 非 https 的地址不能折叠成同一个空串：那会让 http://a.example.com 与
-// http://b.example.com 被判成「同一绑定」，从而既不撤销委托也不隔离工作区。
-// 解析不了就返回 null，并让 sameBindingIdentity 判为「不是同一绑定」——
-// 宁可误判成换端（安全侧），也不能误判成同一绑定。
+// 绑定作用域由 iPhone 根据 HTTPS origin 和配对凭据派生。
 function originOf(baseURL) {
   if (typeof baseURL!=='string'||!baseURL.trim()) return null;
   try {
@@ -127,51 +89,15 @@ function originOf(baseURL) {
     return `${url.protocol}//${url.hostname.toLowerCase()}:${port}`;
   } catch { return null; }
 }
-function isRetiredLocalConnection(config) {
-  if (config?.trustPolicy==='legacy-local-pin-v1') return true;
-  const origin=originOf(config?.baseURL);
-  // Old WebView caches predate trustPolicy.
-  return /^https:\/\/(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)[\d.]+:/.test(origin)||
-    /^https:\/\/(?:[^:]+\.)?(?:local|localhost|home\.arpa):/.test(origin);
+function validConfig(config) {
+  const {baseURL,token,bindingScopeId,trustPolicy}=config??{};
+  return originOf(baseURL)&&typeof token==='string'&&/^[a-f0-9]{64}$/i.test(token)&&
+    typeof bindingScopeId==='string'&&bindingScopeId&&(trustPolicy===undefined||trustPolicy==='system-pki-v1')
+    ? {baseURL,token,bindingScopeId,...(trustPolicy?{trustPolicy}:{})}:null;
 }
-function eventConnection(config=agentConfig) {
+function eventConnection() {
   const saved=readStored(EVENT_CONNECTION_KEY,null);
-  if (!saved?.userId) return null;
-  if (saved.bindingOrigin&&saved.bindingOrigin!==originOf(config?.baseURL)) return null;
-  if (saved.bindingScopeId) return saved.bindingScopeId===bindingKeyOf(config)?saved:null;
-  // 迁移期的临时双读（docs/iphone-ca-profile-design.md §2.2）：旧记录只有叶指纹，
-  // 没有 bindingScopeId。叶指纹不能继续当归属身份，但同一次配对留下的本地记录
-  // 需要一次性映射到当前绑定作用域，否则用户会看到本机目标与事件工作区「凭空消失」。
-  // 映射只在指纹与当前连接完全一致时生效，写入后统一是 v2 结构。
-  if (!saved.fingerprint||!config?.fingerprint||saved.fingerprint!==config.fingerprint||!config.token) return null;
-  const bindingOrigin=originOf(config?.baseURL);
-  if (!bindingOrigin) return null;
-  const migrated={bindingScopeId:bindingKeyOf(config),userId:saved.userId,bindingOrigin};
-  localStorage.setItem(EVENT_CONNECTION_KEY,JSON.stringify(migrated));
-  return migrated;
-}
-// Only origin-bearing token-era records can migrate without native ownership evidence.
-// A token alone cannot identify the original Host after an interrupted endpoint change.
-function migrateEventConnection(previous,config) {
-  if (!sameBindingIdentity(previous,config)||!config.bindingScopeId) return;
-  const saved=readStored(EVENT_CONNECTION_KEY,null);
-  if (!saved?.userId||saved.bindingScopeId!==previous.token||
-      saved.bindingOrigin!==originOf(previous.baseURL)) return;
-  localStorage.setItem(EVENT_CONNECTION_KEY,JSON.stringify({...saved,bindingScopeId:config.bindingScopeId}));
-}
-async function restoreLegacyEventConnection(config) {
-  const saved=readStored(EVENT_CONNECTION_KEY,null);
-  if (!saved?.userId||!config.bindingScopeId||saved.bindingScopeId!==config.token||
-      !originOf(config.baseURL)||saved.bindingOrigin&&saved.bindingOrigin!==originOf(config.baseURL)) return;
-  // Build78 discarded the origin when it wrote the token-era event binding. The
-  // protected native outbox remembers the user previously verified for the full binding.
-  // This reads ownership only; it cannot configure HealthKit, upload or modify that outbox.
-  const owner=await window.AlongAgentBridge?.connection?.('workspace');
-  if (agentConfig!==config||JSON.stringify(readStored(EVENT_CONNECTION_KEY,null))!==JSON.stringify(saved)||
-      owner?.userId!==saved.userId||owner?.bindingScopeId!==config.bindingScopeId||
-      originOf(owner?.baseURL)!==originOf(config.baseURL)) return;
-  localStorage.setItem(EVENT_CONNECTION_KEY,JSON.stringify({bindingScopeId:config.bindingScopeId,userId:saved.userId,
-    bindingOrigin:originOf(config.baseURL)}));
+  return agentConfig.bindingScopeId&&saved?.userId&&saved.bindingScopeId===agentConfig.bindingScopeId&&saved.bindingOrigin===originOf(agentConfig.baseURL)?saved:null;
 }
 function disconnectEventWorkspace() {
   eventWorkspace?.dispose();
@@ -183,16 +109,17 @@ function disconnectEventWorkspace() {
   lastNotificationProjection='';lastNotificationCheck=0;
 }
 function connectEventWorkspace(userId) {
-  const binding={bindingScopeId:bindingKeyOf(agentConfig),userId,bindingOrigin:originOf(agentConfig.baseURL)};
+  const binding={bindingScopeId:agentConfig.bindingScopeId,userId,bindingOrigin:originOf(agentConfig.baseURL)};
   const previous=eventConnection();
+  const storageScope=eventStorageScope(userId,binding.bindingOrigin,previous?.userId===userId);
   localStorage.setItem(EVENT_CONNECTION_KEY,JSON.stringify(binding));
   // 身份确认了：把还挂在设备上的昵称认领到它。认领只改昵称归属，UID 与配对关系不动。
   adoptProfile(userId);
-  const bindingKey=JSON.stringify([agentConfig.baseURL,bindingKeyOf(agentConfig),agentConfig.token,userId]);
+  const bindingKey=JSON.stringify([agentConfig.baseURL,agentConfig.bindingScopeId,agentConfig.token,userId]);
   if (!eventWorkspace||previous?.userId!==userId||eventWorkspaceBinding?.key!==bindingKey) {
     disconnectEventWorkspace();
     const binding={key:bindingKey};
-    const workspace=createEventWorkspace({config:{...agentConfig,userId},onChange:()=>{
+    const workspace=createEventWorkspace({config:{...agentConfig,userId,storageScope},onChange:()=>{
       if (eventWorkspace===workspace) renderEventUpdate();
     },
       onNotifications:window.AlongAgentBridge?.notification?value=>syncEventNotifications(value,binding):undefined});
@@ -202,41 +129,28 @@ function connectEventWorkspace(userId) {
     if (health!==state) persistHealthState(health);
     const view=eventWorkspace.view();
     waitingForSavedGoal=!view.activeGoalId&&!view.composing;
-    if (!waitingForSavedGoal&&localSelection?.initial) localSelection=null;
-    if (!localSelection&&waitingForSavedGoal) {
-      const choices=localGoalEntries();
-      const local=choices.find(item=>item.key===storedActiveGoal)??choices[0];
-      if (local) localSelection={key:local.key,initial:true};
-    }
-    screen=screen==='settings'?'settings':localSelection||view.activeGoalId?'home':'agent';
+    screen=screen==='settings'?'settings':view.activeGoalId?'home':'agent';
   }
   void Promise.resolve(window.AlongHealthBridge?.healthEvents?.()).catch(()=>{});
 }
-const goalCustom = readStored(GOALS_KEY, {health:null, finance:null, custom:null});
-const conversations = readStored(CONVERSATIONS_KEY, {});
-const storedLayouts = readStored(ADAPTIVE_LAYOUTS_KEY, {});
-const goalLayouts = Object.fromEntries(Object.entries(storedLayouts).map(([key,value])=>[key,safeAdaptiveLayout(value,goalDomain(key))]));
 let nativeHealthStatus=window.AlongHealthBridge?.refresh?'checking':'available';
 let sourceGeneration=0;
 
 function activateAgentConfig(config,{rebind=false}={}) {
-  const sameBinding=sameBindingIdentity(agentConfig,config);
-  if (!rebind&&sameBinding) migrateEventConnection(agentConfig,config);
-  if (!rebind&&sameBinding&&agentConfig.baseURL===config.baseURL&&bindingKeyOf(agentConfig)===bindingKeyOf(config)) return;
+  const sameBinding=agentConfig.bindingScopeId===config.bindingScopeId&&agentConfig.token===config.token&&
+    originOf(agentConfig.baseURL)===originOf(config.baseURL);
+  if (!rebind&&sameBinding&&agentConfig.baseURL===config.baseURL) return;
   localStorage.setItem(AGENT_KEY,JSON.stringify(config));
-  if (rebind||agentConfig.token&&!sameBinding) {
+  if (rebind||!sameBinding) {
     disconnectEventWorkspace();
-    localSelection=null;
-    localStorage.removeItem(EVENT_CONNECTION_KEY);
     notificationGeneration++;
+    if (agentConfig.token) localStorage.removeItem(EVENT_CONNECTION_KEY);
     agentBusy=false;
     agentBusyOwner=null;
   }
   agentConfig=config;
-  adoptCurrentScope();
   agentConnection={status:'checking',error:'',httpStatus:null};
 }
-
 function syncAgentViewportHeight() {
   const height=window.visualViewport?.height || window.innerHeight;
   document.documentElement.style.setProperty('--agent-viewport-height',`${Math.round(height)}px`);
@@ -273,7 +187,6 @@ function notice(message) {
   toast.classList.add('show');
   setTimeout(() => toast.classList.remove('show'), 3200);
 }
-// The OS queue can include a dated action explicitly requested on the paired Mac.
 async function enableAgentNotifications() {
   if (!window.AlongAgentBridge?.notification) return;
   try { await window.AlongAgentBridge.notification('enable'); }
@@ -291,6 +204,7 @@ async function refreshAgentConnection() {
     const status=await agentCall(config,'/connection/status',{});
     if (agentConfig!==config||seq!==agentProbeSeq) return;
     if (status?.eventProtocol!==1) {
+      disconnectEventWorkspace();
       agentConnection={status:'error',incompatible:true,error:INCOMPATIBLE_HOST};
       render();
       return;
@@ -309,7 +223,7 @@ async function refreshAgentConnection() {
   }
 }
 function healthStateForWorkspace(next) {
-  if ((eventWorkspace||eventConnection())&&!localGoalEntries().some(entry=>entry.key==='health')) return withoutDefaultHealthGoal(next);
+  if (eventWorkspace||eventConnection()) return withoutDefaultHealthGoal(next);
   return ensureHealthGoal(next);
 }
 function persistHealthState(next) {
@@ -338,52 +252,23 @@ function brand() {
 // 这里只负责存取与渲染。认领只改昵称归属，不改 UID，也不动配对关系。
 const PROFILE_KEY='along.user-profile.v1';
 function currentUserId() { return eventConnection()?.userId||null; }
-// 昵称属于「已核验的 Host + UID」这一对身份：同一台 Host 换用户（UID 变了）
-// 或换一台 Host（哪怕回传同一个 UID）都看不到对方的昵称。
-// Host 用 origin 归一：地址或端口不同就是另一台 Host。
 function currentProfileScope() {
   const bound=eventConnection();
-  const userId=bound?.userId||null;
-  // Host 也要算进归属：新协议用核验过的 origin；旧协议 Host 不回传 UID，
-  // 但「连的是哪台 Host」是确定的，同样按 Host 分桶，不能让所有 Host 共用本机桶。
-  const host=bound?.bindingOrigin||originOf(agentConfig.baseURL)||'';
-  // 连都没连上（连 Host 都不知道）：先记在本机桶，等配对确认身份后再认领。
-  if (!host) return DEVICE_SCOPE;
-  return scopeKey(host,userId||'');
+  return bound?scopeKey(bound.bindingOrigin,bound.userId):DEVICE_SCOPE;
 }
 function storedProfile() { return readProfile(localStorage.getItem(PROFILE_KEY)); }
 function profileNickname() { return profileNicknameFor(storedProfile(),currentProfileScope()); }
-// 保存昵称到指定作用域（默认当前作用域）。
-// 旧协议作用域（Host 有、UID 空）要记下这次绑定：只有同一个绑定升级协议时才认领，
-// 换配对码重新配对（凭据变了）时新身份独立显示。
 function saveProfile(nickname,scope=currentProfileScope()) {
-  const owner=isLegacyScope(scope)?bindingFingerprint(agentConfig):'';
-  const record=setNickname(storedProfile(),scope,nickname,{legacyOwner:owner});
-  // 一条昵称都没留下时把存储删掉，别留一个空壳记录。
-  if (record&&Object.keys(record.nicknames||{}).length) localStorage.setItem(PROFILE_KEY,writeProfile(record));
+  const record=setNickname(storedProfile(),scope,nickname);
+  if (Object.keys(record.nicknames).length) localStorage.setItem(PROFILE_KEY,writeProfile(record));
   else localStorage.removeItem(PROFILE_KEY);
-  return record;
 }
-// 身份确认后，把还挂在设备上的昵称认领到该身份：昵称跟着走，UID 不变。
 function adoptProfile(userId) {
-  if (!userId) return;
-  const host=eventConnection()?.bindingOrigin||originOf(agentConfig.baseURL)||'';
-  if (!host) return;
-  adoptScope(scopeKey(host,userId));
-}
-// 把本机桶里还没认领的昵称认领到当前作用域。
-// 旧协议 Host 不回传 UID，但「连的是哪台 Host」是确定的：作用域就是那台 Host，
-// 不给 UID。这时本机桶里的昵称也要认领过去，否则用户会以为刚设的昵称没了。
-function adoptCurrentScope() {
-  const scope=currentProfileScope();
-  if (scope===DEVICE_SCOPE) return;
-  adoptScope(scope);
-}
-function adoptScope(scope) {
-  const before=storedProfile();
-  const record=adoptProfileFor(before,scope,{binding:bindingFingerprint(agentConfig)});
-  // 没有可认领的昵称时什么都不写：不能凭空造出一条空的本机记录。
-  if (record&&writeProfile(record)!==writeProfile(before)) localStorage.setItem(PROFILE_KEY,writeProfile(record));
+  const host=originOf(agentConfig.baseURL);
+  if (!host||!userId) return;
+  const profile=storedProfile();
+  const next=adoptProfileFor(profile,scopeKey(host,userId));
+  if (next!==profile) localStorage.setItem(PROFILE_KEY,writeProfile(next));
 }
 // 顶部栏的个人入口：设置过昵称就显示昵称，否则显示身份标识，都没有就写「设置」。
 function profileChip() {
@@ -397,13 +282,10 @@ function backButton(action,label) {
   return `<button class="back-button icon-only" data-action="${esc(action)}" aria-label="${esc(label)}" title="${esc(label)}"><svg viewBox="0 0 12 24" aria-hidden="true"><path d="M9 18l-6-6 6-6"/></svg></button>`;
 }
 function demoModel(key=activeGoal) {
-  return key==='finance'?financeView(finance,goalCustom.finance):healthView(localHealthViewState(),goalCustom.health);
+  return key==='finance'?financeView(finance):healthView(state);
 }
 function home() {
-  const local=localGoalEntries();
-  const selected=local.find(item=>item.key===localSelection?.key);
-  const picker=`<div class="goal-switch"><label for="goal-select">当前目标</label><div class="goal-switch-actions"><div class="select-wrap"><select id="goal-select" aria-label="切换目标"><option value="health" ${!selected&&activeGoal==='health'?'selected':''}>健康 · 每周运动</option><option value="finance" ${!selected&&activeGoal==='finance'?'selected':''}>理财 · 应急储备</option>${local.length?`<optgroup label="本机已存目标">${local.map(item=>`<option value="local:${esc(item.key)}" ${selected===item?'selected':''}>${esc(item.title)}</option>`).join('')}</optgroup>`:''}</select><span aria-hidden="true">⌄</span></div><button class="goal-add-button" data-action="new-goal">新建</button></div></div>`;
-  if (selected) return localRecordPage(localSelection,selected.title,picker,'');
+  const picker=`<div class="goal-switch"><label for="goal-select">当前目标</label><div class="goal-switch-actions"><div class="select-wrap"><select id="goal-select" aria-label="切换目标"><option value="health" ${activeGoal==='health'?'selected':''}>健康 · 每周运动</option><option value="finance" ${activeGoal==='finance'?'selected':''}>理财 · 应急储备</option></select><span aria-hidden="true">⌄</span></div><button class="goal-add-button" data-action="new-goal">新建</button></div></div>`;
   const model=demoModel();
   const health=activeGoal!=='finance';
   const connection=model.connection;
@@ -615,7 +497,8 @@ async function syncEventNotifications(value,binding) {
   if (response?.route&&generation===notificationGeneration) await openEventNotification(response.route,true);
 }
 async function openEventNotification(route,synced=false) {
-  if (!eventWorkspace||route?.userId!==eventWorkspace.view().userId) return;
+  if (!eventWorkspace||route?.userId!==eventWorkspace.view().userId||
+    !['reminder','reminder_due','recommendation_ready','task_result'].includes(route.kind)) return;
   const recommendationMessage=eventWorkspace.view().messages.find(m=>m.goalId===route.goalId&&m.notificationEventId===route.eventId);
   if (['recommendation_ready','task_result'].includes(route.kind)&&!recommendationMessage) {
     pendingRecommendationOpen={route,binding:eventWorkspaceBinding};
@@ -635,7 +518,7 @@ async function openEventNotification(route,synced=false) {
   const matchesResult=!recommendation||recommendationMessage.taskId===task?.id;
   if (recommendation&&!matchesResult||recommendationMessage?.taskId&&route.taskId&&recommendationMessage.taskId!==route.taskId) return;
   if (pendingRecommendationOpen?.route.eventId===route.eventId) pendingRecommendationOpen=null;
-  localSelection=null;waitingForSavedGoal=false;
+  waitingForSavedGoal=false;
   eventWorkspace.select(goal.id);
   focusedEventRecommendation=recommendation&&matchesResult?recommendationMessage.eventId:null;
   selectedEventTaskId=task?.id??null;
@@ -647,44 +530,6 @@ async function openEventNotification(route,synced=false) {
   }
   await window.AlongAgentBridge.notification('eventTaskOpened',{eventId:route.eventId,userId:route.userId,
     goalId:goal.id,taskId:task?.id??null});
-}
-function localGoalEntries() {
-  const keys=new Set(['health','finance',...Object.keys(goalCustom).filter(isCustomGoalKey),...Object.keys(goalLayouts).filter(isCustomGoalKey)]);
-  const entries=[];
-  for (const key of keys) {
-    const saved=goalCustom[key];
-    const title=[saved?.title,goalLayouts[key]?.title,saved?.task].find(text=>typeof text==='string'&&text.trim());
-    if (title) entries.push({key,title});
-  }
-  return entries;
-}
-function localTasks(key) {
-  if (goalLayouts[key]) return goalLayouts[key].tasks;
-  const old=goalCustom[key];
-  // Some early task accepts saved only the task and its reason, without a named goal.
-  if (typeof old?.task==='string'&&old.task.trim()&&
-      (isCustomGoalKey(key)||typeof old.title!=='string'||!old.title.trim())) {
-    return [{id:'primary',title:old.task,detail:old.reason||''}];
-  }
-  if (key==='health'||key==='finance') {
-    const {primary,secondary}=demoModel(key);
-    return [{...primary,id:'primary'},...secondary.map((task,index)=>({...task,id:`follow-up-${index}`}))];
-  }
-  return [];
-}
-function localRecordPage(choice,title,picker,connection) {
-  const {key,taskId,reminderTitle,reminderAt,dailyTopic}=choice;
-  const allowedTopic=!dailyTopic||state.source==='healthkit'&&nativeHealthStatus==='available'&&state.snapshot?.selectedTypes?.includes(dailyTopic)&&(!Array.isArray(goalCustom[key]?.healthTypes)||goalCustom[key].healthTypes.includes(dailyTopic));
-  const reminderBody=allowedTopic?choice.reminderBody:null;
-  const tasks=localTasks(key);
-  const task=taskId?tasks.find(item=>item.id===taskId):null;
-  const receipt=reminderTitle?`<p>${esc(reminderTitle)}${reminderAt&&Number.isFinite(Date.parse(reminderAt))?` · ${esc(formatDate(reminderAt))}`:''}</p>${reminderBody?`<p>${esc(reminderBody)}</p>`:''}`:'';
-  const card=task?`${backButton('local-task-back','返回本机目标')}<section class="goal-card"><p class="goal-note">${esc(title)}</p><h1>${esc(task.title)}</h1><p>${esc(task.detail)}</p>${receipt}${task.scheduledFor||task.when?`<p class="goal-note">${esc(task.scheduledFor?formatDate(task.scheduledFor):task.when)}</p>`:''}</section>`
-    :`${backButton('local-exit','返回 Along 目标')}<section class="goal-card"><h1>${esc(title)}</h1>${goalLayouts[key]?.summary?`<p class="goal-note">${esc(goalLayouts[key].summary)}</p>`:''}
-      ${receipt||(taskId?'<p>原提醒关联的任务已调整</p>':'')}</section>
-      ${Array.isArray(conversations[key])&&conversations[key].length?`<details class="agent-setup"><summary>本机对话记录</summary>${conversations[key].filter(item=>typeof item?.text==='string').map(item=>`<p class="agent-message ${item.role==='user'?'user':'assistant'}">${esc(item.text)}</p>`).join('')}</details>`:''}
-      <section class="task-section"><div class="section-heading"><h2>本机任务</h2></div><div class="task-list">${tasks.map(t=>`<button class="generated-task generated-task-button" data-action="local-task" data-task-id="${esc(t.id)}"><strong>${esc(t.title)}</strong><p>${esc(t.detail)}</p></button>`).join('')||'<p class="agent-empty">这个目标没有已保存的任务。</p>'}</div></section>`;
-  return `<div class="app-shell">${topbar()}<main class="content">${picker}${connection}${card}</main></div>`;
 }
 function taskReminderLine(task) {
   const plan=task.reminderPlan;
@@ -805,10 +650,7 @@ function eventWorkspacePage() {
   const goals=Object.values(view.goals).filter(goal=>goal.status==='active');
   const goal=view.goals[view.activeGoalId];
   const chat=screen==='agent'||Boolean(goal&&goal.status!=='active');
-  const localChoices=localGoalEntries();
-  const selectedLocal=localChoices.find(item=>item.key===localSelection?.key);
-  if (!selectedLocal) localSelection=null;
-  const options=goals.map(item=>`<option value="${esc(item.id)}" ${!localSelection&&item.id===view.activeGoalId?'selected':''}>${esc(item.title)}</option>`).join('');
+  const options=goals.map(item=>`<option value="${esc(item.id)}" ${item.id===view.activeGoalId?'selected':''}>${esc(item.title)}</option>`).join('');
   const scopedMessages=view.scopedMessages;
   const messages=view.visibleMessages;
   const connection=connectionSetup(view.error||agentConnection.error);
@@ -818,8 +660,7 @@ function eventWorkspacePage() {
   const acceptedCompletions=eventWorkspace.acceptedTaskCompletions();
   const openTasks=goal?.tasks.filter(task=>task.status==='open'&&!acceptedCompletions.has(task.id))??[];
   const goalSummary=goal?eventGoalSummary(goal,openTasks):'';
-  const goalPicker=`<div class="goal-switch"><label for="event-goal-select">当前目标</label><div class="goal-switch-actions"><div class="select-wrap"><select id="event-goal-select" aria-label="切换目标"><option value="" ${!localSelection&&!view.activeGoalId?'selected':''}>新目标</option>${options}${localChoices.length?`<optgroup label="本机已存目标">${localChoices.map(l=>`<option value="local:${esc(l.key)}" ${localSelection?.key===l.key?'selected':''}>${esc(l.title)}</option>`).join('')}</optgroup>`:''}</select></div><button class="goal-add-button" data-action="new-goal">新建</button></div></div>`;
-  if (selectedLocal) return localRecordPage(localSelection,selectedLocal.title,goalPicker,connection);
+  const goalPicker=`<div class="goal-switch"><label for="event-goal-select">当前目标</label><div class="goal-switch-actions"><div class="select-wrap"><select id="event-goal-select" aria-label="切换目标"><option value="" ${!view.activeGoalId?'selected':''}>新目标</option>${options}</select></div><button class="goal-add-button" data-action="new-goal">新建</button></div></div>`;
   // 时间分割线按整条可见消息列表算：首条有时间的消息前一条，之后看间隔和跨日。
   const timeline=chatTimeline(messages);
   const history=messages.map((message,index)=>`${timeline[index]?`<time class="agent-time-divider" datetime="${esc(new Date(timeline[index].at).toISOString())}">${esc(timeline[index].label)}</time>`:''}<div ${message.notificationEventId?`id="event-message-${esc(message.notificationEventId)}"`: ''} class="agent-message ${message.role==='user'?'user':'assistant'}" data-event-id="${esc(message.eventId)}"><p>${esc(message.text)}</p>${message.status==='pending'?'<p class="agent-disclaimer">待同步</p>':message.status==='rejected'||message.status==='failed'?'<p class="agent-disclaimer">发送未完成，请通过聊天重新说明。</p>':''}</div>`).join('');
@@ -834,7 +675,7 @@ function eventWorkspacePage() {
 function renderEventUpdate() {
   if (!eventWorkspace) return;
   if (waitingForSavedGoal&&eventWorkspace.view().activeGoalId) {
-    if (!localSelection||localSelection.initial) {localSelection=null;screen='home';}
+    if (screen!=='settings') screen='home';
     waitingForSavedGoal=false;
   }
   // Preserve live input only within the same draft scope. A sync can archive the goal and
@@ -916,13 +757,6 @@ async function clearHealthData() {
   const real=state.source==='healthkit';
   let stopped=true;
   if (real) {try {await window.AlongHealthBridge?.clear?.();} catch {stopped=false;}}
-  // 旧评估缓存可能包含当时的真实摘要。
-  for (const key of new Set(['health',...Object.keys(goalCustom).filter(isCustomGoalKey)])) {
-    const suffix=key==='health'?'':`:${key}`;
-    if (readStored(TICKET_KEY+suffix,null)?.source==='healthkit') localStorage.removeItem(TICKET_KEY+suffix);
-    localStorage.removeItem(PLANNING_STATE_KEY+suffix);
-    if (real) void Promise.resolve(window.AlongAgentBridge?.notification?.('clearLocalHealthReminders',{goalKey:key})).catch(()=>{});
-  }
   nativeHealthStatus=window.AlongHealthBridge?.refresh?'unlinked':'available';
   saveHealth({...state,source:null,snapshot:null});
   notice(real ? (stopped ? '已清除本机健康摘要，并停止读取 Apple Health' : '已清除本机健康摘要；请到系统设置里撤销 Apple Health 权限') : '已退出健康演示数据');
@@ -930,7 +764,7 @@ async function clearHealthData() {
 
 function beginNewGoal() {
   if (eventWorkspace) {
-    localSelection=null;focusedEventRecommendation=null;waitingForSavedGoal=false;eventWorkspace.select(null);
+    focusedEventRecommendation=null;waitingForSavedGoal=false;eventWorkspace.select(null);
   }
   screen='agent';
   render();
@@ -940,19 +774,15 @@ app.addEventListener('change', event => {
   if (eventWorkspace&&event.target.id==='event-goal-select') {
     const value=event.target.value;
     waitingForSavedGoal=false;
-    if (value.startsWith('local:')) {
-      const key=value.slice(6);
-      if (localGoalEntries().some(l=>l.key===key)) {localSelection={key};screen='home';render();}
-    } else {
-      localSelection=null;selectedEventTaskId=null;focusedEventRecommendation=null;eventTaskDetailOrigin='home';eventWorkspace.select(value||null);screen=value?'home':'agent';render();
-    }
+    selectedEventTaskId=null;focusedEventRecommendation=null;eventTaskDetailOrigin='home';
+    eventWorkspace.select(value||null);
+    screen=value?'home':'agent';
+    render();
     return;
   }
   if (event.target.id !== 'goal-select') return;
-  const value=event.target.value;
-  localSelection=value.startsWith('local:')?{key:value.slice(6)}:null;
-  if (!localSelection) activeGoal=value==='finance'?'finance':'health';
-  localStorage.setItem(ACTIVE_GOAL_KEY,localSelection?.key||activeGoal);
+  activeGoal=event.target.value==='finance'?'finance':'health';
+  localStorage.setItem(ACTIVE_GOAL_KEY,activeGoal);
   render();
 });
 app.addEventListener('input', event => {
@@ -986,15 +816,6 @@ app.addEventListener('click', event => {
   if (action==='settings-retry-connection') {void refreshAgentConnection().then(()=>render());return;}
   if (action==='settings-retry-health') {void refreshFromNative(true).then(()=>render());return;}
   if (action==='new-goal') {beginNewGoal();return;}
-  if (action==='local-exit') {
-    localSelection=null;waitingForSavedGoal=false;
-    if (eventWorkspace&&!eventWorkspace.view().activeGoalId) eventWorkspace.select(null);
-    screen=eventWorkspace&&!eventWorkspace.view().activeGoalId?'agent':'home';render();return;
-  }
-  if (action==='local-task-back'&&localSelection) {localSelection={key:localSelection.key};render();return;}
-  if (action==='local-task'&&localSelection&&localTasks(localSelection.key).some(t=>t.id===actionTarget.dataset.taskId)) {
-    localSelection={key:localSelection.key,taskId:actionTarget.dataset.taskId};render();return;
-  }
   if (eventWorkspace) {
     if (action==='event-task-detail') {
       // 分页加载出来的历史卡片同样能打开详情：任务在快照里或按需翻页取回的都算数。
@@ -1066,12 +887,10 @@ app.addEventListener('submit', async event => {
       const result=await agentCall({baseURL},'/pair',{code:String(form.get('code')||'').trim()});
       if (typeof result?.token!=='string'||!/^[a-f0-9]{64}$/i.test(result.token)) throw Error('Along 未返回有效配对凭证');
       const config={baseURL,token:result.token};
-      if (result.eventProtocol!==1) {
-        const status=await agentCall(config,'/connection/status',{});
-        if (status?.along!==true||status.eventProtocol!==1) throw Error(INCOMPATIBLE_HOST);
-      }
-      const saved=await saveNativeConnection(config);
-      activateAgentConfig({...config,...saved},{rebind:true});
+      if (result.eventProtocol!==1) throw Error(INCOMPATIBLE_HOST);
+      const saved=validConfig({...config,...await saveNativeConnection(config)});
+      if (!saved) throw Error('Along 未返回有效绑定');
+      activateAgentConfig(saved,{rebind:true});
       await refreshAgentConnection();
       if (agentConnection.status==='ready') notice('已连接 Along，之后会自动恢复');
       else if (agentConnection.status==='error') notice('已配对 Along，但服务暂不可用，可以在设置里重试');
@@ -1101,11 +920,6 @@ app.addEventListener('submit', async event => {
   } catch(error) {if (eventWorkspace===workspace) notice(error.message||'消息尚未保存，请保留原文后重试');}
   finally {if (eventWorkspace===workspace&&agentBusyOwner===workspace) {agentBusy=false;agentBusyOwner=null;renderEventUpdate();}}
 });
-function localHealthViewState() {
-  if (state.source!=='healthkit'||!Array.isArray(goalCustom.health?.healthTypes)) return state;
-  if (!goalCustom.health.healthTypes.length) return {...state,source:null,snapshot:null};
-  return {...state,snapshot:{...state.snapshot,selectedTypes:state.snapshot.selectedTypes?.filter(type=>goalCustom.health.healthTypes.includes(type))||[]}};
-}
 window.addEventListener('along-health-update',event=>{
   if (document.visibilityState==='hidden') return;
   let next;
@@ -1113,37 +927,13 @@ window.addEventListener('along-health-update',event=>{
   nativeHealthStatus='available';
   saveHealth(next);
 });
-function openSavedLocalNotification(detail) {
-  const goalKey=detail.goalKey;
-  const planTask=detail.dailyTopic&&typeof detail.planTaskId==='string'&&localTasks(goalKey).some(t=>t.id===detail.planTaskId)?detail.planTaskId:null;
-  localSelection={key:goalKey,taskId:detail.kind==='task'?(planTask??(typeof detail.taskId==='string'?detail.taskId:null)):null,
-    dailyTopic:['sleep','workout'].includes(detail.dailyTopic)?detail.dailyTopic:null,reminderAt:detail.reminderAt,
-    reminderTitle:typeof detail.reminderTitle==='string'?detail.reminderTitle:null,reminderBody:typeof detail.reminderBody==='string'?detail.reminderBody:null};
-  waitingForSavedGoal=false;
-  screen='home';
-  render();
-}
-
-let notificationGeneration=0;
-function receiveAlongNotification(detail) {
+window.addEventListener('along-notification-open',event=>{
+  const detail=event.detail;
+  if (!detail?.userId||!detail.eventId) return;
   notificationGeneration++;
-  if (!detail || typeof detail!=='object') return;
-  if (detail.userId || detail.eventId) {
-    if (detail.userId && detail.eventId) {
-      lastNotificationProjection='';
-      void openEventNotification(detail).catch(()=>{});
-    }
-    return;
-  }
-  if (!['goal','task'].includes(detail.kind) ||
-      (detail.goalKey!=='health'&&detail.goalKey!=='finance'&&!isCustomGoalKey(detail.goalKey))) return;
-  if (localGoalEntries().some(item=>item.key===detail.goalKey)) openSavedLocalNotification(detail);
-  // An obsolete tap is consumed too, so the native queue cannot replay it on the next launch.
-  if (typeof detail.legacyOpenId==='string') {
-    void Promise.resolve(window.AlongAgentBridge?.notification?.('legacyNotificationOpened',{id:detail.legacyOpenId})).catch(()=>{});
-  }
-}
-window.addEventListener('along-notification-open',event=>receiveAlongNotification(event.detail));
+  lastNotificationProjection='';
+  void openEventNotification(detail).catch(()=>{});
+});
 sheet.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
   if (action === 'close') sheet.close();
@@ -1158,7 +948,6 @@ sheet.addEventListener('click', event => {
     sheet.close();
   }
 });
-if (localGoalEntries().some(item=>item.key===storedActiveGoal)) localSelection={key:storedActiveGoal,initial:true};
 if (eventConnection()) connectEventWorkspace(eventConnection().userId);
 if ('scrollRestoration' in history) history.scrollRestoration='manual';
 render();
@@ -1169,24 +958,11 @@ if (!nativePage) {
 }
 async function restoreAlongConnection() {
   try {
-    const saved=await loadNativeConnection();
-    // 系统信任形态下没有叶指纹（docs/iphone-ca-profile-design.md §2.2）；
-    // 归属靠 bindingScopeId，凭证靠 token。
-    if (saved?.baseURL&&saved?.token&&(saved.bindingScopeId||saved.fingerprint)&&
-        !(nativePage&&isRetiredLocalConnection(saved))) {
-      const previous=agentConfig;
+    const saved=validConfig(await loadNativeConnection());
+    if (saved) {
       activateAgentConfig(saved);
-      // A real endpoint change removes its event binding above. Unknown scopes and
-      // users remain isolated even if the network is unavailable.
-      if (sameBindingIdentity(previous,agentConfig)) await restoreLegacyEventConnection(agentConfig);
       render();
-    } else if (agentConfig.token) {
-      await saveNativeConnection(agentConfig);
     }
-    // 旧版昵称（只有 UID、没有 Host 维度）在这里认领一次：用本机存下来的、已经
-    // 核验过的身份，不用等 Host 应答——Host 暂时连不上时昵称也得看得见。
-    const bound=eventConnection();
-    if (bound?.userId) adoptProfile(bound.userId);
   } catch {
     // A transient Keychain failure leaves the WKWebView connection available.
   }
@@ -1203,12 +979,6 @@ void connectionRestoration.then(async()=>{
     await refreshAgentConnection();
   }
 });
-if (window.AlongAgentBridge?.notification) {
-  const generation=notificationGeneration;
-  void Promise.resolve(window.AlongAgentBridge.notification('pendingLegacyNotification')).then(reply=>{
-    if (reply?.route&&generation===notificationGeneration) receiveAlongNotification(reply.route);
-  }).catch(()=>{});
-}
 let lastNativeRefresh = 0;
 let readingNative=false;
 async function refreshFromNative(force=false) {
