@@ -1,21 +1,21 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=114';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=114';
-import {EXPERIMENT, startExperiment, routeHealthEvent, acceptAgentSuggestion, agentRequestPayload} from './loop.mjs?v=114';
-import {goalChangeText} from './goal-agent-core.mjs?v=114';
-import {createEventWorkspace, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=114';
-import {recommendationCard} from './recommendations.mjs?v=114';
-import {dataSourceProvider} from './data-sources.mjs?v=114';
-import {taskResultBodyRelevant} from './task-results.mjs?v=114';
-import {taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=114';
-import {AGENT_KEY, GOALS_KEY, CONVERSATIONS_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=114';
-import {ADAPTIVE_LAYOUTS_KEY, customGoalEntries, findInitialCustomGoalCandidate, goalDomain, isCustomGoalKey, safeAdaptiveLayout, validateAdaptiveLayout} from './adaptive-ui.mjs?v=114';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=116';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=116';
+import {EXPERIMENT, startExperiment, routeHealthEvent, acceptAgentSuggestion, agentRequestPayload} from './loop.mjs?v=116';
+import {goalChangeText} from './goal-agent-core.mjs?v=116';
+import {createEventWorkspace, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=116';
+import {recommendationCard} from './recommendations.mjs?v=116';
+import {dataSourceProvider} from './data-sources.mjs?v=116';
+import {taskResultBodyRelevant} from './task-results.mjs?v=116';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=116';
+import {AGENT_KEY, GOALS_KEY, CONVERSATIONS_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=116';
+import {ADAPTIVE_LAYOUTS_KEY, customGoalEntries, findInitialCustomGoalCandidate, goalDomain, isCustomGoalKey, safeAdaptiveLayout, validateAdaptiveLayout} from './adaptive-ui.mjs?v=116';
 import {GOAL_SUPER_AGENT_RUNS_KEY, SUPER_AGENT_RUNS_KEY, createFailedGoalSuperAgentRun, createFailedSuperAgentRun,
   createGoalSuperAgentRequest, createPendingGoalSuperAgentRun, createPendingSuperAgentRun, createSuperAgentRequest,
-  safeGoalSuperAgentRun, safeSuperAgentRun, withRunError, AGENT_RUN_TIMEOUT_MS, AGENT_RUNTIME_KEY, CLOUD_RUN_NOT_FOUND, DSH_RUNTIME, KIMI_RUNTIME, agentRuntimeLabel, safeAgentRuntime, newId} from './super-agent.mjs?v=114';
+  safeGoalSuperAgentRun, safeSuperAgentRun, withRunError, AGENT_RUN_TIMEOUT_MS, AGENT_RUNTIME_KEY, CLOUD_RUN_NOT_FOUND, DSH_RUNTIME, KIMI_RUNTIME, agentRuntimeLabel, safeAgentRuntime, newId} from './super-agent.mjs?v=116';
 import {AGENT_NOTIFICATION_LEDGER_KEY, goalRunNotification, taskRunNotification, healthProposalNotification,
-  notificationWasDelivered, recordNotificationDelivered} from './agent-notifications.mjs?v=114';
-import {PLANNING_STATE_KEY,cleanDailyDelegation,validateDailyActions,agentHealthSnapshot,cleanPlanningContext,healthContextChanges,createPlanningContext,validateReassessment,buildBackgroundReviewRequest} from './contextual-planning.mjs?v=114';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,isLegacyScope,hostOfScope,bindingFingerprint,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=114';
+  notificationWasDelivered, recordNotificationDelivered} from './agent-notifications.mjs?v=116';
+import {PLANNING_STATE_KEY,cleanDailyDelegation,validateDailyActions,agentHealthSnapshot,cleanPlanningContext,healthContextChanges,createPlanningContext,validateReassessment,buildBackgroundReviewRequest} from './contextual-planning.mjs?v=116';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,isLegacyScope,hostOfScope,bindingFingerprint,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=116';
 const TICKET_KEY = 'along.goal-ticket.v1';
 const REMINDER_SYNC_KEY='along.health-reminder-sync.v1';
 const HEALTH_SHARING_KEY='along.health-sharing.v1';
@@ -1377,8 +1377,11 @@ function agentPreview(item,goal,domain) {
   // 句柄用这一轮运行的 requestId，不用数组下标：对话超过 20 条会滚动丢旧记录，下标会错位。
   return `<div class="proposal-preview">${goalChange}${layoutPreview}<button class="button" data-action="accept-goal" data-request-id="${esc(item.requestId||'')}">${item.proposal?'确认采用目标与界面':'采用这个目标空间'}</button></div>`;
 }
+function agentMessageBody({role,text}) {
+  return role==='assistant'?`<div class="task-result-prose">${readableResultText(text)}</div>`:`<p>${esc(text)}</p>`;
+}
 function agentMessage(item,goal,domain) {
-  return `<div class="agent-message ${item.role}"><p>${esc(item.text)}</p>${agentPreview(item,goal,domain)}</div>`;
+  return `<div class="agent-message ${item.role}">${agentMessageBody(item)}${agentPreview(item,goal,domain)}</div>`;
 }
 function agentPending(id) {
   return `<div class="agent-message assistant pending" data-agent-run="${esc(id)}" role="status"><div class="agent-thinking"><span aria-hidden="true"><i></i><i></i><i></i></span><p>正在连接 ${esc(runtimeMeta().full)}…</p></div></div>`;
@@ -1869,7 +1872,7 @@ function eventWorkspacePage() {
   if (selectedLocal) return localRecordPage(localSelection,selectedLocal.title,goalPicker,connection);
   // 时间分割线按整条可见消息列表算：首条有时间的消息前一条，之后看间隔和跨日。
   const timeline=chatTimeline(messages);
-  const history=messages.map((message,index)=>`${timeline[index]?`<time class="agent-time-divider" datetime="${esc(new Date(timeline[index].at).toISOString())}">${esc(timeline[index].label)}</time>`:''}<div ${message.notificationEventId?`id="event-message-${esc(message.notificationEventId)}"`: ''} class="agent-message ${message.role==='user'?'user':'assistant'}" data-event-id="${esc(message.eventId)}"><p>${esc(message.text)}</p>${message.status==='pending'?'<p class="agent-disclaimer">待同步</p>':message.status==='rejected'||message.status==='failed'?'<p class="agent-disclaimer">发送未完成，请通过聊天重新说明。</p>':''}</div>`).join('');
+  const history=messages.map((message,index)=>`${timeline[index]?`<time class="agent-time-divider" datetime="${esc(new Date(timeline[index].at).toISOString())}">${esc(timeline[index].label)}</time>`:''}<div ${message.notificationEventId?`id="event-message-${esc(message.notificationEventId)}"`: ''} class="agent-message ${message.role==='user'?'user':'assistant'}" data-event-id="${esc(message.eventId)}">${agentMessageBody(message)}${message.status==='pending'?'<p class="agent-disclaimer">待同步</p>':message.status==='rejected'||message.status==='failed'?'<p class="agent-disclaimer">发送未完成，请通过聊天重新说明。</p>':''}</div>`).join('');
   // 等待态由缓存派生（见 event-workspace.mjs 的 awaitingReply），同步与重渲染不会把它冲掉。
   // 等待行只显示三个动态点：状态文字留在 DOM 里但退出视觉布局，读屏仍能播报「Agent 正在回复…」。
   const waiting=view.awaiting?`<div class="agent-message assistant pending" role="status"><div class="agent-thinking"><span aria-hidden="true"><i></i><i></i><i></i></span><p class="agent-thinking-status">Agent 正在回复…</p></div></div>`:'';
@@ -1902,7 +1905,7 @@ function renderEventUpdate() {
   const next=app.querySelector('#agent-form textarea');
   if (sameScope&&next&&typeof draft==='string') {next.value=draft;if (focused) {next.focus();next.setSelectionRange?.(selection,selection);}}
   const nextScroller=app.querySelector('.agent-scroll');
-  if (nextScroller) {
+  if (scroller&&nextScroller) {
     const top=follow?lastMessageScrollTop(nextScroller):(anchoredScrollTop(nextScroller,anchor)??scrollTop);
     nextScroller.scrollTo({top,behavior:'instant'});
   }
@@ -1921,6 +1924,7 @@ function render() {
   // 也不能因此把焦点从输入框里拽走。
   const nicknameInput=app.querySelector('#nickname-form [name="nickname"]');
   const nicknameFocused=nicknameInput===focused;
+  const wasChat=Boolean(app.querySelector('.agent-scroll'));
   app.innerHTML = screen === 'settings' ? settingsPage() : eventWorkspace ? eventWorkspacePage() : screen === 'lab' ? lab() : screen === 'agent' ? goalAgentPage() : screen === 'task' ? taskDetailPage() : home();
   const nextPanel=fields?.length?app.querySelector('[data-agent-connection]'):null;
   if (nextPanel) {
@@ -1934,6 +1938,10 @@ function render() {
     }
   }
   if (nicknameFocused) app.querySelector('#nickname-form [name="nickname"]')?.focus();
+  if (!wasChat) {
+    const scroller=app.querySelector('.agent-scroll');
+    scroller?.scrollTo({top:lastMessageScrollTop(scroller),behavior:'instant'});
+  }
   queueBackgroundSync();
 }
 function renderAgentUpdate({follow=false}={}) {
