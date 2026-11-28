@@ -95,9 +95,12 @@ function validConfig(config) {
     typeof bindingScopeId==='string'&&bindingScopeId&&(trustPolicy===undefined||trustPolicy==='system-pki-v1')
     ? {baseURL,token,bindingScopeId,...(trustPolicy?{trustPolicy}:{})}:null;
 }
+function validUserId(value) {
+  return typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
+}
 function eventConnection() {
   const saved=readStored(EVENT_CONNECTION_KEY,null);
-  return agentConfig.bindingScopeId&&saved?.userId&&saved.bindingScopeId===agentConfig.bindingScopeId&&saved.bindingOrigin===originOf(agentConfig.baseURL)?saved:null;
+  return agentConfig.bindingScopeId&&validUserId(saved?.userId)&&saved.bindingScopeId===agentConfig.bindingScopeId&&saved.bindingOrigin===originOf(agentConfig.baseURL)?saved:null;
 }
 function disconnectEventWorkspace() {
   eventWorkspace?.dispose();
@@ -119,9 +122,10 @@ function connectEventWorkspace(userId) {
   if (!eventWorkspace||previous?.userId!==userId||eventWorkspaceBinding?.key!==bindingKey) {
     disconnectEventWorkspace();
     const binding={key:bindingKey};
-    const workspace=createEventWorkspace({config:{...agentConfig,userId,storageScope},onChange:()=>{
-      if (eventWorkspace===workspace) renderEventUpdate();
-    },
+    const workspace=createEventWorkspace({config:{...agentConfig,userId,storageScope},
+      canSync:()=>agentConnection.status==='ready',onChange:()=>{
+        if (eventWorkspace===workspace) renderEventUpdate();
+      },
       onNotifications:window.AlongAgentBridge?.notification?value=>syncEventNotifications(value,binding):undefined});
     eventWorkspace=workspace;
     eventWorkspaceBinding=binding;
@@ -131,7 +135,6 @@ function connectEventWorkspace(userId) {
     waitingForSavedGoal=!view.activeGoalId&&!view.composing;
     screen=screen==='settings'?'settings':view.activeGoalId?'home':'agent';
   }
-  void Promise.resolve(window.AlongHealthBridge?.healthEvents?.()).catch(()=>{});
 }
 let nativeHealthStatus=window.AlongHealthBridge?.refresh?'checking':'available';
 let sourceGeneration=0;
@@ -209,12 +212,13 @@ async function refreshAgentConnection() {
       render();
       return;
     }
-    if (status.along!==true||status.ready!==true||typeof status.userId!=='string'||!status.userId)
+    if (status.along!==true||status.ready!==true||!validUserId(status.userId))
       throw Error('Along 服务尚未就绪');
     connectEventWorkspace(status.userId);
     agentConnection={status:'ready',error:'',httpStatus:null};
     render();
     void eventWorkspace.sync();
+    void Promise.resolve(window.AlongHealthBridge?.healthEvents?.()).catch(()=>{});
   } catch(error) {
     if (agentConfig!==config||seq!==agentProbeSeq) return;
     agentConnection={status:'error',error:error.message||'连接检查失败',httpStatus:typeof error.status==='number'?error.status:null};
@@ -998,14 +1002,21 @@ async function refreshFromNative(force=false) {
   } finally { readingNative=false; }
 }
 void refreshFromNative();
+function syncVisibleWorkspace() {
+  if (eventWorkspace) refreshRecommendationValidity();
+  if (agentConnection.status==='ready') void eventWorkspace?.sync();
+  else if (agentConnection.status==='error'&&!agentConnection.incompatible&&![401,403].includes(agentConnection.httpStatus)) {
+    void refreshAgentConnection();
+  }
+}
 function resumeNativeHealth() {
   lastNotificationCheck=0;
-  if (eventWorkspace) {refreshRecommendationValidity();void eventWorkspace.sync();}
+  syncVisibleWorkspace();
   void refreshFromNative();
 }
 window.addEventListener('pageshow',resumeNativeHealth);
 window.addEventListener('focus', () => void refreshFromNative());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumeNativeHealth(); });
 setInterval(()=>{
-  if (document.visibilityState!=='hidden'&&eventWorkspace) {refreshRecommendationValidity();void eventWorkspace.sync();}
+  if (document.visibilityState!=='hidden') syncVisibleWorkspace();
 },3000);

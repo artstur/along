@@ -50,7 +50,7 @@ enum AgentBridgeError:Error {case invalidConfiguration;case receipt([String:Any]
 }
 @MainActor enum AlongWebView {@MainActor enum Coordinator {
  static var user="synthetic-user",failStatus=false,failEvent=true,wrong=false,reject=false,statusReady=true
- static var statusProtocol=1
+ static var statusProtocol:Any=1
  static var events=[[String:Any]](),statusCalls=0
  static var onStatus:(()async throws->Void)?,onEvent:(()async throws->Void)?
  static func notificationOperation(_ input:[String:Any])async throws->[String:Any] {["status":"authorized"]}
@@ -59,7 +59,7 @@ enum AgentBridgeError:Error {case invalidConfiguration;case receipt([String:Any]
    statusCalls+=1
    try await onStatus?()
    if failStatus {throw AgentBridgeError.invalidConfiguration}
-   return ["eventProtocol":statusProtocol,"ready":statusReady,"userId":user]
+   return ["eventProtocol":statusProtocol,"along":true,"ready":statusReady,"userId":user]
   }
   let event=input["body"] as! [String:Any],id=event["event_id"] as! String
   let saved=try Fixture.read()
@@ -136,6 +136,15 @@ ${core}
   AlongConnectionStore.failSave=false
   AlongWebView.Coordinator.failStatus=true;AlongWebView.Coordinator.failEvent=false
   let cold=HealthEventDelivery();cold.request();await settle()
+  precondition(AlongWebView.Coordinator.events.isEmpty)
+  precondition((try read()["pending"] as! [[String:Any]]).count==1)
+  AlongWebView.Coordinator.failStatus=false;AlongWebView.Coordinator.statusProtocol=true
+  cold.request();await settle()
+  precondition(AlongWebView.Coordinator.events.isEmpty)
+  precondition((try read()["pending"] as! [[String:Any]]).count==1)
+  AlongWebView.Coordinator.statusProtocol=1
+  cold.request();await settle()
+  precondition(AlongWebView.Coordinator.events.map{$0["event_id"] as? String}==["original-event"])
   precondition((try read()["pending"] as! [[String:Any]]).isEmpty)
   print("PASS: failed Keychain write leaves the cloud outbox retryable")
 

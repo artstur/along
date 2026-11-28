@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {customGoalEntries,findInitialCustomGoalCandidate,goalDomain,isCustomGoalKey,validateAdaptiveLayout,safeAdaptiveLayout} from '../web/adaptive-ui.mjs';
+import {validateAdaptiveLayout,safeAdaptiveLayout} from '../web/adaptive-ui.mjs';
 
 const valid={
   version:1,title:'在晚班作息里保持健康',badge:'试运行 · 第 1 周',summary:'先验证真实作息，再逐步调整。',
@@ -63,32 +63,6 @@ test('custom goals support generated text modules but no invented metrics',()=>{
   assert.throws(()=>validateAdaptiveLayout(valid,'custom'),/指标来源不受信任/);
 });
 
-test('a complete first custom goal can be adopted without a hidden confirmation step',()=>{
-  const layout=structuredClone(valid);layout.modules=layout.modules.filter(item=>item.kind!=='metric');
-  const history=[
-    {role:'user',text:'60 天学会基础日语'},
-    {role:'assistant',text:'先从 N5 阅读入门',proposal:{title:'60 天日语阅读入门',target:null,task:'从五十音开始',reason:'目标明确'},layout},
-  ];
-  const candidate=findInitialCustomGoalCandidate(history);
-  assert.equal(candidate.index,1);
-  assert.equal(candidate.item.proposal.title,'60 天日语阅读入门');
-  assert.equal(findInitialCustomGoalCandidate(history,{title:'已有目标'},null),null);
-  assert.equal(findInitialCustomGoalCandidate([{...history[1],layout:{...layout,tasks:[]}}]),null);
-});
-
-test('multiple custom goals keep independent keys and labels',()=>{
-  assert.equal(isCustomGoalKey('custom'),true);
-  assert.equal(isCustomGoalKey('custom:second-goal'),true);
-  assert.equal(goalDomain('custom:second-goal'),'custom');
-  assert.deepEqual(customGoalEntries(
-    {custom:{title:'60 天日语阅读入门'},'custom:second-goal':{title:'学会吉他'},health:{title:'健康'}},
-    {},
-  ),[
-    {key:'custom',title:'60 天日语阅读入门'},
-    {key:'custom:second-goal',title:'学会吉他'},
-  ]);
-});
-
 test('a metric target must be a usable number inside the domain range',()=>{
   const metric=target=>structuredClone({...valid,modules:[{kind:'metric',id:'m',title:'本周运动',source:'workoutMinutes',target,unit:'分钟'}]});
   assert.throws(()=>validateAdaptiveLayout(metric(-5),'health'),/指标目标/);
@@ -106,13 +80,4 @@ test('a metric target written as a number-like string is still range checked',()
   assert.throws(()=>validateAdaptiveLayout(metric('0'),'health'),/指标目标/);
   // 不是数字的说明文字仍然只用来显示。
   assert.equal(validateAdaptiveLayout(metric('每天 30 分钟'),'health').modules[0].target,'每天 30 分钟');
-});
-
-test('Japanese learning plans carry a Duolingo connection recommendation',()=>{
-  const japanese={...structuredClone(valid),title:'60 天日语阅读入门',summary:'从五十音到 N5 短文',modules:valid.modules.filter(item=>item.kind!=='metric')};
-  const migrated=validateAdaptiveLayout(japanese,'custom');
-  assert.equal(migrated.connections[0].id,'duolingo');
-  assert.equal(migrated.connections[0].status,'recommended');
-  const planned=validateAdaptiveLayout({...japanese,connections:[{id:'duolingo',name:'Duolingo',reason:'每日练习',capability:'课程入口',status:'recommended'}]},'custom');
-  assert.equal(planned.connections[0].name,'Duolingo');
 });

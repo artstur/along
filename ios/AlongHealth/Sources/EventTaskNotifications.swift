@@ -37,16 +37,14 @@ import UserNotifications
         var input: [String:Any] = connection
         input["path"] = "/connection/status"; input["body"] = [:]
         let response = try await AlongWebView.Coordinator.agentRequest(input)
-        guard response["ready"] as? Bool == true, response["eventProtocol"] as? Int == 1,
-              response["userId"] as? String == user, AlongConnectionStore.load() == connection,
-              scope == (TaskNotificationSupport.hash([seed, user].joined(separator: "\n"))) else {
+        guard AlongEventStatus.user(response) == user, AlongConnectionStore.load() == connection else {
             throw AgentBridgeError.invalidConfiguration
         }
         checkedScope = scope; cursor = -1; sentPlan = nil; planExpires = .distantPast
         if defaults.string(forKey: scopeKey) != scope {
             defaults.set(scope, forKey: scopeKey); defaults.removeObject(forKey: sinceKey)
             defaults.removeObject(forKey: receiptsKey)
-            if pendingRoute?["userId"] as? String != user { defaults.removeObject(forKey: routeKey) }
+            if pendingRoute == nil { defaults.removeObject(forKey: routeKey) }
         }
         return scope
     }
@@ -199,8 +197,7 @@ import UserNotifications
         guard let c = AlongConnectionStore.load(), let user = value["userId"] as? String, valid(user),
               // 归属核对改用作用域 ID：叶指纹不再是绑定身份，云端系统信任形态下网页也可能不再带它
               // （docs/iphone-ca-profile-design.md §2.2）。旧 pin 形态继续按 bindingScopeId 对齐。
-              let scopeId = value["bindingScopeId"] as? String,
-              scopeId == (c["bindingScopeId"] ?? AlongConnectionStore.bindingScopeId(baseURL: c["baseURL"] ?? "", token: c["token"] ?? "")),
+              let scopeId = c["bindingScopeId"], value["bindingScopeId"] as? String == scopeId,
               let version = value["cursor"] as? Int, version >= 0,
               let rows = value["reminders"] as? [[String:Any]], let activeTasks = value["activeTasks"] as? [[String:Any]], let results = value["results"] as? [[String:Any]] else {
             throw AgentBridgeError.invalidConfiguration
@@ -364,7 +361,12 @@ import UserNotifications
         }
     }
 
-    private var pendingRoute: [String:Any]? { defaults.dictionary(forKey:routeKey) }
+    private var pendingRoute: [String:Any]? {
+        guard let route = defaults.dictionary(forKey: routeKey),
+              let binding = AlongConnectionStore.load()?["bindingScopeId"],
+              route["bindingScopeId"] as? String == binding else { return nil }
+        return route
+    }
 
     func opened(_ value: [String:Any]) {
         guard let route = pendingRoute, let event = value["eventId"] as? String, route["eventId"] as? String == event,
@@ -392,7 +394,17 @@ import UserNotifications
                   !event.isEmpty, event.count <= 200, let kind = route["kind"] as? String,
                   ["reminder","reminder_due","recommendation_ready","task_result"].contains(kind),
                   route["taskId"] == nil || valid(route["taskId"] as? String) else { handler(); return }
-            let clean = route.compactMapValues { $0 as? String }.filter { ["userId","goalId","taskId","eventId","kind"].contains($0.key) }
+            let request = response.notification.request
+            guard let binding = AlongConnectionStore.load()?["bindingScopeId"], let user = route["userId"] as? String else {
+                handler(); return
+            }
+            let scope = TaskNotificationSupport.hash([binding, user].joined(separator: "\n"))
+            let ownsRequest = kind == "reminder" ? ownsTaskRequest(request, scope: scope, user: user)
+                : request.trigger is UNPushNotificationTrigger ? defaults.string(forKey: scopeKey) == scope
+                : ownsResultRequest(request, scope: scope, user: user)
+            guard ownsRequest else { handler(); return }
+            var clean = route.compactMapValues { $0 as? String }.filter { ["userId","goalId","taskId","eventId","kind"].contains($0.key) }
+            clean["bindingScopeId"] = binding
             defaults.set(clean,forKey:routeKey)
             if let task = clean["taskId"] { updateProbe(task,["deliveredAt":ISO8601DateFormatter().string(from:response.notification.date),
                                                               "tappedAt":ISO8601DateFormatter().string(from:Date())]) }

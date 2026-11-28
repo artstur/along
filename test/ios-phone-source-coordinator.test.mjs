@@ -43,6 +43,9 @@ private final class Clock: @unchecked Sendable {
 }
 @MainActor private final class Pair {
     var value=["baseURL":"https://along.example.com","trustPolicy":"system-pki-v1","token":String(repeating:"b",count:64)]
+    var current: [String:String] {
+        value.merging(["bindingScopeId":AlongConnectionStore.bindingScopeId(baseURL:value["baseURL"]!,token:value["token"]!)!]) { _, value in value }
+    }
     var unlocked=true
 }
 @MainActor private final class Keys: PhoneSourceCredentialStore {
@@ -93,6 +96,7 @@ private actor API {
 @MainActor private final class Host {
     struct Remote {var grant:String;var request:String;var phase="pending";var seq=0;var opens=[String:String]();var events=[String:Data]()}
     var records=[String:Remote](),requests=[[String:Any]](),rotations=0
+    var statusVersion:Any=1,statusUser="u_fixture"
     var offline=false,loseOpenOnce=false,wrongReceiptOnce=false,terminal:String?
     var suspendNextPublish=false,publishWaiting=false,publishContinuation:CheckedContinuation<Void,Never>?
     var suspendContext=false,contextWaiting=false,contextContinuation:CheckedContinuation<Void,Never>?
@@ -101,6 +105,10 @@ private actor API {
     func clone()->Host{let h=Host();h.records=records;h.rotations=rotations;return h}
     func releasePublish(){publishWaiting=false;publishContinuation?.resume();publishContinuation=nil}
     func call(_ input:[String:Any])async throws->[String:Any]{
+        if input["path"]as?String=="/connection/status" {
+            if offline{throw AgentBridgeError.server("offline")}
+            return ["along":true,"ready":true,"eventProtocol":statusVersion,"userId":statusUser]
+        }
         precondition(input["path"]as?String=="/sources/device")
         let body=input["body"]as![String:Any],action=body["action"]as!String,goal=body["goalId"]as!String
         let text=String(data:try JSONSerialization.data(withJSONObject:body),encoding:.utf8)!
@@ -152,7 +160,7 @@ private actor API {
     init(keys:Keys?=nil,storage:Records?=nil,host:Host?=nil){self.keys=keys ?? Keys();self.storage=storage ?? Records();self.host=host ?? Host();api=API(clock)}
     func coordinator(history:Bool=false)->PhoneSourceCoordinator{
         let client=OKXDeviceClient(transport:{[api]request,limit in try await api.response(request,limit)},now:{[clock]in clock.now()},includeHistory:history,historyDelayNanoseconds:0)
-        return PhoneSourceCoordinator(client:client,transport:{[host]in try await host.call($0)},keychain:keys,storage:storage,connection:{[pair]in pair.value},protectedDataAvailable:{[pair]in pair.unlocked},now:{[clock]in clock.now()})
+        return PhoneSourceCoordinator(client:client,transport:{[host]in try await host.call($0)},keychain:keys,storage:storage,connection:{[pair]in pair.current},protectedDataAvailable:{[pair]in pair.unlocked},now:{[clock]in clock.now()})
     }
 }
 @MainActor private let credentials=OKXDeviceCredentials(apiKey:"synthetic-api",secretKey:"synthetic-secret",passphrase:"synthetic-pass")
@@ -216,6 +224,13 @@ private actor API {
         }
         _=try await connected(d.coordinator())
         let (dk,ds,dh)=queuedCrash!,d2=World(keys:dk,storage:ds,host:dh)
+        d2.host.statusVersion=true
+        check(try await d2.coordinator().status(goalID:"g_fixture"),"connected","pending")
+        precondition(d2.host.requests.isEmpty && d2.storage.record()["receivedSequence"] == nil)
+        d2.host.statusVersion=1;d2.host.statusUser="u_foreign"
+        check(try await d2.coordinator().status(goalID:"g_fixture"),"connected","pending")
+        precondition(d2.host.requests.isEmpty)
+        d2.host.statusUser="u_fixture"
         check(try await d2.coordinator().status(goalID:"g_fixture"),"connected","received")
         let dCalls=await d2.api.count();precondition(dCalls==0,"committed snapshot retries without collecting again")
 

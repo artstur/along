@@ -87,7 +87,7 @@ enum AgentBridgeError:Error {case invalidConfiguration; case receipt([String:Any
 @MainActor enum AlongWebView {enum Coordinator {
  static var fail=true, wrong=false, reject=false;static var ids=[String]()
  static func agentRequest(_ input:[String:Any],background:Bool)async throws->[String:Any] {
-  if input["path"] as? String=="/connection/status" {return ["eventProtocol":1,"ready":true,"userId":"synthetic-user"]}
+  if input["path"] as? String=="/connection/status" {return ["eventProtocol":1,"along":true,"ready":true,"userId":"synthetic-user"]}
   let event=input["body"] as! [String:Any], id=event["event_id"] as! String
   let file=URL(fileURLWithPath:CommandLine.arguments[1]).appendingPathComponent("AlongHealthEvents/outbox.json")
   let saved=try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as! [String:Any]

@@ -671,7 +671,10 @@ struct AlongWebView: UIViewRepresentable {
         }
 
         func openNotification(_ payload: [String: String]) {
-            guard !payload.isEmpty else { return }
+            guard let scope = payload["bindingScopeId"], AlongConnectionStore.load()?["bindingScopeId"] == scope else {
+                pendingNotificationOpen = nil
+                return
+            }
             guard webReady, let webView,
                   let data = try? JSONSerialization.data(withJSONObject: payload),
                   let json = String(data: data, encoding: .utf8) else {
