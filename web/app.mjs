@@ -10,6 +10,7 @@ import {ADAPTIVE_LAYOUTS_KEY, goalDomain, isCustomGoalKey, safeAdaptiveLayout} f
 import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,isLegacyScope,hostOfScope,bindingFingerprint,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=115';
 const TICKET_KEY = 'along.goal-ticket.v1';
 const PLANNING_STATE_KEY='along.contextual-planning.v1';
+const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
 const sheet = document.querySelector('#sheet');
@@ -293,7 +294,7 @@ async function refreshAgentConnection() {
     const status=await agentCall(config,'/connection/status',{});
     if (agentConfig!==config||seq!==agentProbeSeq) return;
     if (status?.eventProtocol!==1) {
-      agentConnection={status:'error',incompatible:true,error:'Along 服务版本不兼容，请更新服务后重试'};
+      agentConnection={status:'error',incompatible:true,error:INCOMPATIBLE_HOST};
       render();
       return;
     }
@@ -1068,6 +1069,10 @@ app.addEventListener('submit', async event => {
       const result=await agentCall({baseURL},'/pair',{code:String(form.get('code')||'').trim()});
       if (typeof result?.token!=='string'||!/^[a-f0-9]{64}$/i.test(result.token)) throw Error('Along 未返回有效配对凭证');
       const config={baseURL,token:result.token};
+      if (result.eventProtocol!==1) {
+        const status=await agentCall(config,'/connection/status',{});
+        if (status?.along!==true||status.eventProtocol!==1) throw Error(INCOMPATIBLE_HOST);
+      }
       const saved=await saveNativeConnection(config);
       activateAgentConfig({...config,...saved},{rebind:true});
       await refreshAgentConnection();

@@ -318,7 +318,7 @@ test('真实 Host：/pair 生成绑定，重启后重新配对 user_id 不变、
 
   const paired=await phoneCall(host.port,'/pair',{method:'POST',body:{code:host.pairingCode}});
   assert.equal(paired.status,200);
-  assert.deepEqual(Object.keys(paired.json),['token'],'/pair 响应只有配对 token，不含桥接凭证与身份');
+  assert.deepEqual(Object.keys(paired.json),['token','eventProtocol'],'配对响应只含 token 和协议版本');
   assert.match(paired.json.token,/^[a-f0-9]{64}$/);
   const first=pairingFile();
   assert.equal(first.hash,sha256hex(paired.json.token));
