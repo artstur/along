@@ -22,7 +22,7 @@ function fixture(t) {
   const options={dir,userId:'u_test',binding:()=>who,now:()=>clock,
     readPage:async (_,cursor)=>({items:pages.filter(item=>item.seq>cursor)}),
     send:async (device,route)=>{sent.push(route);return 'accepted';}};
-  const input={token:'ab'.repeat(32),environment:'development',expectedUserId:who.userId};
+  const input={token:'ab'.repeat(32),environment:'development',expectedUserId:who.userId,notificationScope:'ab'.repeat(32)};
   const item=(seq,kind='recommendation_ready')=>({
     seq,createdAt:new Date(clock+1).toISOString(),userId:who.userId,goalId:'g_test',taskId:'t_test',
     payload:{notification:{kind,event_id:'event:'+seq,revision:2},snapshot:{
@@ -32,6 +32,7 @@ function fixture(t) {
 test('offline retry, duplicate event, process restart and repeated phone sync preserve one routing receipt',async t=>{
   const f=fixture(t);
   const one=taskNotifications(f.options);
+  assert.throws(()=>one.register(f.who,{...f.input,notificationScope:undefined}),/作用域/);
   one.register(f.who,f.input);
   f.pages.push(f.item(1),f.item(2,'task_result'));
   f.pages[1].payload.notification=f.pages[0].payload.notification;
@@ -50,7 +51,7 @@ test('offline retry, duplicate event, process restart and repeated phone sync pr
 test('only the scoped registration restores the device cursor, queue and schedule',async t=>{
   const f=fixture(t),legacyFile=join(f.dir,'notification-device.json');
   const item=f.item(49);
-  const state={...f.who,token:f.input.token,environment:f.input.environment,enabledAt:f.options.now()-1,cursor:49,
+  const state={...f.who,notificationScope:f.input.notificationScope,token:f.input.token,environment:f.input.environment,enabledAt:f.options.now()-1,cursor:49,
     seen:[{id:'event:48',expires:f.options.now()+10_000}],
     queue:[{route:{userId:f.who.userId,goalId:item.goalId,taskId:item.taskId,eventId:'event:49',revision:2,kind:'recommendation_ready'},
       attempts:0,createdAt:item.createdAt,expires:f.options.now()+10_000}],
@@ -98,7 +99,7 @@ test('revocation during fetch, re-pairing, absent provider and invalid device st
   assert.throws(()=>service.register(f.who,{...f.input,expectedUserId:'other'}),/绑定/);
   service.register(f.who,f.input);
   const flight=service.dispatch();
-  assert.equal(service.register(f.who,{expectedUserId:f.who.userId,enabled:false}).remoteNotifications,false);
+  assert.equal(service.register(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,enabled:false}).remoteNotifications,false);
   resolve({items:[f.item(1)]});
   await flight;
   assert.equal(f.sent.length,0);
@@ -148,7 +149,11 @@ test('Apple request uses ES256, the signed environment and a generic alert with 
   assert.deepEqual(bundleIds,[headers['apns-topic'],headers['apns-topic']]);
   assert.equal(headers['apns-push-type'],'alert');
   assert.equal(headers['apns-collapse-id'],requests[1].headers['apns-collapse-id']);
-  assert.deepEqual(body,{aps:{alert:{title:'Along 任务有了结果',body:'打开查看详情'},sound:'default'},along:route});
+  const anotherScope='cd'.repeat(32);
+  assert.equal(await provider({...f.input,notificationScope:anotherScope},route,Date.now()+60000),'accepted');
+  assert.equal(requests[2].body.along.notificationScope,anotherScope);
+  assert.notEqual(headers['apns-collapse-id'],requests[2].headers['apns-collapse-id']);
+  assert.deepEqual(body,{aps:{alert:{title:'Along 任务有了结果',body:'打开查看详情'},sound:'default'},along:{...route,notificationScope:f.input.notificationScope}});
   const [head,claims,sig]=headers.authorization.slice(7).split('.');
   assert.equal(JSON.parse(Buffer.from(head,'base64url')).alg,'ES256');
   assert.equal(JSON.parse(Buffer.from(claims,'base64url')).iss,env.ALONG_APNS_TEAM_ID);
@@ -196,9 +201,9 @@ test('an actual iOS scheduling receipt suppresses the same due occurrence; an un
   one.register(f.who,f.input);
   const scheduledAt=new Date(f.options.now()+1000).toISOString();
   const occurrence={goalId:'g_test',taskId:'t_test',revision:2,scheduledAt};
-  one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[occurrence]});
+  one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[occurrence]});
   f.tick(1100);
-  one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[]});
+  one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[]});
   const due=f.item(1,'reminder_due');
   due.payload.notification.scheduled_at=scheduledAt;
   due.payload.snapshot.tasks[0].scheduledAt=scheduledAt;
@@ -238,7 +243,7 @@ test('a persisted iOS daily repeat receipt covers later local occurrences after 
   const f=fixture(t),one=taskNotifications(f.options);
   one.register(f.who,f.input);
   const firstScheduledAt=new Date(f.options.now()+1000).toISOString();
-  one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
+  one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
     scheduledAt:firstScheduledAt,firstScheduledAt,repeat:'daily',timezone:'Asia/Shanghai'}]});
   f.tick(3*86400_000+1100);
   const due=f.item(1,'reminder_due');
@@ -259,7 +264,7 @@ test('weekly iOS receipts cover only the original weekday and never a prior occu
   for(const [firstDays,dueDays,expected] of [[0,7,0],[0,6,1],[7,0,1]]) {
     const f=fixture(t),one=taskNotifications(f.options);one.register(f.who,f.input);
     const origin=f.options.now()+1000,firstScheduledAt=new Date(origin+firstDays*86400_000).toISOString();
-    one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
+    one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
       scheduledAt:firstScheduledAt,firstScheduledAt,repeat:'weekly',timezone:'Asia/Shanghai',weekday:7}]});
     f.tick(dueDays*86400_000+1100);
     const due=f.item(1,'reminder_due');
@@ -272,9 +277,9 @@ test('weekly iOS receipts cover only the original weekday and never a prior occu
 test('withdrawing a recurring system receipt retains only its last fired occurrence, not future coverage',async t=>{
   const f=fixture(t),one=taskNotifications(f.options);one.register(f.who,f.input);
   const firstScheduledAt=new Date(f.options.now()+1000).toISOString();
-  one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
+  one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
     scheduledAt:firstScheduledAt,firstScheduledAt,repeat:'daily',timezone:'Asia/Shanghai'}]});
-  f.tick(1100);one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[]});
+  f.tick(1100);one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[]});
   f.tick(86400_000);
   const due=f.item(1,'reminder_due');due.payload.notification.scheduled_at=new Date(Date.parse(firstScheduledAt)+86400_000).toISOString();
   due.payload.snapshot.tasks[0].scheduledAt=due.payload.notification.scheduled_at;f.pages.push(due);
@@ -289,7 +294,7 @@ test('recurring receipts reject invalid timezone, cadence, weekday, anchor and c
     {firstScheduledAt:new Date(Date.parse(firstScheduledAt)+86400_000).toISOString()},
     {scheduledAt:new Date(Date.parse(firstScheduledAt)+60_000).toISOString()},
     {repeat:'weekly',weekday:1},{repeat:undefined},{timezone:undefined}]) {
-    assert.throws(()=>one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[{...row,...patch}]}),/排程/);
+    assert.throws(()=>one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[{...row,...patch}]}),/排程/);
   }
 });
 
@@ -298,7 +303,7 @@ test('a late first iOS repeat registration cannot claim that an earlier due aler
   const dueAt=new Date(f.options.now()+1000).toISOString();
   f.tick(31_000); // App syncs for the first time after the due time.
   const nextAt=new Date(Date.parse(dueAt)+86400_000).toISOString();
-  one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
+  one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
     scheduledAt:nextAt,firstScheduledAt:dueAt,repeat:'daily',timezone:'Asia/Shanghai'}]});
   const due=f.item(1,'reminder_due');due.payload.notification.scheduled_at=dueAt;
   due.payload.snapshot.tasks[0].scheduledAt=dueAt;f.pages.push(due);
@@ -310,9 +315,9 @@ test('refreshing the next repeat date after a real firing still preserves that f
   const f=fixture(t),one=taskNotifications(f.options);one.register(f.who,f.input);
   const dueAt=new Date(f.options.now()+1000).toISOString();
   const row={goalId:'g_test',taskId:'t_test',revision:2,scheduledAt:dueAt,firstScheduledAt:dueAt,repeat:'daily',timezone:'Asia/Shanghai'};
-  one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[row]});
+  one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[row]});
   f.tick(31_000);
-  one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[{...row,scheduledAt:new Date(Date.parse(dueAt)+86400_000).toISOString()}]});
+  one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[{...row,scheduledAt:new Date(Date.parse(dueAt)+86400_000).toISOString()}]});
   const due=f.item(1,'reminder_due');due.payload.notification.scheduled_at=dueAt;
   due.payload.snapshot.tasks[0].scheduledAt=dueAt;f.pages.push(due);
   await one.dispatch();assert.equal(f.sent.length,0);
@@ -321,7 +326,7 @@ test('refreshing the next repeat date after a real firing still preserves that f
 test('a repeat receipt covers a changed UTC offset while preserving local clock after daylight saving begins',async t=>{
   const f=fixture(t),one=taskNotifications(f.options);one.register(f.who,f.input);
   const before='2027-03-13T07:30:00.000Z',after='2027-03-15T06:30:00.000Z';
-  one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
+  one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
     scheduledAt:before,firstScheduledAt:before,repeat:'daily',timezone:'America/New_York'}]});
   f.tick(Date.parse(after)-f.options.now()+100);
   const due=f.item(1,'reminder_due');due.payload.notification.scheduled_at=after;
@@ -333,7 +338,7 @@ test('a repeat receipt covers a changed UTC offset while preserving local clock 
 test('the later clock occurrence during a daylight saving fold is not covered by an earlier recurring alert',async t=>{
   const f=fixture(t),one=taskNotifications(f.options);one.register(f.who,f.input);
   const firstScheduledAt='2027-11-06T05:30:00.000Z',later='2027-11-07T06:30:00.000Z';
-  one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
+  one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
     scheduledAt:firstScheduledAt,firstScheduledAt,repeat:'daily',timezone:'America/New_York'}]});
   f.tick(Date.parse(later)-f.options.now()+100);
   const due=f.item(1,'reminder_due');due.payload.notification.scheduled_at=later;
@@ -345,14 +350,14 @@ test('the Host accepts a real civil recurrence whose next occurrence shifted thr
   const f=fixture(t),one=taskNotifications(f.options);
   const receipt={goalId:'g_test',taskId:'t_test',revision:2,repeat:'daily',timezone:'America/New_York',
     firstScheduledAt:'2027-03-13T07:30:00Z',wallTime:'2027-03-13T07:30:00Z',scheduledAt:'2027-03-14T07:30:00Z'};
-  assert.doesNotThrow(()=>one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[receipt]}));
+  assert.doesNotThrow(()=>one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[receipt]}));
 });
 
 
 test('system second precision matches Agent timestamps with fractional milliseconds',async t=>{
   const f=fixture(t),one=taskNotifications(f.options);one.register(f.who,f.input);
   const firstScheduledAt=new Date(f.options.now()+1523).toISOString(),actual=new Date(f.options.now()+1000).toISOString();
-  assert.doesNotThrow(()=>one.scheduled(f.who,{expectedUserId:f.who.userId,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
+  assert.doesNotThrow(()=>one.scheduled(f.who,{expectedUserId:f.who.userId,notificationScope:f.input.notificationScope,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
     scheduledAt:actual,firstScheduledAt,repeat:'daily',timezone:'Asia/Shanghai'}]}));
   f.tick(2100);
   const due=f.item(1,'reminder_due');due.payload.notification.scheduled_at=firstScheduledAt;
