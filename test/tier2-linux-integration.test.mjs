@@ -48,7 +48,7 @@ const CONTAINER_PREFIX=PROJECT;
 // 而那个用例的容器还在跑着那个标签——它的下一次重建就会拿到别人的镜像。
 const IMAGE_TAG=`${PROJECT}:local`;
 
-// Docker 分配锚点端口，回退时由 Tier 1 Host 接管同一个端口。
+// Docker 分配锚点的隔离回环端口。
 let port;
 
 // Docker 探测 ----------------------------------------------------------
@@ -74,10 +74,6 @@ const SUPER_STATE=join(BASE,'superagent');
 const DSH_HOME=join(BASE,'dsh-home');
 const SECRETS=join(BASE,'secrets');
 const OVERLAY=join(BASE,'compose.test.yml');
-// 回退形态（Tier 1）的叠加文件：Tier 1 的 Host 自己发布端口（不再是锚点发布），
-// 而且它不需要 netns / superagent 两个服务。
-const ROLLBACK_OVERLAY=join(BASE,'compose.rollback.yml');
-// Tier 2 专用的叠加文件：netns 与 superagent 两个服务（只在 Tier 2 形态存在）。
 const TIER2_OVERLAY=join(BASE,'compose.tier2.yml');
 
 // ---- 栈内调用 --------------------------------------------------------------
@@ -119,7 +115,7 @@ async function until(fn,ms=120_000,label='断言') {
 // ---- 栈的编排 --------------------------------------------------------------
 
 // 隔离栈的叠加文件：把主 compose 的相对路径（../../data、../../secrets、../../along-superagent）
-// 换成本次测试的绝对路径。真实 Tier 1 runner 在回退后处理连接检查。
+// 换成本次测试的绝对路径。
 //
 // 为什么用叠加文件而不是改主 compose：主 compose 是生产形态（§6.4 的 /opt/along 布局），
 // 测试不该改动它。叠加文件是 compose 原生的隔离手段，`!override` 保证替换而不是追加。
@@ -157,21 +153,12 @@ function writeOverlay() {
     // 不一致就拒启——这正是「叶证书配错域名」该有的行为）。
     '    environment:',
     '      ALONG_TLS_CN: '+HOST_NAME,
+    '    secrets: !override [bridge-token]',
     // 本用例不部署远程通知（没有 APNs 私钥），所以删掉 apns-key 引用——
     // file secret 指向不存在的文件会让 up 直接失败。
-    // runner-token **必须保留**：配置了云端 Runner URL 就必须带它，否则 Host 拒绝启动
-    // （host/agent-host.mjs 的启动守卫）。
-    '    secrets: !override [runner-token, bridge-token]',
-    '  agent:',
-    `    container_name: ${CONTAINER_PREFIX}-agent`,
-    `    image: ${IMAGE_TAG}-agent`,
-    '    build:',
-    `      tags: !override ["${IMAGE_TAG}-agent"]`,
     'secrets:',
     '  bridge-token:',
     '    file: '+join(SECRETS,'bridge-token'),
-    '  runner-token:',
-    '    file: '+join(SECRETS,'runner-token'),
     '  model-credentials:',
     '    file: '+join(SECRETS,'model-credentials'),
     '',
@@ -225,20 +212,6 @@ function compose(args,{cwd=DEPLOY_DIR,input,timeout=90_000}={}) {
   return {status:result.status,stdout:result.stdout??'',stderr:result.stderr??''};
 }
 
-/**
- * Tier 1 形态的 compose 调用（**不叠加** tier2 文件）。
- *
- * 回退就是「去掉 Tier 2 叠加文件」——用 Tier 2 的文件重建出来的不是回退形态：
- * ALONG_EVENT_INGEST 还是 on、443 的发布还在锚点上。
- * 所以回退那一步必须走这个。
- */
-function composeTier1(args,{cwd=DEPLOY_DIR}={}) {
-  const result=spawnSync(DOCKER.bin,[...DOCKER.prefix,'-f',COMPOSE_FILE,'-f',OVERLAY,'-f',ROLLBACK_OVERLAY,
-    '-p',PROJECT,...args],
-    {cwd,encoding:'utf8',timeout:90_000});
-  return {status:result.status,stdout:result.stdout??'',stderr:result.stderr??''};
-}
-
 /** 直接读栈内业务库（沿用 V-1 的取证口径）。 */
 function readRows(dbPath,sql) {
   const db=new DatabaseSync(dbPath,{readOnly:true});
@@ -264,8 +237,6 @@ test('Tier 2 隔离 Linux Compose：TLS 入口、双用户事件同步、后台�
   writeFileSync(join(HOST_STATE,'users.json'),JSON.stringify(USERS.map(userId=>({userId}))),{mode:0o600});
   // 桥接凭证：host 与 superagent 读同一份 0600 的 32 字节 hex 文件。
   writeFileSync(join(SECRETS,'bridge-token'),randomBytes(32).toString('hex'),{mode:0o600});
-  // Tier 1 runner 的内网令牌：Host 启动守卫要求它（配置了云端 Runner URL 就必须有）。
-  writeFileSync(join(SECRETS,'runner-token'),randomBytes(32).toString('hex'),{mode:0o600});
   // 合成的模型密钥占位（0600 单行）：验凭证到位与注入，不验真实模型回合。
   writeFileSync(join(SECRETS,'model-credentials'),'sk-synthetic-placeholder-key',{mode:0o600});
 
@@ -285,7 +256,7 @@ test('Tier 2 隔离 Linux Compose：TLS 入口、双用户事件同步、后台�
   const config=compose(['config','--format','json']);
   assert.equal(config.status,0,config.stderr);
   const rendered=JSON.parse(config.stdout);
-  for (const service of ['host','agent','superagent']) {
+  for (const service of ['host','superagent']) {
     const entry=rendered.services[service];
     assert.equal(entry.image,`${IMAGE_TAG}-${service}`);
     assert.deepEqual(entry.build.tags,[entry.image]);
@@ -535,52 +506,8 @@ test('Tier 2 隔离 Linux Compose：TLS 入口、双用户事件同步、后台�
   assert.equal(afterRotate.body.ready,true,'同根同域换叶后原配对应继续有效');
   const newLeaf=new X509Certificate(readFileSync(join(rotatedVersion,'fullchain.pem')));
   assert.equal(afterRotate.fingerprint,newLeaf.fingerprint256,'原配对请求应实际收到新叶');
-  t.diagnostic('锚点重建和同根换叶通过，开始回退到 Tier 1');
+  t.diagnostic('锚点重建和同根换叶通过');
 
-  // ---- 10. 回退（手册 §6.5，第二轮复核 P1-3）----
-  //
-  // 回退 = 去掉 Tier 2 叠加文件并重建 Host。**顺序要紧**：
-  // Tier 2 形态下 443 的发布在锚点 netns 上，而 Tier 1 的 Host 自己发布 443——
-  // 锚点还在跑着就重建 Tier 1 的 Host，会报 "port is already allocated"。
-  // 所以回退必须**先停掉 superagent 与 netns**，再重建 Tier 1 的 Host。
-  //
-  // 回退的验收：旧连接与 runner 仍 200、事件入口 503（预期）、
-  // 两份 SQLite 库**保留**（回退是「新链路停用」，不是「数据回滚」）。
-  for (const service of ['superagent','netns']) {
-    const stop=compose(['stop',service]);
-    assert.equal(stop.status,0,`停止 ${service} 失败：${stop.stderr.slice(-2000)}`);
-  }
-  writeFileSync(ROLLBACK_OVERLAY,[
-    'services:',
-    '  host:',
-    `    ports: !override ["127.0.0.1:${port}:4176"]`,
-    '    secrets: !override [runner-token]',
-    '',
-  ].join('\n'));
-  // 回退 = **不叠加** tier2 文件（ALONG_EVENT_INGEST 回到 off、443 的发布回到 Host 自己）。
-  // 叠加文件里还声明了 netns 与 superagent 两个服务，所以回退时那个叠加文件
-  // 必须整个不参与——否则重建出来的还是 Tier 2 形态。
-  const rollbackHost=composeTier1(['up','-d','--no-deps','--force-recreate','host']);
-  assert.equal(rollbackHost.status,0,`回退重建 Host 失败：${rollbackHost.stderr.slice(-2000)}`);
-  const rollbackHealth=await until(async()=>{
-    const response=await phoneRequest({path:'/health',method:'GET'});
-    assert.equal(response.status,200);
-    return response;
-  },30_000,'回退后的 TLS 入口');
-  assert.equal(rollbackHealth.fingerprint,newLeaf.fingerprint256);
-  for (const token of tokens) {
-    const response=await phoneRequest({path:'/connection/status',body:{runtime:'dsh-superagent'},token});
-    assert.equal(response.status,200,`回退后原配对及 runner 就绪：${response.text}`);
-    assert.equal(response.body.ready,true);
-    assert.equal(response.body.dsh,true);
-  }
-  // 事件入口 503：回退后新链路停用，属预期。
-  const eventsAfterRollback=await phoneRequest({path:'/events',body:message('tier2 rollback',"tier2-rollback"),token:tokens[0]});
-  assert.equal(eventsAfterRollback.status,503,`回退后事件入口应 503（预期），实际 ${eventsAfterRollback.status}`);
-  // 两份库保留。
-  for (const name of ['along/along.sqlite','engine/orchestrator.sqlite']) {
-    assert.ok(existsSync(join(SUPER_STATE,name)),`回退后 ${name} 必须保留（回退不是数据回滚）`);
-  }
   assert.equal(readRows(dbPath,"SELECT status FROM delivery WHERE event_id='tier2-pending'")[0].status,'delivered');
 });
 

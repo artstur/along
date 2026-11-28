@@ -1,13 +1,8 @@
 // node examples/guangzhou-health-replay.mjs                     # source observations and timeline
-// node examples/guangzhou-health-replay.mjs --stage short-sleep # Along/DSH goal request on stdout
-// --plan FILE accepts a previously adopted layout. --run-tag NAME starts a distinct replay.
-import {readFileSync} from 'node:fs';
-import {createHash} from 'node:crypto';
+// node examples/guangzhou-health-replay.mjs --stage short-sleep # bounded synthetic observations on stdout
 import {parseArgs} from 'node:util';
 import {pathToFileURL} from 'node:url';
-import {agentHealthSnapshot,cleanPlanningContext,createPlanningContext} from '../web/contextual-planning.mjs';
-import {validateAdaptiveLayout} from '../web/adaptive-ui.mjs';
-import {createGoalSuperAgentRequest} from '../web/super-agent.mjs';
+import {cleanHealthContext} from '../web/contextual-planning.mjs';
 
 const minute=60_000,day=1_440*minute;
 const at=(date,time)=>date+'T'+time+':00+08:00';
@@ -103,7 +98,7 @@ function healthFacts(stage) {
       averageMinutes:Math.floor(total(sessions)/sessions.length),lastObservedAt:iso(midnight(Date.parse(last.start)))};
   }).sort((a,b)=>b.lastObservedAt.localeCompare(a.lastObservedAt));
   const sleepSummary=sleepFacts(now);
-  return agentHealthSnapshot({contextReviewAllowed:true,selectedTypes:['sleep','workout'],capturedAt:stage.at,
+  return cleanHealthContext({selectedTypes:['sleep','workout'],capturedAt:stage.at,
     workoutCount:week.length,workoutMinutes:total(week),sleepMinutes:sleepSummary.latestNightMinutes,sleepSummary,
     workoutSummary:{windowDays:28,weekStartAt:iso(weekStart),todayMinutes:total(onDay(0)),todayCount:onDay(0).length,
       yesterdayMinutes:total(onDay(1)),latestWorkoutAt:recent.at(-1)?.start??null,patterns}});
@@ -115,33 +110,25 @@ function availableEvidence(stage) {
   return {available,missing};
 }
 
-export function makeRequest(stageId,{currentPlan=acceptedPlan,recentDecisions=[],runTag=''}={}) {
-  const index=stages.findIndex(s=>s.id===stageId);
-  if (index<0) throw Error('未知阶段，可选 '+stages.map(s=>s.id).join(', '));
-  const stage=stages[index],after=healthFacts(stage),before=index?healthFacts(stages[index-1]):null;
-  const {available,missing}=availableEvidence(stage);
-  const plan=validateAdaptiveLayout(currentPlan,'health');
-  const history=available.map(e=>({role:'user',text:'[合成回放材料] '+e.source+'，采集于 '+e.observedAt+'。'+e.detail}));
-  const message='合成数据回放，仅评估，不预约、不推送。'+profile.person+profile.preferences+
-    '本次观测：'+stage.signal+'。未提供的来源：'+(missing.join('、')||'见每份材料中注明的缺口')+'。结合已有安排和证据判断是否需要调整，说明依据。';
-  const hash=createHash('sha256').update(JSON.stringify({after,before,plan,history,message,recentDecisions,runTag})).digest('hex').slice(0,14);
-  const revisionId='along-review-gz-'+stage.id+'-'+hash;
-  const localPlanning=createPlanningContext({before,after,goalIntent:profile.goal,currentPlan:plan,recentDecisions,
-    now:new Date(stage.at),revisionId,cause:stage.id==='friday-weekend'?'review':'observation'});
-  const planning=cleanPlanningContext({...localPlanning,timezone:profile.timezone,localDate:stage.at.slice(0,10)});
-  return createGoalSuperAgentRequest({requestId:revisionId,domain:'health',goal:{title:'睡眠与运动',target:180},
-    snapshot:{...after,planning,synthetic:true},message,history});
+function stageFixture(stageId) {
+  const index=stages.findIndex(stage=>stage.id===stageId);
+  if (index<0) throw Error('未知阶段，可选 '+stages.map(stage=>stage.id).join(', '));
+  const stage=stages[index];
+  return {
+    synthetic:true,profile,stage,plan:acceptedPlan,
+    previous:index?healthFacts(stages[index-1]):null,
+    current:healthFacts(stage),
+    evidence:availableEvidence(stage),
+  };
 }
 
 if (process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   try {
-    const {values}=parseArgs({options:{stage:{type:'string'},plan:{type:'string'},'run-tag':{type:'string'}}});
-    if (!values.stage&&(values.plan||values['run-tag'])) throw Error('--plan 和 --run-tag 需要指定 --stage');
-    const result=values.stage?makeRequest(values.stage,{runTag:values['run-tag'],
-      currentPlan:values.plan?JSON.parse(readFileSync(values.plan,'utf8')):acceptedPlan}):{
-      profile,scope:'全量合成样本；没有读取真实健康、日历、到访、天气或地图数据。各阶段默认沿用同一份用户已确认的初始安排；只有实际采用新安排后才传入 --plan。',
+    const {values}=parseArgs({options:{stage:{type:'string'}}});
+    const result=values.stage?stageFixture(values.stage):{
+      profile,scope:'全量合成样本；没有读取真实健康、日历、到访、天气或地图数据。',
       healthSource:{observedFrom:at('2026-10-13','00:00'),observedThrough:stages.at(-1).at,
-        provenance:'仿 Apple Health 的合成记录；请求只含分组汇总。睡眠日 18:00 关窗，结束时间是睡眠记录边界。运动分组的近期计数窗口为 7 天。'},
+        provenance:'仿 Apple Health 的合成记录；阶段输出只含分组汇总。睡眠日 18:00 关窗，结束时间是睡眠记录边界。运动分组的近期计数窗口为 7 天。'},
       nights,workouts,evidence,acceptedPlan,stages:stages.map(s=>({...s,availableSources:availableEvidence(s).available.map(e=>e.id),missingSources:availableEvidence(s).missing})),
     };
     process.stdout.write(JSON.stringify(result,null,2)+'\n');

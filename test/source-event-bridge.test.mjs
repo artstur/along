@@ -5,13 +5,13 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {createSourceJournal,createSourceEventBridge,createHostSourceEventBridge,sourceDigest} from '../host/source-event-bridge.mjs';
-import {createOkxConnection} from '../host/okx-connection.mjs';
+import {createDeviceSourceGateway} from '../host/device-source-gateway.mjs';
+import {deviceAwareSourceConnection} from '../host/device-source-routes.mjs';
 import {createBridge} from '../host/along-bridge.mjs';
 
 const WHO={userId:'u_00112233',deviceId:'d_00112233'},GOAL='g_source_goal',OTHER='g_source_other',TOKEN='b'.repeat(64);
 const CREDENTIALS={apiKey:'synthetic-source-key',secretKey:'synthetic-source-secret',passphrase:'synthetic-source-pass'};
 const NOW=Date.parse('2026-11-18T01:00:00Z');
-const response=data=>new Response(JSON.stringify({code:'0',data}),{headers:{'content-type':'application/json'}});
 function temp(t){const dir=mkdtempSync(join(tmpdir(),'along-source-bridge-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));return dir;}
 test('a slow source scan leaves another user free to pump without duplicating the first scan',async t=>{
  const other={userId:'u_44556677',deviceId:'d_44556677'};
@@ -37,18 +37,13 @@ test('a slow source scan leaves another user free to pump without duplicating th
  assert.deepEqual(reads,[other.userId,WHO.userId]);
 });
 async function fixture(t,options={}){
- const dir=temp(t),state={now:NOW,equity:'1234.56',perm:'read_only',requests:[],events:[],results:[],calls:[],errors:[],goals:new Map([[GOAL,true],[OTHER,true]]),who:WHO};
+ const dir=temp(t),state={now:NOW,equity:1234.56,requests:[],events:[],results:[],errors:[],goals:new Map([[GOAL,true],[OTHER,true]]),who:WHO};
  const journal=createSourceJournal({dir:join(dir,'events'),now:()=>state.now});
- const remote=async(url,opts)=>{
-  state.calls.push({url,method:opts.method});
-  const path=new URL(url).pathname;
-  if(path==='/api/v5/public/time')return response([{ts:String(state.now)}]);
-  if(path==='/api/v5/account/config')return response([{perm:state.perm}]);
-  if(path==='/api/v5/account/balance')return response([{totalEq:state.equity,details:[{ccy:'USDT'}]}]);
-  if(path==='/api/v5/account/positions')return response([]);
-  throw Error('unexpected synthetic provider path');
+ const makeConnection=(sourceJournal=journal)=>{
+  const gateway=createDeviceSourceGateway({dir:join(dir,'device-sources'),journal:sourceJournal,now:()=>state.now});
+  const facade=deviceAwareSourceConnection({gateway,binding:id=>state.who?.userId===id?state.who:null});
+  return {gateway,facade};
  };
- const makeConnection=(sourceJournal=journal,fetchImpl=remote)=>createOkxConnection({dir:join(dir,'vault'),sourceJournal,fetchImpl,now:()=>state.now});
  const connection=makeConnection(options.journalOverride?.(journal)??journal);
  const detail=goal=>({goal:{id:goal,userId:WHO.userId,status:'active',currentRevision:1},revision:{goalId:goal,userId:WHO.userId,status:'active',revision:1},dataSources:state.goals.get(goal)?[{provider:'okx',status:'recommended'}]:[]});
  const server=createServer(async(req,res)=>{
@@ -70,16 +65,28 @@ async function fixture(t,options={}){
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
  const endpoint='http://127.0.0.1:'+server.address().port,bridge=createBridge({url:endpoint,token:TOKEN});
- const makePump=(c=connection,j=journal,extra={})=>createHostSourceEventBridge({journal:j,connection:c,bridge,endpoint,
+ const makePump=(c=connection,j=journal,extra={})=>createHostSourceEventBridge({journal:j,connection:c.facade,bridge,endpoint,
   stillBound:who=>Boolean(state.who)&&who.userId===state.who.userId&&who.deviceId===state.who.deviceId,
   now:()=>state.now,onError:code=>state.errors.push(code),...extra});
  const pump=makePump();t.after(()=>pump.close());
- const connect=(c=connection,goalId=GOAL)=>c.handle({userId:WHO.userId,goalId,input:{action:'connect',site:'global',credentials:CREDENTIALS},stillAuthorized:()=>state.goals.get(goalId)===true});
+ let serial=0;
+ const device=(input,c=connection,goalId=GOAL)=>c.gateway.handle({...WHO,goalId,
+  input:{provider:'okx',goalId,...input},stillAuthorized:()=>state.goals.get(goalId)===true});
+ const publish=(grantId,c=connection,goalId=GOAL)=>device({action:'publish',grantId,eventId:'result_'+ ++serial,
+  sequence:serial,permission:'read_only',observedAt:new Date(state.now).toISOString(),summary:{tradingEquityUsd:state.equity,assetCount:1,positionCount:0}},c,goalId);
+ let grant;
+ const connect=async(c=connection,goalId=GOAL)=>{
+  const {currentGrantId}=await device({action:'context'},c,goalId);
+  const opened=await device({action:'open',requestId:'connect_'+ ++serial,expectedGrantId:currentGrantId},c,goalId);
+  grant=opened.grantId;return publish(grant,c,goalId);
+ };
+ const refresh=()=>publish(grant);
+ const disconnect=(c=connection)=>device({action:'disconnect',grantId:grant,eventId:'disconnect_'+ ++serial,sequence:serial},c);
  const request=(id='read_1',current=journal.current(WHO.userId,GOAL),goalId=GOAL)=>({request_id:id,goal_id:goalId,provider:'okx',capability:'trading_account_summary',generation:current.generation,revision:current.revision,max_age_seconds:1800});
- return{dir,state,journal,connection,makeConnection,makePump,pump,connect,request,endpoint,bridge};
+ return{dir,state,journal,connection,makeConnection,makePump,pump,connect,refresh,disconnect,device,request,endpoint,bridge};
 }
 
-test('verified vault save emits only bound metadata over the private bridge; summaries require a specific authorized request',async t=>{
+test('a verified device observation emits only bound metadata over the private bridge; summaries require a specific authorized request',async t=>{
  const f=await fixture(t);await f.connect();await f.pump.pump(WHO);
  assert.equal(f.state.events.length,1);const event=f.state.events[0];
  assert.deepEqual(Object.keys(event).sort(),['capabilities','event_id','generation','goal_id','occurred_at','provider','reference','revision','state']);
@@ -96,56 +103,60 @@ test('verified vault save emits only bound metadata over the private bridge; sum
 
 test('status and same-data refresh retries do not invent events; changed data advances revision without changing authorization epoch',async t=>{
  const f=await fixture(t);await f.connect();await f.pump.pump(WHO);const first=f.journal.current(WHO.userId,GOAL);
- for(let n=0;n<3;n++)await f.connection.handle({userId:WHO.userId,goalId:GOAL,input:{action:'status'}});
- f.state.now+=60_000;await f.connection.handle({userId:WHO.userId,goalId:GOAL,input:{action:'refresh'}});await f.pump.pump(WHO);
+ for(let n=0;n<3;n++)await f.device({action:'status'});
+ f.state.now+=60_000;await f.refresh();await f.pump.pump(WHO);
  assert.equal(f.state.events.length,1);assert.equal(f.journal.current(WHO.userId,GOAL).reference,first.reference);
- f.state.now+=60_000;f.state.equity='1300';await f.connection.handle({userId:WHO.userId,goalId:GOAL,input:{action:'refresh'}});await f.pump.pump(WHO);
+ f.state.now+=60_000;f.state.equity=1300;await f.refresh();await f.pump.pump(WHO);
  const last=f.journal.current(WHO.userId,GOAL);assert.equal(last.generation,first.generation);assert.ok(last.revision>first.revision);assert.equal(f.state.events.length,2);
 });
 
-test('a saved vault survives an interruption before outbox commit and restarts with exactly one stable ready event',async t=>{
+test('a durable device observation resumes after interruption before the journal commit',async t=>{
  let failOnce=true;
- const f=await fixture(t,{journalOverride:j=>({...j,commitSaved(args){if(failOnce){failOnce=false;throw Error('synthetic interruption after save');}return j.commitSaved(args);}})});
- await f.connect();assert.equal(f.journal.outbox(WHO.userId).length,0);
- const persistedStamp=(await f.connection.handle({userId:WHO.userId,goalId:GOAL,input:{action:'status'}})).state;assert.equal(persistedStamp,'connected');
+ const f=await fixture(t,{journalOverride:j=>({...j,recordVerifiedState(...args){
+  if(failOnce){failOnce=false;throw Error('synthetic interruption after save');}
+  return j.recordVerifiedState(...args);
+ }})});
+ await assert.rejects(f.connect(),{code:'storage_unavailable'});
+ assert.deepEqual(f.journal.outbox(WHO.userId).map(e=>e.state),['disconnected']);
  const reopenedJournal=createSourceJournal({dir:join(f.dir,'events'),now:()=>f.state.now});
- const reopened=f.makeConnection(reopenedJournal,()=>{throw Error('recovery may not refresh network');}),pump=f.makePump(reopened,reopenedJournal);t.after(()=>pump.close());
- await pump.pump(WHO);assert.equal(f.state.events.length,1);const id=f.state.events[0].event_id;await pump.pump(WHO);assert.equal(f.state.events.length,1);assert.equal(f.state.events[0].event_id,id);
+ const reopened=f.makeConnection(reopenedJournal),pump=f.makePump(reopened,reopenedJournal);
+ t.after(()=>pump.close());
+ await pump.pump(WHO);await pump.pump(WHO);
+ assert.deepEqual(f.state.events.map(e=>e.state),['ready']);
 });
 
-test('disconnect crash recovery invalidates old reads and a reconnect gets a later generation',async t=>{
- const f=await fixture(t);await f.connect();await f.pump.pump(WHO);const old=f.journal.current(WHO.userId,GOAL);
- let failOnce=true;const interrupted={...f.journal,commitAbsent(args){if(failOnce){failOnce=false;throw Error('synthetic disconnect interruption');}return f.journal.commitAbsent(args);}};
- await f.makeConnection(interrupted).handle({userId:WHO.userId,goalId:GOAL,input:{action:'disconnect'}});
- const reopenedJournal=createSourceJournal({dir:join(f.dir,'events'),now:()=>f.state.now}),reopened=f.makeConnection(reopenedJournal),pump=f.makePump(reopened,reopenedJournal);t.after(()=>pump.close());
- await pump.pump(WHO);assert.equal(f.state.events.at(-1).state,'disconnected');
- f.state.now+=1000;await f.connect(reopened);f.state.requests=[f.request('old_read',old)];await pump.pump(WHO);
- const latest=reopenedJournal.current(WHO.userId,GOAL);assert.ok(latest.generation>old.generation);assert.equal(f.state.results.at(-1).state,'denied');assert.equal(f.state.results.at(-1).generation,old.generation);assert.equal(f.state.results.at(-1).data,undefined);
- assert.throws(()=>reopenedJournal.recover({userId:WHO.userId,goalId:GOAL,stamp:{generation:old.generation,revision:old.revision,reference:old.reference,occurredAt:old.occurredAt},digest:old.digest}),/source bridge/);
- assert.equal(reopenedJournal.current(WHO.userId,GOAL).reference,latest.reference);
+test('device disconnection invalidates old reads and a reconnect gets a later generation',async t=>{
+ const f=await fixture(t);await f.connect();await f.pump.pump(WHO);
+ const old=f.journal.current(WHO.userId,GOAL);
+ assert.equal((await f.disconnect()).status,'accepted');
+ await f.pump.pump(WHO);assert.equal(f.state.events.at(-1).state,'disconnected');
+ f.state.now+=1000;await f.connect();f.state.requests=[f.request('old_read',old)];await f.pump.pump(WHO);
+ const latest=f.journal.current(WHO.userId,GOAL);
+ assert.ok(latest.generation>old.generation);assert.equal(f.state.results.at(-1).state,'denied');
+ assert.equal(f.state.results.at(-1).generation,old.generation);assert.equal(f.state.results.at(-1).data,undefined);
 });
 
-test('current goal withdrawal revokes credentials and old requests without using historical UI snapshots',async t=>{
+test('current goal withdrawal revokes the device source and old requests without using historical UI snapshots',async t=>{
  const f=await fixture(t);await f.connect();await f.pump.pump(WHO);const before=f.journal.current(WHO.userId,GOAL);
  f.state.goals.set(GOAL,false);f.state.requests=[f.request('withdrawn',before)];await f.pump.pump(WHO);
  assert.equal(f.state.events.at(-1).state,'revoked');assert.deepEqual(f.state.events.at(-1).capabilities,[]);
- assert.equal((await f.connection.handle({userId:WHO.userId,goalId:GOAL,input:{action:'status'}})).state,'disconnected');assert.equal(f.state.results.at(-1).state,'denied');assert.equal(f.state.results.at(-1).data,undefined);
+ assert.equal((await f.connection.facade.handle({...WHO,goalId:GOAL,input:{action:'status'}})).state,'disconnected');assert.equal(f.state.results.at(-1).state,'denied');assert.equal(f.state.results.at(-1).data,undefined);
  const count=f.state.events.length;await f.pump.pump(WHO);assert.equal(f.state.events.length,count);
 });
 
 test('stale pending reads recover after a real same-data refresh without a new source event or automatic network refresh',async t=>{
- const f=await fixture(t);await f.connect();await f.pump.pump(WHO);const old=f.journal.current(WHO.userId,GOAL),network=f.state.calls.length;
+ const f=await fixture(t);await f.connect();await f.pump.pump(WHO);const old=f.journal.current(WHO.userId,GOAL);
  f.state.now+=1900_000;f.state.requests=[f.request('stale_read')];await f.pump.pump(WHO);
- assert.equal(f.state.results.at(-1).state,'stale');assert.equal(f.state.results.at(-1).data,undefined);assert.equal(f.state.calls.length,network);
+ assert.equal(f.state.results.at(-1).state,'stale');assert.equal(f.state.results.at(-1).data,undefined);
  f.state.now+=1000;await f.pump.pump(WHO);assert.equal(f.state.results.length,1);
- await f.connection.handle({userId:WHO.userId,goalId:GOAL,input:{action:'refresh'}});await f.pump.pump(WHO);
+ await f.refresh();await f.pump.pump(WHO);
  assert.equal(f.state.events.length,1);assert.equal(f.journal.current(WHO.userId,GOAL).reference,old.reference);
  assert.equal(f.state.results.at(-1).state,'ready');assert.equal(f.state.results.at(-1).observed_at,new Date(f.state.now).toISOString());assert.equal(f.state.results.length,2);
 });
 
 test('a same-generation read follows a newer revision only after that fact is flushed',async t=>{
  const f=await fixture(t);await f.connect();await f.pump.pump(WHO);const old=f.journal.current(WHO.userId,GOAL);
- f.state.now+=1000;f.state.equity='1400';await f.connection.handle({userId:WHO.userId,goalId:GOAL,input:{action:'refresh'}});
+ f.state.now+=1000;f.state.equity=1400;await f.refresh();
  f.state.requests=[f.request('follow_new',old)];await f.pump.pump(WHO);
  assert.equal(f.state.events.at(-1).revision,f.state.results.at(-1).revision);assert.ok(f.state.results.at(-1).revision>old.revision);assert.equal(f.state.results.at(-1).data.tradingEquityUsd,1400);
 });
@@ -159,7 +170,7 @@ test('foreign goal and malformed requests never receive summary data; pairing ch
 });
 
 // This source store is a synthetic admitted-native-summary seam, not an actual account or permission claim.
-test('a persisted verified native producer can replace the vault adapter and recover lost hooks without copying credentials',async t=>{
+test('a persisted verified device observation can recover lost journal hooks',async t=>{
  const f=await fixture(t),file=join(f.dir,'admitted-native.json');
  const summary={tradingEquityUsd:1250,assetCount:2,positionCount:1};
  const metadata={connectionId:'native_connection_A',version:1,state:'ready',observedAt:new Date(f.state.now).toISOString(),digest:sourceDigest(summary)};

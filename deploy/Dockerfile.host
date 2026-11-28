@@ -12,10 +12,6 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 # 构建上下文仅含 .dockerignore 放行的 Host 模块与任务协议文件。
 COPY host/ host/
-# host→web 共享 import 闭包，按 tools/build.mjs 同款平铺布局进镜像。闭包以
-# `grep -rn "from '../web/" host/*.mjs` 实测（2026-11-20）：goal-agent-core、adaptive-ui、
-# super-agent、contextual-planning、loop、health、task-results 共 7 个；闭包随代码演进会变，
-# 改 host→web 引用后同步改这里。
-COPY web/goal-agent-core.mjs web/adaptive-ui.mjs web/super-agent.mjs web/contextual-planning.mjs web/loop.mjs web/health.mjs web/task-results.mjs web/
+COPY web/task-results.mjs web/
 EXPOSE 4176
 CMD ["node", "host/agent-host.mjs"]

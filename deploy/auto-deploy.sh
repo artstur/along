@@ -92,7 +92,7 @@ PROBE_URL="${ALONG_DEPLOY_PROBE_URL:-http://127.0.0.1:3083/}"
 # 注意用的是 ${VAR-default} 而不是 ${VAR:-default}：**显式设成空串**表示"不核对这一类"
 #（隔离栈没有生产那样的卷与凭证），只有**没有设**才取默认值。
 EXPECT_BINDS="${ALONG_DEPLOY_EXPECT_BINDS-host:/data=data/host superagent:/var/lib/dsh=data/superagent/dsh superagent:/var/lib/along=data/superagent/along superagent:/var/lib/memory=data/superagent/memory}"
-EXPECT_SECRETS="${ALONG_DEPLOY_EXPECT_SECRETS-runner-token=secrets/runner-token memory-env=secrets/memory-env bridge-token=data/superagent/along/data/bridge-token}"
+EXPECT_SECRETS="${ALONG_DEPLOY_EXPECT_SECRETS-memory-env=secrets/memory-env bridge-token=data/superagent/along/data/bridge-token}"
 EXPECT_CONTEXTS="${ALONG_DEPLOY_EXPECT_CONTEXTS-host=along}"
 EXPECT_ADDCTX="${ALONG_DEPLOY_EXPECT_ADDCTX-superagent:along=along-superagent}"
 # 切换前核对镜像产物与源码是否一致（默认开；关掉就只剩 mtime 隔离这一道防线）。
@@ -201,7 +201,7 @@ check_state_writable() {
       fi
     fi
   done
-  log "STATE 台账路径可写（$STATE_DIR、$VERSIONS_DIR）"
+  log "STATE 台账路径可写（${STATE_DIR}、${VERSIONS_DIR}）"
 }
 
 # ---------- 取提交 ----------
@@ -244,14 +244,14 @@ resolve_sha() {
   local url="$1" pin="$2" checkout="$3" sha
   if [ -n "$pin" ]; then
     sha="$pin"
-    log "SHA 使用钉住的提交 $sha（$url）"
+    log "SHA 使用钉住的提交 ${sha}（${url}）"
   else
     sha="$(fetched_sha "$checkout")"
     [ -n "$sha" ] || { log "ERROR $url 的 $BRANCH 没有取到提交"; return 1; }
     log "SHA $url 的 $BRANCH 是 $sha"
   fi
   git_in "$checkout" cat-file -e "${sha}^{commit}" 2>/dev/null || {
-    log "ERROR 本地对象库里没有 $sha（先 fetch 一次）"
+    log "ERROR 本地对象库里没有 ${sha}（先 fetch 一次）"
     return 1
   }
   printf '%s' "$sha"
@@ -512,7 +512,7 @@ verify_image_content() {
         return 1
       fi
       if [ "$src_hash" != "$img_hash" ]; then
-        log "ERROR 镜像 $image 里的 $src_path/$rel 与源码不一致（镜像 $img_hash / 源码 $src_hash）"
+        log "ERROR 镜像 $image 里的 $src_path/$rel 与源码不一致（镜像 $img_hash / 源码 ${src_hash}）"
         return 1
       fi
     done <<EOF
@@ -844,9 +844,9 @@ cmd_bootstrap() {
   # ——而那时容器已经切过去了，台账却还指着旧版本。**登记完整体交给服务账号**。
   if [ "$(id -u)" = "0" ] && [ -n "$STATE_USER" ]; then
     if chown -R "$STATE_USER" "$STATE_DIR" 2>/dev/null; then
-      log "BOOTSTRAP 状态目录 $STATE_DIR（含版本台账）已交给 $STATE_USER"
+      log "BOOTSTRAP 状态目录 ${STATE_DIR}（含版本台账）已交给 $STATE_USER"
     else
-      log "ERROR 没能把 $STATE_DIR 交给 $STATE_USER：服务账号下一轮写台账会 Permission denied"
+      log "ERROR 没能把 $STATE_DIR 交给 ${STATE_USER}：服务账号下一轮写台账会 Permission denied"
     fi
   fi
   # 登记完当场自检：服务账号能不能写。
@@ -861,14 +861,14 @@ cmd_rollback() {
   compose_file="$(state_get "$PREV_STATE_FILE" COMPOSE_FILE || true)"
   release="$(state_get "$PREV_STATE_FILE" RELEASE_DIR || true)"
   if [ -z "$host_image" ] || [ -z "$compose_file" ]; then
-    die "没有可回退的上一成功版本记录（$PREV_STATE_FILE）"
+    die "没有可回退的上一成功版本记录（${PREV_STATE_FILE}）"
   fi
   rollback_to "$host_image" "$sa_image" "$compose_file" || die "回退失败"
   # 回退成功后，把状态对调：回退目标成为当前版本，被回退的版本留作上一版本。
   if [ -f "$STATE_FILE" ]; then cp -f "$STATE_FILE" "$PREV_STATE_FILE.tmp"; fi
   cp -f "$PREV_STATE_FILE" "$STATE_FILE"
   [ -f "$PREV_STATE_FILE.tmp" ] && mv -f "$PREV_STATE_FILE.tmp" "$PREV_STATE_FILE"
-  log "ROLLBACK 已回退到上一成功版本（发布目录 $release）"
+  log "ROLLBACK 已回退到上一成功版本（发布目录 ${release}）"
 }
 
 cmd_run() {
@@ -887,10 +887,10 @@ cmd_run() {
   last_along="$(state_get "$STATE_FILE" ALONG_SHA || true)"
   last_sa="$(state_get "$STATE_FILE" SUPERAGENT_SHA || true)"
   if [ -n "$last_along" ] && [ "$last_along" = "$along_sha" ] && [ "$last_sa" = "$sa_sha" ]; then
-    log "SKIP 两个提交都没变（along=$along_sha superagent=$sa_sha），不构建也不重启"
+    log "SKIP 两个提交都没变（along=$along_sha superagent=${sa_sha}），不构建也不重启"
     return 0
   fi
-  log "CHANGE 上游有更新：along ${last_along:-（无记录）} → $along_sha，superagent ${last_sa:-（无记录）} → $sa_sha"
+  log "CHANGE 上游有更新：along ${last_along:-（无记录）} → ${along_sha}，superagent ${last_sa:-（无记录）} → $sa_sha"
 
   local avail
   avail="$(free_kb || echo 0)"
@@ -906,7 +906,7 @@ cmd_run() {
   verify_paths "$compose_file" "$release" || die "卷与配置的路径核对不通过，不构建"
 
   if [ "$DRY_RUN" = "1" ]; then
-    log "DRY-RUN 只做计划：会构建 $HOST_IMAGE 与 $SUPERAGENT_IMAGE（编排 $compose_file）"
+    log "DRY-RUN 只做计划：会构建 $HOST_IMAGE 与 ${SUPERAGENT_IMAGE}（编排 ${compose_file}）"
     log "DRY-RUN 目标提交 along=$along_sha superagent=$sa_sha"
     return 0
   fi

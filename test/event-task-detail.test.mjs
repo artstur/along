@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installDomStub} from './dom-stub.mjs';
 import {recommendation} from './recommendation-fixture.mjs';
-const config={baseURL:'https://localhost:4176',fingerprint:'A'.repeat(64),token:'b'.repeat(64)};
+const config={baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
 let instance=0;
 async function fixture({records=true,typed=false}={}) {
   const goal={id:'goal_detail',domain:'custom',status:'active',revision:1,title:'周末安排',metric:null,context:[],
@@ -23,7 +23,7 @@ async function fixture({records=true,typed=false}={}) {
   const messages={bound:{eventId:'bound',role:'assistant',goalId:goal.id,taskId:'research_task',text:'后台结果',audience:'background',status:'received',recommendation:r,notificationEventId:'bound'},
     other:{eventId:'other',role:'assistant',goalId:goal.id,taskId:'outing_task',text:'另一项结果',audience:'background',status:'received',recommendation:other}};
   const saved={version:1,recommendationsVersion:1,conversationVersion:1,userId:'detail_user',cursor:2,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages,drafts:{'goal:goal_detail':'我的草稿'}};
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:detail_user':JSON.stringify(saved)}});
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'detail_user',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:detail_user':JSON.stringify(saved)}});
   const calls=[];
   window.AlongAgentBridge={request:async r=>{calls.push(r);if(r.path==='/connection/status')return {along:true,ready:true,eventProtocol:1,userId:'detail_user'};if(r.path==='/sync')return {items:[]};if(r.path==='/sync/ack')return {acked:0};throw Error(r.path);},notification:async()=>({})};
   await import('../web/app.mjs?task-details='+ ++instance);await new Promise(r=>setTimeout(r,30));
@@ -72,8 +72,8 @@ test('independent: mismatched recommendation route cannot navigate to another go
  const goal=id=>({id,domain:'custom',status:'active',revision:1,title:'目标'+id,metric:null,context:[],tasks:[{id:'a_'+id,goalId:id,status:'open',content:'研究甲',revision:1},{id:'b_'+id,goalId:id,status:'open',content:'研究乙',revision:1}]});
  const one=goal('one'),two=goal('two');const m={eventId:'rec_result',role:'assistant',text:'后台方案',goalId:'two',taskId:'a_two',audience:'background',recommendation:recommendation(),notificationEventId:'rec_result'};
  const cache={version:1,recommendationsVersion:1,conversationVersion:1,executionVersion:1,userId:'ui_independent',cursor:1,activeGoalId:'one',conversationId:null,goals:{one,two},messages:{rec_result:m},drafts:{}};
- const config={baseURL:'https://localhost:4176',fingerprint:'A'.repeat(64),token:'b'.repeat(64)};
- const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:ui_independent':JSON.stringify(cache)}});
+ const config={baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
+ const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'ui_independent',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:ui_independent':JSON.stringify(cache)}});
  const receipts=[];window.AlongAgentBridge={request:async r=>r.path==='/connection/status'?{along:true,ready:true,eventProtocol:1,userId:'ui_independent'}:r.path==='/sync'?{items:[]}:{acked:0},notification:async(n,v)=>{if(n==='eventTaskOpened')receipts.push(v);return {};}};
  await import('../web/app.mjs?independent-route');await new Promise(r=>setTimeout(r,30));
  assert.match(dom.app.innerHTML,/<h1>目标one<\/h1>/);

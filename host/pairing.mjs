@@ -7,12 +7,11 @@ import {HostError} from './host-error.mjs';
 
 // 多用户配对（docs/cloud-deploy-multi-user.md §3.2，M1；加固机制见 docs/cloud-security-hardening.md §3.1）。
 // 三个文件都在 host 状态目录：
-// - pairings.json：绑定表（数组，每用户一条 {hash,user_id,device_id[,expiresAt]}，0600）；旧单对象
-//   pairing.json 启动时幂等升级为一元数组。authorized() 在这张表里按 SHA-256 查找，返回请求自己的绑定。
+// - pairings.json：绑定表（数组，每用户一条 {hash,user_id,device_id[,expiresAt]}，0600）。authorized() 在这张表里按 SHA-256 查找，返回请求自己的绑定。
 //   文件即绑定的唯一事实来源（SD-H15）：readPairings 每请求纯读，缺失/损坏按空表 fail-closed
 //   （全部 401，重新发码配对自愈）；写侧共用 withPairingsLock（锁内重读 → 改 → 原子替换）。
 // - users.json：静态用户表（部署者写入，0600）：[{"userId":"u_xxxxxxxx","label":"…"}]。
-//   配置云端 Runner 时必填。启动时存在用户表即选择多用户形态，不生成通用码。
+//   云端必填。启动时存在用户表即选择多用户形态，不生成通用码。
 // - pairing-codes.json（0600，原子写替换）：failures 是按来源（归一化连接 IP）分桶的失败滑动窗口
 //   {<source>:["ISO",…]}（旧全局数组格式读到即视为空——15 分钟 TTL 使迁移无意义，G-4），码数组
 //   [code,userId,expiresAt]。CLI（host/pair-code.mjs）与 server 靠这个文件交接，/pair 每次调用重读，
@@ -85,36 +84,7 @@ export function readPairings(dir) {
   return valid;
 }
 
-// 读取绑定表；旧单对象 pairing.json（仅 hash）幂等升级为一元数组并补齐 user_id/device_id：
-// 配对 token 不变、手机无感（对齐 stage-a-tech-design.md §五-1 的既有升级手法）。升级后移除旧文件。
-// expiresAt 随条目透传（G-5），只在合法数值时保留；字段存在但非法的条目整条丢弃
-// （显式非法不授权），字段缺失的既有条目照常保留（永不过期，grandfathered）。
-export function loadPairings(dir) {
-  let entries=null,legacy=false,dirty=false;
-  try { entries=JSON.parse(readFileSync(join(dir,'pairings.json'),'utf8')); }
-  catch (error) {
-    if (error.code!=='ENOENT') throw error;
-    try { entries=JSON.parse(readFileSync(join(dir,'pairing.json'),'utf8')); legacy=true; }
-    catch (legacyError) { if (legacyError.code!=='ENOENT') throw legacyError; }
-  }
-  if (entries===null) return [];
-  if (!Array.isArray(entries)) { entries=[entries]; dirty=true; }
-  const upgraded=[];
-  for (const entry of entries) {
-    if (!entry||typeof entry!=='object'||Array.isArray(entry)||!HASH_RE.test(entry.hash??'')) { dirty=true; continue; }
-    if (Object.hasOwn(entry,'expiresAt')&&!Number.isFinite(entry.expiresAt)) { dirty=true; continue; }
-    const ids=USER_ID_RE.test(entry.user_id??'')&&DEVICE_ID_RE.test(entry.device_id??'')
-      ?{user_id:entry.user_id,device_id:entry.device_id}
-      :(dirty=true,{user_id:USER_ID_RE.test(entry.user_id??'')?entry.user_id:newBoundId('u_'),
-        device_id:DEVICE_ID_RE.test(entry.device_id??'')?entry.device_id:newBoundId('d_')});
-    upgraded.push({hash:entry.hash,...ids,...(Number.isFinite(entry.expiresAt)?{expiresAt:entry.expiresAt}:{})});
-  }
-  if (dirty||legacy) savePairings(dir,upgraded);
-  if (legacy) { try { unlinkSync(join(dir,'pairing.json')); } catch (error) { if (error.code!=='ENOENT') throw error; } }
-  return upgraded;
-}
-
-// 原子写：temp 写 + renameSync 替换（参照 host/daily-action-history.mjs 的手法）。
+// 原子写：temp 写 + renameSync 替换。
 export function savePairings(dir,entries) {
   writeJsonAtomically(join(dir,'pairings.json'),entries);
 }

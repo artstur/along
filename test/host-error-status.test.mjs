@@ -4,7 +4,6 @@ import {readFileSync} from 'node:fs';
 import {HostError, upstream, statusForError} from '../host/host-error.mjs';
 
 const hostSource=readFileSync(new URL('../host/agent-host.mjs',import.meta.url),'utf8');
-const serverSource=readFileSync(new URL('../host/server.mjs',import.meta.url),'utf8');
 
 // 错误分类放在共享的 host/host-error.mjs 里：Agent 宿主与本地服务都要用同一套，
 // 两边对「上游挂了」和「我发错了」的判断不能分叉。这里直接 import 真正发布的那份。
@@ -20,12 +19,6 @@ test('a bad request and a busy host keep their own status',()=>{
   assert.equal(statusForError(new Error('请求过大')),400,'客户端发错了仍然是 400');
   assert.equal(statusForError(new Error('目标名称无效')),400);
   assert.equal(statusForError(new Error('Along 正在处理上一条请求，请稍后再试')),429,'宿主忙着仍然是 429');
-});
-
-test('both host entry points answer an upstream failure with a server-side status',()=>{
-  assert.match(serverSource,/statusForError\(error\)/,'本地服务要按同一套判断答复状态码');
-  assert.match(serverSource,/upstream\(\(\)=>proposeNextStep\(/,'上游调用必须包在 upstream() 里，否则故障会被当成客户端请求不合法');
-  assert.doesNotMatch(serverSource,/json\(res,400,/,'本地服务不能再把上游故障答成 400');
 });
 
 // 判断某个调用点是不是落在 upstream(...) 包装里：向外逐层找出包裹它的调用。

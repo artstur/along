@@ -10,14 +10,12 @@ import {mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync} from 'nod
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {KimiCodeAgent} from '../host/kimi-code-agent.mjs';
 import {taskNotifications} from '../host/task-notifications.mjs';
 import {HostError} from '../host/host-error.mjs';
 import {DeviceSourceError} from '../host/device-source-gateway.mjs';
 import {createDeviceSourceRoute, deviceAwareSourceConnection} from '../host/device-source-routes.mjs';
 import {createSourceJournal, createSourceEventBridge} from '../host/source-event-bridge.mjs';
 import {createBridge} from '../host/along-bridge.mjs';
-import {rememberDailyAction, includeEarlierDailyAction} from '../host/daily-action-history.mjs';
 import * as goalCore from '../web/goal-agent-core.mjs';
 import * as layoutMod from '../web/adaptive-ui.mjs';
 import * as policyMod from '../web/contextual-planning.mjs';
@@ -28,71 +26,13 @@ import * as policyMod from '../web/contextual-planning.mjs';
 // 1. 绑定一致性复查（§3.2「同一用户重新配对会整条替换绑定→旧绑定的在途守卫立即失效；
 //    其他用户的绑定不受影响」）跨 task-notifications / device-source-routes / source-event-bridge 三个守卫实体；
 // 2. 后台泵逐用户：source 事件泵按调用方给定的绑定跑，只处理本用户的 journal 行，不代取他人数据；
-// 3. Kimi 两个用户用同一个 requestId 各得各的会话（实现者只测了 B 查 A 的编号）；
-// 4. /super-agent/goals 的 include（includeEarlierDailyAction）与 remember（normalizeGoalRun 的 pair 参数）
-//    都用请求自身绑定的 token 哈希（验收 #2 只断言了 /super-agent/daily-delegation 查询）；
-// 5. 真实进程重配对全链路：旧 token 401、新 token 接管同一份每用户通知文件、B 完全不受影响。
+
+// 3. 真实进程重配对后旧 token 返回 401，原用户使用新 token，另一用户继续可用。
 
 const USER_A='u_aaaa1111',USER_B='u_bbbb2222';
 const HOST_FILE=fileURLToPath(new URL('../host/agent-host.mjs',import.meta.url));
 const PAIR_CODE_FILE=fileURLToPath(new URL('../host/pair-code.mjs',import.meta.url));
-const HOST_SOURCE=readFileSync(HOST_FILE,'utf8');
 const sha256hex=value=>createHash('sha256').update(value).digest('hex');
-
-// ---- Kimi：两个用户同一个 requestId（§3.2「同一个 requestId 由不同手机发出时互不可见」）-----------
-
-const layout={
-  version:1,title:'日语阅读 60 天',badge:'试运行',summary:'每天用碎片时间阅读。',
-  modules:[{kind:'summary',id:'plan',title:'方案',content:'以读为主。'}],
-  tasks:[{id:'read-10',when:'今天',title:'阅读 10 分钟',detail:'选一段入门材料。',state:'planned'}],questions:[],
-};
-const goalResult={reply:'已拆成一个可持续的 60 天方案。',proposal:{active:true,title:'60 天学会基础日语',target:120,task:'今天阅读 10 分钟',reason:'符合每天 30 分钟的限制'},layout};
-const goalInput={goal:{domain:'health',title:'运动',target:120},snapshot:{},message:'做一个计划',history:[]};
-
-function json(data) { return new Response(JSON.stringify({code:0,msg:'success',data,request_id:'test'}),{status:200,headers:{'content-type':'application/json'}}); }
-function kimiFetch(output) {
-  let created=0;
-  return async(url,options={})=>{
-    const path=new URL(url).pathname;
-    if (path==='/api/v1/meta') return json({server_version:'2.5.0',features:[{name:'swarm',state:'Active'}]});
-    if (path==='/api/v1/auth') return json({models_ready:true});
-    if (path==='/api/v1/oauth/userinfo') return json({kind:'ok',userInfo:{userLevelName:'Pro'}});
-    if (path==='/api/v1/sessions'&&options.method==='POST') return json({id:`session-${++created}`});
-    const match=path.match(/^\/api\/v1\/sessions\/([^/]+)(\/.*)?$/);
-    if (match) {
-      const id=decodeURIComponent(match[1]),rest=match[2]||'';
-      if (rest==='/profile'||rest==='/prompts') return json({accepted:true});
-      if (rest==='') return json({id,busy:false,last_turn_reason:'completed',pending_interaction:'none',updated_at:'2026-11-05T08:00:00Z'});
-      if (rest==='/messages') return json({items:[{role:'assistant',content:[{type:'text',text:output}]}]});
-      if (rest==='/children') return json({items:[]});
-      if (rest==='/transcript') return json({items:[]});
-    }
-    throw Error(`unexpected ${path}`);
-  };
-}
-
-test('Kimi 双用户同一个 requestId：各得各的会话，状态文件两把键，重启后仍互不可见',async()=>{
-  const statePath=join(tmpdir(),`along-rebind-kimi-${crypto.randomUUID()}.json`);
-  try {
-    const agent=new KimiCodeAgent({token:'t',statePath,workspace:'/along',fetchImpl:kimiFetch(JSON.stringify(goalResult))});
-    const a=await agent.startGoal({...goalInput,requestId:'req-same'},USER_A);
-    const b=await agent.startGoal({...goalInput,requestId:'req-same'},USER_B);
-    assert.equal(a.run.requestId,'req-same');
-    assert.equal(b.run.requestId,'req-same');
-    assert.equal(a.run.ticket.id,'session-1');
-    assert.equal(b.run.ticket.id,'session-2','同一 requestId 不共享 Kimi 会话');
-    const saved=JSON.parse(readFileSync(statePath,'utf8'));
-    assert.deepEqual(Object.keys(saved).sort(),[`${USER_A}:req-same`,`${USER_B}:req-same`].sort(),
-      '两个手机的同号运行在同一状态文件里各占一把键');
-    assert.equal((await agent.goalStatus(USER_A,'req-same')).ticket.id,'session-1');
-    assert.equal((await agent.goalStatus(USER_B,'req-same')).ticket.id,'session-2');
-    const restarted=new KimiCodeAgent({token:'t',statePath,workspace:'/along',fetchImpl:kimiFetch(JSON.stringify(goalResult))});
-    assert.equal((await restarted.goalStatus(USER_A,'req-same')).ticket.id,'session-1','重启后 A 的会话指针仍在');
-    assert.equal((await restarted.goalStatus(USER_B,'req-same')).ticket.id,'session-2');
-  } finally { rmSync(statePath,{force:true}); }
-});
-
-// ---- 绑定一致性复查：重配对整条替换绑定 → 旧绑定守卫立即失效、其他用户不受影响（§3.2）-----------
 
 test('通知登记：重配对后旧设备的登记与派发立即失效，新设备重写同一份每用户文件，他人文件不动',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'along-rebind-notes-'));
@@ -106,20 +46,20 @@ test('通知登记：重配对后旧设备的登记与派发立即失效，新�
       readPage:async()=>({items:[]}),send:async route=>{sent.push(route);return 'accepted';}});
     const oldWho={userId:A,deviceId:dA1},bWho={userId:B,deviceId:dB};
     const svcA=make(A),svcB=make(B);
-    svcA.register(oldWho,{expectedUserId:A,token:'ab'.repeat(32),environment:'development'});
-    svcB.register(bWho,{expectedUserId:B,token:'cd'.repeat(32),environment:'development'});
+    svcA.register(oldWho,{expectedUserId:A,notificationScope:'ab'.repeat(32),token:'ab'.repeat(32),environment:'development'});
+    svcB.register(bWho,{expectedUserId:B,notificationScope:'cd'.repeat(32),token:'cd'.repeat(32),environment:'development'});
     // 重配对：同一用户整条替换绑定（user 不变、device 换新），他人不动。
     bindings[A]={userId:A,deviceId:dA2};
     assert.equal(svcA.active(oldWho),false,'旧绑定的登记不再活跃');
-    assert.throws(()=>svcA.register(oldWho,{expectedUserId:A,token:'ee'.repeat(32),environment:'development'}),
+    assert.throws(()=>svcA.register(oldWho,{expectedUserId:A,notificationScope:'ab'.repeat(32),token:'ee'.repeat(32),environment:'development'}),
       error=>error instanceof HostError&&error.status===409&&/通知绑定已变更/.test(error.message),
       '旧设备不能借重配对前的会话改登记');
-    assert.throws(()=>svcA.scheduled(oldWho,{expectedUserId:A,reminders:[]}),
+    assert.throws(()=>svcA.scheduled(oldWho,{expectedUserId:A,notificationScope:'ab'.repeat(32),reminders:[]}),
       error=>error.status===409&&/通知绑定已变更/.test(error.message));
     await svcA.dispatch();
     assert.deepEqual(sent,[],'派发自解析现役绑定：旧绑定的泵一轮也不跑');
     // 新设备在同一份每用户文件上重新登记；B 的文件不动。
-    assert.equal(svcA.register({userId:A,deviceId:dA2},{expectedUserId:A,token:'ff'.repeat(32),environment:'development'}).remoteNotifications,true);
+    assert.equal(svcA.register({userId:A,deviceId:dA2},{expectedUserId:A,notificationScope:'ab'.repeat(32),token:'ff'.repeat(32),environment:'development'}).remoteNotifications,true);
     const notes=readdirSync(dir).filter(name=>name.startsWith('notification-device.')).sort();
     assert.deepEqual(notes,[`notification-device.${A}.json`,`notification-device.${B}.json`].sort(),'仍是每用户一份，没有多出新文件');
     const stored=user=>JSON.parse(readFileSync(join(dir,`notification-device.${user}.json`),'utf8'));
@@ -166,9 +106,7 @@ test('设备来源连接：按 userId 解析现役绑定，重配对后旧捕获
   const facade=deviceAwareSourceConnection({binding:id=>bindings[id]??null,
     gateway:{hasScope:()=>true,owned:()=>true,
       handle:async args=>{seen.push(args);return {state:'connected'};},
-      sourceSnapshot:async args=>{seen.push(args);return null;}},
-    legacy:{hasSavedSource:()=>{throw Error('有 scope 时 legacy 不应被触达');},
-      sourceSnapshot:async()=>{throw Error('legacy 不应被触达');},handle:async()=>{throw Error('legacy 不应被触达');}}});
+      sourceSnapshot:async args=>{seen.push(args);return null;}}});
   await facade.handle({userId:USER_A,goalId,input:{action:'status'}});
   assert.equal(seen[0].deviceId,'d_rebinda1');
   const captured=seen[0].stillAuthorized;
@@ -257,89 +195,6 @@ test('source 事件泵的一致性复查：重配对整条替换绑定后旧绑�
   assert.equal(sent[0].device,'d_pumpnew2');
   assert.equal(f.journal.outbox(A).length,0,'新绑定接手把待发事件发完');
 });
-
-// ---- /super-agent/goals 的 recipient：include 与 remember 都用请求自身绑定的 token 哈希（§4 M2）------
-
-const goalsSrc=HOST_SOURCE.slice(
-  HOST_SOURCE.indexOf("if (req.method==='POST' && path==='/super-agent/goals') {"),
-  HOST_SOURCE.indexOf("if (req.method==='POST' && path==='/super-agent/goals/status')"));
-
-test('「/super-agent/goals」include 与 remember 都用请求自身绑定的哈希：A 记录的当日安排 B 读不到',async t=>{
-  const dir=mkdtempSync(join(tmpdir(),'along-rebind-daily-'));
-  t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  // 真实 normalizeGoalRun（VM 提取，参照 daily-actions-contract.test.mjs），只把 rememberDailyAction
-  // 落点换成记录器——路由传什么 pair 就记什么，日期与真实时钟解耦。
-  const remembered=[];
-  const normalizeGoalRun=vm.runInNewContext(
-    HOST_SOURCE.slice(HOST_SOURCE.indexOf('function normalizeGoalRun'),HOST_SOURCE.indexOf('const server=createServer'))+'\nnormalizeGoalRun',
-    {...goalCore,...layoutMod,...policyMod,rememberDailyAction:(d,pair,run)=>remembered.push({pair,requestId:run?.requestId}),dir,console:{warn:()=>{}}});
-  // include 侧用真实函数与共享状态目录：记录与读取落在同一个 current-daily-actions.json，按 pair 哈希分键。
-  const TZ='Asia/Shanghai',nowMs=Date.now();
-  const localDate=new Intl.DateTimeFormat('en-CA',{timeZone:TZ}).format(nowMs);
-  const plan=(revisionId,minutesAgo)=>({version:1,revisionId,now:new Date(nowMs-minutesAgo*60_000).toISOString(),
-    timezone:TZ,localDate,dailyDelegation:{id:'delegate-0123',goalKey:'health',topics:['sleep','workout'],weeklyWorkoutMinutes:120},currentPlan:{tasks:[]}});
-  const snapshotFor=planning=>({contextReviewAllowed:true,selectedTypes:['workout','sleep'],planning});
-  const rememberedRun={actual:true,runtime:'dsh-superagent',status:'done',requestId:'include-a1',ticket:{id:'ticket-a'},
-    input:{goal:{domain:'health'},snapshot:snapshotFor(plan('include-a1',60))},
-    result:{reassessment:{dailyActions:{localDate,workoutMinutes:15,workoutReminderAt:null,sleepReminderAt:null,bedtimeAt:null,reason:'测试记录'}}}};
-  rememberDailyAction(dir,'a'.repeat(64),rememberedRun,nowMs);
-  // DSH 运行信封（固定日期；parseDailyActionReply/validateDailyActions 只看信封内部时钟）。
-  const dshRun={actual:true,kind:'goal',runtime:'dsh-superagent',status:'done',requestId:'along-daily-1',ticket:{id:'ticket-1'},
-    input:{goal:{domain:'health'},snapshot:{contextReviewAllowed:true,selectedTypes:['workout','sleep'],
-      planning:{version:1,revisionId:'along-daily-1',now:'2026-11-11T11:00:00Z',timezone:TZ,localDate:'2026-11-11',
-        dailyDelegation:{id:'delegate-0123',goalKey:'health',topics:['sleep','workout'],weeklyWorkoutMinutes:120},currentPlan:{tasks:[]}}}},
-    result:{reply:'按今天的记录安排。\nALONG_DAILY_ACTIONS_V1 '+JSON.stringify({localDate:'2026-11-11',workoutMinutes:15,
-      workoutReminderAt:'2026-11-11T20:15:00+08:00',sleepReminderAt:'2026-11-11T23:15:00+08:00',
-      bedtimeAt:'2026-11-12T00:05:00+08:00',reason:'本周尚有余量，今晚保留睡前收尾时间。'}),
-      layout:null,proposal:null,reassessment:{decision:'keep',basedOnRevision:'along-daily-1',reason:'保留原任务。',changes:[],nextReviewAt:null,watchFor:[]}}};
-  const sent=[];
-  const makeRoute=({userId,recipient})=>vm.runInNewContext(`(async(req,res,path)=>{${goalsSrc}})`,{
-    body:async req=>req.input,requestedRuntime:r=>r,DSH_RUNTIME:'dsh-superagent',KIMI_RUNTIME:'kimi-code-swarm',eventIngest:false,
-    respond:(res,status,data)=>({status,data:JSON.parse(JSON.stringify(data))}),
-    cleanGoal:v=>v,cleanSnapshot:v=>v??{},clientText:s=>s,requestId:s=>s,upstream:fn=>fn(),
-    includeEarlierDailyAction,dir,recipient,who:{userId,deviceId:'d_'+userId.slice(2)},
-    dshRunnerURL:null, // M3 新增的云端 runner 分支在本切片保持关闭（runner 路径由 host-runner-agreement 覆盖）。
-    kimiAgent:{startGoal:async()=>{throw Error('不应走 Kimi 分支');}},
-    superAgentCall:async (path,{value})=>{sent.push(value);return {run:structuredClone(dshRun)};},
-    normalizeGoalRun,console:{warn:()=>{}}});
-  const call=(route,input)=>route({method:'POST',input},null,'/super-agent/goals');
-  const input=planning=>({runtime:'dsh-superagent',goal:{domain:'health',title:'健康'},message:'继续',history:[],requestId:planning.revisionId,snapshot:snapshotFor(planning)});
-  // A 的请求：recipient=A 的绑定哈希 → include 读到 A 自己的当日安排，remember 记到 A 的键。
-  const routeA=makeRoute({userId:'u_rebindaa',recipient:'a'.repeat(64)});
-  const a1=await call(routeA,input(plan('include-a2',30)));
-  assert.equal(a1.status,200);
-  assert.equal(sent[0].snapshot.planning.recentDecisions.length,1,'A 的请求通过自己的绑定哈希读到自己的当日安排');
-  assert.equal(JSON.parse(sent[0].snapshot.planning.recentDecisions[0].reason).workoutMinutes,15);
-  assert.deepEqual(remembered,[{pair:'a'.repeat(64),requestId:'along-daily-1'}],'remember 的 pair 参数是请求自身绑定的哈希');
-  // B 的请求：同一份快照、同一个共享状态目录，recipient=B 的哈希 → 读不到 A 的安排。
-  const routeB=makeRoute({userId:'u_rebindbb',recipient:'b'.repeat(64)});
-  const b1=await call(routeB,input(plan('include-b1',30)));
-  assert.equal(b1.status,200);
-  assert.equal(sent[1].snapshot.planning.recentDecisions,undefined,'B 的绑定读不到 A 的每日委托安排');
-  assert.deepEqual(remembered,[{pair:'a'.repeat(64),requestId:'along-daily-1'},{pair:'b'.repeat(64),requestId:'along-daily-1'}],
-    'B 的 remember 也记到 B 自己的键');
-  // 没有每日委托的请求：normalizeGoalRun 收到 null，不落 remember。
-  const plain=await call(routeA,input({version:1,revisionId:'plain-1',now:new Date(nowMs-30_000).toISOString(),
-    timezone:TZ,localDate,dailyDelegation:null,currentPlan:{tasks:[]}}));
-  assert.equal(plain.status,200);
-  assert.equal(remembered.length,2,'没有每日委托就不落 remember（pair=null）');
-});
-
-// ---- host 装配锚：后台泵逐绑定、每用户锁与 Kimi 调用带请求自己的 userId ---------------------------
-
-test('host 装配锚：后台泵按绑定表逐用户，/goal/event 分锁与 Kimi 四口都带请求自己的 userId',()=>{
-  assert.match(HOST_SOURCE,/for \(const entry of pairings\) sourceEvents\.pump\(\{userId:entry\.user_id,deviceId:entry\.device_id\}\)/,
-    'source 事件泵按绑定表逐绑定（host/agent-host.mjs:476-478）');
-  assert.match(HOST_SOURCE,/for \(const entry of \[\.\.\.pairings\]\)/,'通知派发泵按绑定表逐用户（:215-229）');
-  assert.match(HOST_SOURCE,/runExclusive\(who\.userId/,'/goal/event 每用户一把锁（:463）');
-  assert.match(HOST_SOURCE,/kimiAgent\.startGoal\(goalInput,who\.userId\)/);
-  assert.match(HOST_SOURCE,/kimiAgent\.startTask\(dshInput,who\.userId\)/);
-  assert.match(HOST_SOURCE,/kimiAgent\.goalStatus\(who\.userId,id\)/);
-  assert.match(HOST_SOURCE,/kimiAgent\.taskStatus\(who\.userId,id\)/);
-  assert.doesNotMatch(HOST_SOURCE,/const identity\s*=/,'没有模块级 identity 单例');
-});
-
-// ---- 真实进程：重配对全链路（HTTPS，两人同时在线）------------------------------------------------
 
 function freePort() {
   return new Promise(resolve=>{
@@ -464,22 +319,22 @@ test('真实进程：A 重配对整条替换绑定——旧 token 401、新 toke
   },'两个绑定各自注册');
   const deviceBefore=JSON.parse(readFileSync(join(dir,'pairings.json'),'utf8'));
   // 两人各自登记通知设备（APNs 三件套已在 env，登记可落盘）。
-  const regA=await call(tokenA1,'/notifications/device',{expectedUserId:USER_A,token:'ab'.repeat(32),environment:'development'});
-  const regB=await call(tokenB,'/notifications/device',{expectedUserId:USER_B,token:'cd'.repeat(32),environment:'development'});
+  const regA=await call(tokenA1,'/notifications/device',{expectedUserId:USER_A,notificationScope:'ab'.repeat(32),token:'ab'.repeat(32),environment:'development'});
+  const regB=await call(tokenB,'/notifications/device',{expectedUserId:USER_B,notificationScope:'cd'.repeat(32),token:'cd'.repeat(32),environment:'development'});
   assert.deepEqual(regA.json,{userId:USER_A,remoteNotifications:true});
   assert.deepEqual(regB.json,{userId:USER_B,remoteNotifications:true});
   // A 重配对：换码换绑定；旧 token 全面失效（authorized 按绑定表查找，替换后未命中）。
   const tokenA2=await pair(USER_A);
   assert.notEqual(tokenA2,tokenA1);
-  const staleVerify=await call(tokenA1,'/connection/verify',{});
+  const staleVerify=await call(tokenA1,'/connection/status',{});
   assert.equal(staleVerify.status,401);
-  assert.equal(staleVerify.json.error,'请先配对这台 Mac');
-  assert.equal((await call(tokenA1,'/notifications/device',{expectedUserId:USER_A,token:'11'.repeat(16),environment:'development'})).status,401,
+  assert.equal(staleVerify.json.error,'请先配对 Along 服务');
+  assert.equal((await call(tokenA1,'/notifications/device',{expectedUserId:USER_A,notificationScope:'ab'.repeat(32),token:'11'.repeat(16),environment:'development'})).status,401,
     '旧 token 连通知登记也被拒');
   // 新 token 接管；B 完全不受影响。
-  assert.deepEqual((await call(tokenA2,'/connection/verify',{})).json,{paired:true});
-  assert.deepEqual((await call(tokenB,'/connection/verify',{})).json,{paired:true});
-  const regA2=await call(tokenA2,'/notifications/device',{expectedUserId:USER_A,token:'ee'.repeat(32),environment:'development'});
+  assert.equal((await call(tokenA2,'/connection/status',{})).status,503);
+  assert.equal((await call(tokenB,'/connection/status',{})).status,503);
+  const regA2=await call(tokenA2,'/notifications/device',{expectedUserId:USER_A,notificationScope:'ab'.repeat(32),token:'ee'.repeat(32),environment:'development'});
   assert.deepEqual(regA2.json,{userId:USER_A,remoteNotifications:true});
   // 绑定表：恰好两条，A 的 device 换新、hash 是新 token 的 SHA-256；B 的 hash/device 原样。
   const after=JSON.parse(readFileSync(join(dir,'pairings.json'),'utf8'));

@@ -5,7 +5,7 @@ import {request as tlsRequest} from 'node:https';
 import {createServer} from 'node:http';
 import net from 'node:net';
 import {createHash} from 'node:crypto';
-import {mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -127,7 +127,11 @@ async function waitFor(predicate,label,timeout=6_000) {
 test('device intake persists a scoped observation, blocks credentials and emits only metadata facts',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'along-device-intake-')),agent=await stubAlongAgent();
   const token='e'.repeat(64),userId='u_aaaa1111',deviceId='d_aaaa1111',goalId='g_device';
-  writeFileSync(join(dir,'pairing.json'),JSON.stringify({hash:sha256hex(token),user_id:userId,device_id:deviceId}),{mode:0o600});
+  const vault=join(dir,'okx-connections');mkdirSync(vault);
+  const oldFile=(u,g)=>join(vault,sha256hex(JSON.stringify([u,g]))+'.json');
+  const matched=oldFile(userId,goalId),unrelated=oldFile('u_other',goalId);
+  for(const path of [matched,unrelated])writeFileSync(path,'opaque',{mode:0o600});
+  writeFileSync(join(dir,'pairings.json'),JSON.stringify([{hash:sha256hex(token),user_id:userId,device_id:deviceId}]),{mode:0o600});
   writeFileSync(join(dir,'bridge-token'),BRIDGE_TOKEN,{mode:0o600});
   agent.script.set('/along-source/api/goals/'+goalId,()=>({body:{goal:{id:goalId,userId,status:'active',currentRevision:1},revision:{goalId,userId,status:'active',revision:1},dataSources:[{provider:'okx',status:'recommended'}]}}));
   agent.script.set('/along-source/api/goals',()=>({body:{items:[{id:goalId}]}}));
@@ -142,6 +146,8 @@ test('device intake persists a scoped observation, blocks credentials and emits 
   assert.deepEqual((await call({...base,action:'context'})).json,{userId,deviceId,goalId,provider:'okx',currentGrantId:null});
   const opened=(await call({...base,action:'open',requestId:'open_device',expectedGrantId:null})).json;
   assert.equal(opened.state,'pending');
+  assert.equal(existsSync(matched),false);
+  assert.equal(readFileSync(unrelated,'utf8'),'opaque');
   const event={...base,action:'publish',eventId:'device_observation',sequence:1,grantId:opened.grantId,permission:'read_only',observedAt:new Date().toISOString(),summary:{tradingEquityUsd:12,assetCount:2,positionCount:1}};
   assert.equal((await call({...event,credentials:{apiKey:'never-allowed'}})).status,400);
   assert.deepEqual((await call(event)).json,{event_id:event.eventId,status:'accepted'});
@@ -157,36 +163,12 @@ test('device intake persists a scoped observation, blocks credentials and emits 
   assert.equal((await call({...base,action:'status'})).json.state,'disconnected');
 });
 
-test('OKX route is pairing-bound and refuses foreign or unrecommended goals before any connector access',async t=>{
-  const dir=mkdtempSync(join(tmpdir(),'along-okx-route-'));
-  const agent=await stubAlongAgent();
-  const token='e'.repeat(64),userId='u_aaaa1111';
-  writeFileSync(join(dir,'pairing.json'),JSON.stringify({hash:sha256hex(token),user_id:userId,device_id:'d_aaaa1111'}),{mode:0o600});
-  writeFileSync(join(dir,'bridge-token'),BRIDGE_TOKEN,{mode:0o600});
-  const detail={goal:{id:'g_okx',userId,status:'active',currentRevision:1},revision:{goalId:'g_okx',userId,status:'active',revision:1},dataSources:[{provider:'okx',status:'recommended'}]};
-  agent.script.set('/along-source/api/goals/g_okx',()=>({body:detail}));
-  const host=await spawnHost({dir,agentPort:agent.port,eventIngest:true});
-  t.after(async()=>{await host.stop();await agent.close();rmSync(dir,{recursive:true,force:true});});
-  const call=(body,headers={authorization:`Bearer ${token}`})=>phoneCall(host.port,'/sources/okx',{method:'POST',headers,body});
-  assert.equal((await call({action:'status',goalId:'g_okx'},{})).status,401);
-  assert.equal((await call({action:'status',goalId:'g_okx',user_id:'u_other'})).status,400);
-  assert.deepEqual((await call({action:'status',goalId:'g_okx'})).json,{provider:'okx',state:'disconnected'});
-  const forwarded=agent.calls.find(c=>c.path==='/along-source/api/goals/g_okx');
-  assert.equal(forwarded.headers['x-along-user'],userId);
-  detail.goal.userId='u_other';
-  assert.equal((await call({action:'status',goalId:'g_okx'})).status,403);
-  detail.goal.userId=userId;detail.dataSources=[];
-  assert.equal((await call({action:'connect',goalId:'g_okx',credentials:{apiKey:'fake',secretKey:'fake',passphrase:'fake'},site:'global'})).status,409);
-  assert.deepEqual((await call({action:'disconnect',goalId:'g_okx'})).json,{provider:'okx',state:'disconnected'});
-  assert.doesNotMatch(JSON.stringify(agent.calls),/apiKey|secretKey|passphrase/);
-});
-
-// 场景一：旧 pairing.json（仅 hash）真实进程启动 → 幂等升级、鉴权门、自报身份拒绝、
+// 场景一：服务读取当前绑定表后启动 → 鉴权门、自报身份拒绝、
 // BC-07-05 透传不泄露、桥接/情境凭证只在本机与 Along Agent 之间走（BC-07-04/05、AGENTS.md §5）。
-test('真实 Host：旧绑定升级 + 鉴权门 + 自报身份拒绝 + 归属拒绝透传 + 凭证不出 Mac',async t=>{
+test('真实 Host：当前绑定 + 鉴权门 + 自报身份拒绝 + 归属拒绝透传 + 凭证不出 Mac',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'along-pairing-verify-'));
   const agent=await stubAlongAgent();
-  writeFileSync(join(dir,'pairing.json'),JSON.stringify({hash:sha256hex('e'.repeat(64))}),{mode:0o600});
+  writeFileSync(join(dir,'pairings.json'),JSON.stringify([{hash:sha256hex('e'.repeat(64)),user_id:'u_aaaa1111',device_id:'d_aaaa1111'}]),{mode:0o600});
   writeFileSync(join(dir,'bridge-token'),`${BRIDGE_TOKEN}\n`,{mode:0o600});
   writeFileSync(join(dir,'context-token'),`${CTX_TOKEN}\n`,{mode:0o600});
   agent.script.set('/along-source/api/events',()=>({status:400,body:{status:'rejected',reason:'not_found'}}));
@@ -198,16 +180,16 @@ test('真实 Host：旧绑定升级 + 鉴权门 + 自报身份拒绝 + 归属拒
   const pairingFile=()=>existsSync(join(dir,'pairings.json'))?JSON.parse(readFileSync(join(dir,'pairings.json'),'utf8'))[0]:null;
 
   await waitFor(()=>agent.calls.some(item=>item.path==='/along-source/api/pairing'),'启动注册');
-  const upgraded=pairingFile();
-  assert.equal(upgraded.hash,sha256hex(oldPhoneToken),'旧文件升级不改配对 token hash（手机无感）');
-  assert.match(upgraded.user_id,/^u_[0-9a-f]{8}$/);
-  assert.match(upgraded.device_id,/^d_[0-9a-f]{8}$/);
+  const bound=pairingFile();
+  assert.equal(bound.hash,sha256hex(oldPhoneToken),'当前绑定应继续使用原 token hash');
+  assert.match(bound.user_id,/^u_[0-9a-f]{8}$/);
+  assert.match(bound.device_id,/^d_[0-9a-f]{8}$/);
   const registration=agent.calls.find(item=>item.path==='/along-source/api/pairing');
-  assert.deepEqual(registration.body,{user_id:upgraded.user_id,device_id:upgraded.device_id});
+  assert.deepEqual(registration.body,{user_id:bound.user_id,device_id:bound.device_id});
   assert.equal(registration.headers['x-along-bridge'],'1');
   assert.equal(registration.headers['x-along-bridge-token'],BRIDGE_TOKEN,'启动注册就带桥接凭证');
-  assert.equal(registration.headers['x-along-user'],upgraded.user_id);
-  assert.equal(registration.headers['x-along-device'],upgraded.device_id);
+  assert.equal(registration.headers['x-along-user'],bound.user_id);
+  assert.equal(registration.headers['x-along-device'],bound.device_id);
 
   const removed=await phoneCall(host.port,'/workspace-handoff/status',{method:'POST',headers:bearer,body:{}});
   assert.equal(removed.status,404);
@@ -248,8 +230,8 @@ test('真实 Host：旧绑定升级 + 鉴权门 + 自报身份拒绝 + 归属拒
   assert.equal(JSON.stringify(foreign).includes(USER_B),false,'响应不回显冒充的身份');
   assert.equal(JSON.stringify(foreign).includes('g_bbb000000002'),false,'响应不回显 B 的目标号');
   const forwarded=agent.calls.filter(item=>item.path==='/along-source/api/events').at(-1);
-  assert.equal(forwarded.headers['x-along-user'],upgraded.user_id,'伪造的 x-along-user 不影响回环身份头');
-  assert.equal(forwarded.headers['x-along-device'],upgraded.device_id);
+  assert.equal(forwarded.headers['x-along-user'],bound.user_id,'伪造的 x-along-user 不影响回环身份头');
+  assert.equal(forwarded.headers['x-along-device'],bound.device_id);
   assert.equal(forwarded.headers['x-along-bridge-token'],BRIDGE_TOKEN);
   assert.equal('user_id' in forwarded.body,false,'转发体不注入也不保留身份字段');
   assert.equal(forwarded.headers['x-along-context-token'],undefined,'普通调用不带情境专用凭证');
@@ -268,7 +250,7 @@ test('真实 Host：旧绑定升级 + 鉴权门 + 自报身份拒绝 + 归属拒
   const sync=await phoneCall(host.port,'/sync',{method:'POST',headers:{...bearer,'x-along-user':USER_B},body:{}});
   assert.equal(sync.status,200);
   const syncCalls=()=>agent.calls.filter(item=>item.path==='/along-source/api/sync').map(item=>item.url);
-  assert.equal(syncCalls().at(-1),`/along-source/api/sync?user_id=${encodeURIComponent(upgraded.user_id)}&after_seq=0&limit=50`,
+  assert.equal(syncCalls().at(-1),`/along-source/api/sync?user_id=${encodeURIComponent(bound.user_id)}&after_seq=0&limit=50&conversation_version=1`,
     'user_id 查询参数由绑定身份构造，伪造头改不了');
   await phoneCall(host.port,'/sync',{method:'POST',headers:bearer,body:{after_seq:3,limit:9999}});
   assert.equal(syncCalls().at(-1).includes('after_seq=3&limit=200'),true,'limit 夹紧到 200');
@@ -283,17 +265,7 @@ test('真实 Host：旧绑定升级 + 鉴权门 + 自报身份拒绝 + 归属拒
   assert.equal(ack.status,200);
   const ackCall=agent.calls.find(item=>item.path==='/along-source/api/sync/ack');
   assert.deepEqual(ackCall.body,{seqs:[3,4]});
-  assert.equal(ackCall.headers['x-along-user'],upgraded.user_id);
-
-  // 情境评估专用凭证：只加在情境 URL 的调用上，且桥接凭证同时在场（回写记录③）。
-  agent.script.set('/along-source/api/goals/along-review-1',()=>({status:200,body:{}}));
-  const review=await phoneCall(host.port,'/super-agent/goals/status',{method:'POST',
-    headers:bearer,body:{runtime:'dsh-superagent',requestId:'along-review-1',contextReview:true}});
-  assert.equal(review.status,200);
-  const reviewCall=agent.calls.find(item=>item.path==='/along-source/api/goals/along-review-1');
-  assert.equal(reviewCall.method,'GET');
-  assert.equal(reviewCall.headers['x-along-bridge-token'],BRIDGE_TOKEN,'情境评估调用同样带桥接凭证');
-  assert.equal(reviewCall.headers['x-along-context-token'],CTX_TOKEN,'专用情境凭证只发本机 DSH');
+  assert.equal(ackCall.headers['x-along-user'],bound.user_id);
 
   // Token 只留 Mac：回环头永远是我们配置的桥接凭证；手机收到的每个响应体都不含桥接/情境凭证。
   for (const call of agent.calls) {
@@ -301,15 +273,11 @@ test('真实 Host：旧绑定升级 + 鉴权门 + 自报身份拒绝 + 归属拒
       assert.equal(call.headers['x-along-bridge-token'],BRIDGE_TOKEN);
     }
   }
-  for (const response of [anonymous,claimedUser,claimedDevice,claimedSync,foreign,conflict,sync,ack,review]) {
+  for (const response of [anonymous,claimedUser,claimedDevice,claimedSync,foreign,conflict,sync,ack]) {
     assert.equal(response.text.includes(BRIDGE_TOKEN)||response.text.includes(CTX_TOKEN),false,
       `手机响应不得含凭证：${response.text.slice(0,120)}`);
   }
 
-  // 路径注入边界：requestId 是手机可控的路径段，必须过校验（防 /along-source 前缀穿越）。
-  const injection=await phoneCall(host.port,'/super-agent/goals/status',{method:'POST',
-    headers:bearer,body:{runtime:'dsh-superagent',requestId:'../pairing'}});
-  assert.equal(injection.status,400);
 });
 
 // 场景二：/pair 生命周期——新配对生成 {hash,user_id,device_id}；换手机（重启后重新 /pair）
@@ -332,7 +300,7 @@ test('真实 Host：/pair 生成绑定，重启后重新配对 user_id 不变、
 
   const paired=await phoneCall(host.port,'/pair',{method:'POST',body:{code:host.pairingCode}});
   assert.equal(paired.status,200);
-  assert.deepEqual(Object.keys(paired.json),['token'],'/pair 响应只有配对 token，不含桥接凭证与身份');
+  assert.deepEqual(Object.keys(paired.json),['token','eventProtocol'],'配对响应只含 token 和协议版本');
   assert.match(paired.json.token,/^[a-f0-9]{64}$/);
   const first=pairingFile();
   assert.equal(first.hash,sha256hex(paired.json.token));
@@ -368,43 +336,29 @@ test('真实 Host：/pair 生成绑定，重启后重新配对 user_id 不变、
   assert.equal(rebind.headers['x-along-device'],rebound.device_id);
 });
 
-// 场景三：新旧单消费开关在真实进程里的表现（BC-09-03 的手机侧）：off 新端点 503、旧 DSH 链路照旧
-// 且带桥接凭证；on 新端点生效、旧 /super-Along Agent/tasks 的 DSH 分支 409 且不进回环。
-test('真实 Host：ALONG_EVENT_INGEST off/on 的单消费切换',async t=>{
+test('the real Host accepts events and rejects every retired orchestration route',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'along-pairing-verify-'));
-  writeFileSync(join(dir,'pairing.json'),JSON.stringify({
-    hash:sha256hex('e'.repeat(64)),user_id:'u_aaaa1111',device_id:'d_aaaa1111'}),{mode:0o600});
+  const token='e'.repeat(64);
+  writeFileSync(join(dir,'pairings.json'),JSON.stringify([{
+    hash:sha256hex(token),user_id:'u_aaaa1111',device_id:'d_aaaa1111'}]),{mode:0o600});
   writeFileSync(join(dir,'bridge-token'),BRIDGE_TOKEN,{mode:0o600});
-  const phoneToken='e'.repeat(64);
-  const bearer={authorization:`Bearer ${phoneToken}`};
-
-  const agentOff=await stubAlongAgent();
-  agentOff.script.set('/along-source/api/tasks',()=>({status:200,body:{ok:true}}));
-  const hostOff=await spawnHost({dir,agentPort:agentOff.port,eventIngest:false});
-  t.after(async()=>{ await hostOff.stop(); await agentOff.close(); });
-  const eventsOff=await phoneCall(hostOff.port,'/events',{method:'POST',headers:bearer,body:{event_id:'evt-1'}});
-  assert.equal(eventsOff.status,503);
-  assert.match(eventsOff.json.error,/新链路/);
-  assert.equal(agentOff.calls.filter(item=>item.path==='/along-source/api/events').length,0,'off 时 /events 不进回环');
-  const oldLink=await phoneCall(hostOff.port,'/super-agent/tasks',{method:'POST',headers:bearer,
-    body:{runtime:'dsh-superagent',goal:{domain:'custom',title:'x',target:null}}});
-  assert.equal(oldLink.status,200);
-  assert.deepEqual(oldLink.json,{ok:true},'off 时旧 DSH 链路照旧');
-  const oldCall=agentOff.calls.find(item=>item.path==='/along-source/api/tasks');
-  assert.equal(oldCall.method,'POST');
-  assert.equal(oldCall.headers['x-along-bridge-token'],BRIDGE_TOKEN,'旧链路调用同样带桥接凭证');
-  assert.equal(oldCall.headers['x-along-user'],undefined,'旧链路不注入身份头（兼容现状）');
-
-  const agentOn=await stubAlongAgent();
-  const hostOn=await spawnHost({dir,agentPort:agentOn.port,eventIngest:true});
-  t.after(async()=>{ await hostOn.stop(); await agentOn.close(); rmSync(dir,{recursive:true,force:true}); });
-  const tasksOn=await phoneCall(hostOn.port,'/super-agent/tasks',{method:'POST',headers:bearer,
-    body:{runtime:'dsh-superagent',goal:{domain:'custom',title:'x',target:null}}});
-  assert.equal(tasksOn.status,409);
-  assert.deepEqual(tasksOn.json,{error:'已切换新链路'});
-  assert.equal(agentOn.calls.filter(item=>item.path==='/along-source/api/tasks').length,0,'on 时旧 DSH 分支不进回环');
-  agentOn.script.set('/along-source/api/events',()=>({status:200,body:{status:'accepted',event_id:'evt-1',received_seq:1}}));
-  const eventsOn=await phoneCall(hostOn.port,'/events',{method:'POST',headers:bearer,body:{event_id:'evt-1'}});
-  assert.equal(eventsOn.status,200);
-  assert.deepEqual(eventsOn.json,{status:'accepted',event_id:'evt-1',received_seq:1},'on 时新端点生效');
+  const agent=await stubAlongAgent();
+  agent.script.set('/along-source/api/goals/along-status-probe',()=>({status:200,body:{service:'along-source',ready:true}}));
+  agent.script.set('/along-source/api/events',()=>({status:200,body:{status:'accepted',event_id:'evt-1',received_seq:1}}));
+  const host=await spawnHost({dir,agentPort:agent.port,eventIngest:false});
+  t.after(async()=>{await host.stop();await agent.close();rmSync(dir,{recursive:true,force:true});});
+  const post=(path,body)=>phoneCall(host.port,path,{method:'POST',headers:{authorization:`Bearer ${token}`},body});
+  const status=await post('/connection/status',{});
+  assert.equal(status.status,200);
+  assert.deepEqual(status.json,{along:true,ready:true,eventProtocol:1,userId:'u_aaaa1111'});
+  const events=await post('/events',{event_id:'evt-1'});
+  assert.deepEqual(events.json,{status:'accepted',event_id:'evt-1',received_seq:1});
+  const calls=agent.calls.length;
+  for (const path of ['/goal/chat','/goal/event','/super-agent/goals','/super-agent/goals/status',
+    '/super-agent/tasks','/super-agent/tasks/status','/super-agent/daily-delegation','/sources/okx','/connection/verify']) {
+    for (const runtime of ['dsh-superagent','kimi-code-swarm']) {
+      assert.equal((await post(path,{runtime})).status,404,path);
+    }
+  }
+  assert.equal(agent.calls.length,calls,'removed routes never reach Along Agent');
 });

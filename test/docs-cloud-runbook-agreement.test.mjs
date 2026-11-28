@@ -66,7 +66,7 @@ test('AGENTS.md §4：状态目录三形态与云端部署条目（§2.3 修正 
   assert.ok(s4.includes('环境变量见 `README.md` 与 `deploy/env.example`'),'§4 环境变量指引缺失');
   // 云端部署形态条目：指向设计文档、Mac 回退保留、无模式开关。
   assert.ok(s4.includes('云端部署形态（一台云主机 + Docker Compose、2 个静态用户、每用户一次性配对码）的设计、决策与上线 Runbook 见 `docs/cloud-deploy-multi-user.md`'),'§4 云端部署条目缺失或口径不符');
-  assert.ok(s4.includes('Mac 本地 Host 保留用于开发与旧版客户端。iPhone Build 95 起只配对云端 HTTPS。'),'§4 本地 Host 和 iPhone 云端配对口径缺失');
+  assert.ok(s4.includes('Mac 本地 Host 用于事件协议开发。iPhone Build 95 起只配对云端 HTTPS。'),'§4 本地 Host 和 iPhone 云端配对口径缺失');
   assert.ok(s4.includes('云端与本地共用同一套源码，不新增模式开关'),'§4 无模式开关口径缺失');
   // 旧措辞（只写一种本地状态目录）已移除。
   assert.ok(!s4.includes('Mac 本地状态存在 `~/.along/agent-host/`，环境变量见 `README.md`。'),'§4 旧状态目录措辞残留');
@@ -74,7 +74,7 @@ test('AGENTS.md §4：状态目录三形态与云端部署条目（§2.3 修正 
 
 test('AGENTS.md §5：红线新措辞实质约束完整、旧措辞移除（§2.3 修正 1，SD-6）',()=>{
   // 新措辞逐条断言（SD-6 要求完整保留实质约束并加严）。
-  assert.ok(s5.includes('凭证只留在服务端安全存储（Mac 或云主机的卷/secrets/env）：Kimi、模型、桥接、APNs、runner 等凭证绝不发给 iPhone 或网页，也不写进运行结果和日志；配对 token 服务端只存哈希、只在配对响应里出现一次，不复用为服务端内部凭证。'),'§5 新措辞与拍板口径不一致');
+  assert.ok(s5.includes('凭证只留在服务端安全存储（Mac 或云主机的卷/secrets/env）：模型、桥接和 APNs 凭证绝不发给 iPhone 或网页，也不写进运行结果和日志；配对 token 服务端只存哈希、只在配对响应里出现一次，不复用为服务端内部凭证。'),'§5 新措辞与拍板口径不一致');
   // 旧措辞 distinctive 片段不再出现（含 README 同步检查）。
   for (const [name,text] of [['AGENTS.md',agents],['README.md',readme]]) {
     assert.ok(!text.includes('Token 只留在 Mac'),`${name} 旧措辞「Token 只留在 Mac」残留`);
@@ -93,15 +93,13 @@ test('README 配置段：状态目录三形态与 M1–M4 新增变量登记',()
   assert.ok(readmeConfig.includes('`/opt/along/data/host`'),'配置段缺云端挂载卷状态目录');
   assert.ok(readmeConfig.includes('`deploy/env.example`'),'配置段缺 env.example 指引');
   assert.ok(readmeConfig.includes('[云端部署与多用户](docs/cloud-deploy-multi-user.md)'),'配置段缺云端部署文档链接');
-  for (const name of ['ALONG_AGENT_STATE_DIR','ALONG_TLS_DAYS','ALONG_TLS_CN','ALONG_DSH_RUNNER_URL','ALONG_RUNNER_TOKEN_FILE','ALONG_PAIR_FAIL_LIMIT']) {
+  for (const name of ['ALONG_AGENT_STATE_DIR','ALONG_TLS_DAYS','ALONG_TLS_CN','ALONG_TLS_MODE','ALONG_BRIDGE_TOKEN_FILE','ALONG_PAIR_FAIL_LIMIT']) {
     assert.ok(readmeConfig.includes(`\`${name}\``),`配置表缺少 ${name}`);
   }
   // 各新变量的默认值/语义口径（与实现核对见下面两个测试）。
   assert.ok(readmeConfig.includes('`30` / `Along Local Agent`'),'TLS 默认值口径不符');
   assert.ok(readmeConfig.includes('Host 读状态目录里预签发的 CA 叶证书'),'云端 TLS 口径缺失（应为预签发 CA 叶证书，不再现场自签）');
   assert.ok(!readmeConfig.includes('`3650` + 域名'),'云端 TLS 旧口径（现场自签 3650 天）残留');
-  assert.ok(readmeConfig.includes('未设置走 Mac 本地 bridge'),'runner 分流默认口径不符');
-  assert.ok(readmeConfig.includes('缺失拒绝启动'),'runner-token 缺失语义不符');
   assert.ok(readmeConfig.includes('按来源（连接 IP）分桶计数'),'配对失败窗口按来源分桶口径缺失');
   assert.ok(readmeConfig.includes('满窗时对该来源停止验码，可将上限调低'),'配对失败限额口径不符');
 });
@@ -127,18 +125,15 @@ test('README 默认值与实现行为一致：failLimitFromEnv 与 stateDir',()=
   }
 });
 
-test('README 默认值与实现源码一致：TLS 与 runner 分流（host/agent-host.mjs）',()=>{
+test('README 默认值与实现源码一致：TLS 默认值（host/agent-host.mjs）',()=>{
   // ALONG_TLS_DAYS 默认 30（非正整数回落）、ALONG_TLS_CN 默认 Along Local Agent（:43-44）。
   assert.ok(hostSrc.includes('Number.isInteger(value)&&value>=1?value:30'),'TLS_DAYS 默认 30 回落实现不符');
   assert.ok(hostSrc.includes("process.env.ALONG_TLS_CN||'Along Local Agent'"),'TLS_CN 默认值不符');
-  // ALONG_DSH_RUNNER_URL 未设置走 bridge（:82）、设置了就必须配 runner-token 否则拒绝启动（:83-84）。
-  assert.ok(hostSrc.includes("process.env.ALONG_DSH_RUNNER_URL||''"),'DSH runner URL 缺省实现不符');
-  assert.ok(hostSrc.includes('if (dshRunnerURL&&!dshRunnerToken) throw Error'),'runner-token 缺失拒绝启动实现不符');
 });
 
 test('README 隐私表按云端形态改写（§2.3 修正 1 落点）',()=>{
   assert.ok(readmePrivacy.includes('凭证只留服务端'),'缺少「凭证只留服务端」行');
-  assert.ok(readmePrivacy.includes('Kimi、模型、桥接、APNs 凭证只保存在服务端安全存储（Mac 或云主机的卷/secrets/env），绝不发给 iPhone 或网页，也不写进运行结果和日志'),'隐私表凭证行口径不符');
+  assert.ok(readmePrivacy.includes('模型、桥接和 APNs 凭证只保存在服务端安全存储（Mac 或云主机的卷/secrets/env），绝不发给 iPhone 或网页，也不写进运行结果和日志'),'隐私表凭证行口径不符');
   assert.ok(readmePrivacy.includes('配对 token 只在配对响应出现一次，服务端只存哈希'),'隐私表配对 token 口径不符');
   // 部署面收敛：云端仅 443 + 配对码按来源失败限速。
   assert.ok(readmePrivacy.includes('部署面收敛'),'缺少「部署面收敛」行');

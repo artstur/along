@@ -32,7 +32,7 @@ async function error(promise,code){await assert.rejects(promise,e=>{assert.ok(e 
 
 test('context does not connect; open is pending and only trusted binding supplies identity',async t=>{
  const f=fixture(t);assert.deepEqual(await f.handle({action:'context'}),{...SCOPE,provider:'okx',currentGrantId:null});assert.equal(f.gateway.hasScope(SCOPE),false);
- const opened=await f.open();assert.equal(opened.state,'pending');assert.match(opened.grantId,/^[a-f0-9]{64}$/);assert.equal(opened.deviceId,SCOPE.deviceId);assert.equal(f.journal.calls.filter(x=>x[0]==='prepareReady').length,0);
+ const opened=await f.open();assert.equal(opened.state,'pending');assert.match(opened.grantId,/^[a-f0-9]{64}$/);assert.equal(opened.deviceId,SCOPE.deviceId);assert.equal(f.journal.calls.filter(x=>x[0]==='recordVerifiedState').length,0);
  assert.equal(f.gateway.owned(SCOPE),true);assert.equal(f.gateway.owned({...SCOPE,deviceId:'d_other'}),false);assert.equal(await f.gateway.sourceSnapshot(SCOPE),null);
  await error(f.handle({action:'open',userId:'attacker'}),'invalid_request');await error(f.handle({action:'context',goalId:'other'}),'invalid_request');
 });
@@ -40,7 +40,7 @@ test('publish validates exact protocol, stores private provenance and produces o
  const f=fixture(t),{grantId}=await f.open();
  assert.deepEqual(await f.publish(grantId),{event_id:'event_1',status:'accepted'});assert.deepEqual(await f.publish(grantId),{event_id:'event_1',status:'duplicate'});
  assert.equal(f.journal.actual.outbox(SCOPE.userId).filter(x=>x.state==='ready').length,1);
- assert.equal(f.journal.calls.some(x=>['prepareReady','commitSaved'].includes(x[0])),false);
+ assert.deepEqual([...new Set(f.journal.calls.filter(([name])=>name==='recordVerifiedState').map(([,metadata])=>metadata.version))],[1]);
  const snapshot=await f.gateway.sourceSnapshot(SCOPE);assert.deepEqual(snapshot.summary,SUMMARY);assert.equal(snapshot.observedAt,new Date(NOW).toISOString());assert.equal(snapshot.sourceStamp.generation,2);
  assert.equal(await f.gateway.sourceSnapshot({...SCOPE,deviceId:undefined}),null);assert.equal(await f.gateway.sourceSnapshot({...SCOPE,deviceId:'d_other'}),null);
  assert.equal((await f.handle({action:'status'})).state,'connected');assert.equal((await f.handle({action:'status'},{deviceId:'d_other'})).state,'disconnected');
@@ -51,7 +51,7 @@ test('publish validates exact protocol, stores private provenance and produces o
 });
 test('strict schema refuses credentials, URLs, unknown summary fields, permissions and invalid times',async t=>{
  const f=fixture(t),{grantId}=await f.open();for(const extra of [{credentials:{secretKey:'remote-secret'}},{url:'https://example.com'},{sourceState:'ready'},{eventId:42},{permission:'read_only,trade'},{summary:{...SUMMARY,uid:'remote-secret'}},{summary:{...SUMMARY,assetCount:1.5}},{summary:{...SUMMARY,tradingEquityUsd:Infinity}},{sequence:0},{sequence:Number.MAX_SAFE_INTEGER+1},{observedAt:'invalid'},{observedAt:new Date(NOW+300001).toISOString()}])await error(f.publish(grantId,extra),'invalid_request');
- assert.equal(f.journal.calls.filter(x=>x[0]==='prepareReady').length,0);assert.equal((await f.handle({action:'status'})).state,'pending');
+ assert.equal(f.journal.calls.filter(x=>x[0]==='recordVerifiedState').length,0);assert.equal((await f.handle({action:'status'})).state,'pending');
  await error(f.handle({action:'disconnect',grantId,eventId:'x',sequence:1,summary:SUMMARY}),'invalid_request');
 });
 test('old grants, sequences and devices cannot resurrect or delete a newer connection',async t=>{
@@ -148,7 +148,7 @@ test('actual journal maps native metadata versions without creating repeated sam
  assert.equal(same.metadata.version,2);assert.equal(same.observedAt,new Date(NOW+60000).toISOString());assert.deepEqual(same.sourceStamp,first.sourceStamp);assert.equal(f.journal.actual.outbox(SCOPE.userId)[0].event_id,event.event_id);
  await f.publish(grantId,{eventId:'new_value',sequence:3,summary:{...SUMMARY,tradingEquityUsd:130}});const changed=await f.gateway.sourceSnapshot(SCOPE);
  assert.equal(changed.sourceStamp.generation,first.sourceStamp.generation);assert.ok(changed.sourceStamp.revision>first.sourceStamp.revision);assert.equal(changed.metadata.version,3);
- assert.equal(f.journal.calls.some(([name])=>['prepareReady','commitSaved'].includes(name)),false);
+ assert.deepEqual([...new Set(f.journal.calls.filter(([name])=>name==='recordVerifiedState').map(([,metadata])=>metadata.version))],[1,2,3]);
 });
 
 test('actual journal retirement suppresses stale admitted summaries and cannot revive the same grant',async t=>{

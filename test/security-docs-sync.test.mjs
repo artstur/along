@@ -173,14 +173,14 @@ test('deploy/README.md（验收 1）：凭证红线段安全写入形态、恢�
   assert.ok(credentials.includes('`install -m 600 /dev/null <目标文件>` 预建空文件'),'deploy/README.md 缺 install -m 600 要点');
   assert.ok(credentials.includes('`read -rs` 静默读入后重定向写入'),'deploy/README.md 缺 read -rs 要点');
   assert.ok(credentials.includes('完整命令以 Runbook §6.4 第 3 步为准'),'deploy/README.md 缺以 Runbook 为准指向');
-  assert.ok(credentials.includes('权限过宽会被 0600 校验拒绝启动'),'deploy/README.md 缺权限过宽拒启说明');
+  assert.ok(credentials.includes('权限过宽时服务拒绝使用该文件'),'deploy/README.md 缺权限过宽拒启说明');
   // 恢复/搬运后的统一 chmod 600（备份脚本只有备份链路、手工 cp/mv 可能改权限位）。
   assert.ok(credentials.includes('**恢复/搬运 secret 文件后统一 `chmod 600`**'),'deploy/README.md 缺恢复/搬运后 chmod 600 条目');
   assert.ok(credentials.includes('手工 `cp`/`mv` 或未来的恢复链路都可能改变权限位'),'deploy/README.md 缺权限位改变理由');
   // 文件清单表：agent-dsh/ 行与锁文件再生成、pin/版本同步说明。
   assert.ok(fileTable.includes('`agent-dsh/`'),'deploy/README.md 文件清单缺 agent-dsh/ 行');
   assert.ok(fileTable.includes('`npm install --package-lock-only --ignore-scripts` 重新生成 lock'),'deploy/README.md 缺锁文件再生成说明');
-  assert.ok(fileTable.includes('同步 `Dockerfile.agent` 的 pin 与 compose 的 `ALONG_DSH_VERSION`'),'deploy/README.md 缺 pin 与版本同步说明');
+  assert.ok(fileTable.includes('同步 `Dockerfile.superagent` 的版本记录'),'deploy/README.md 缺 pin 与版本同步说明');
 });
 
 // ---- 验收 2：README 配置表/隐私表按来源新口径，旧措辞清除 ------------------------------------------

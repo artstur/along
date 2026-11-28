@@ -63,12 +63,9 @@ final class AlongBridgeModel: ObservableObject {
     @Published var webLoading = true
     @Published var webError: String?
 
-    @Published private(set) var backgroundSelected = false
-    private(set) var managedGoal: String?
     var foregroundReadsAllowed: () -> Bool = { true }
-    var backgroundConsentChanged: () -> Void = {}
+    var healthConsentChanged: () -> Void = {}
     var requestHealthEventSync: () -> Void = {}
-    private let backgroundPreference = "along.health.backgroundReviewGoal.v1"
 
     private let reader = HealthKitReader()
     private var requestID: String?
@@ -158,29 +155,7 @@ final class AlongBridgeModel: ObservableObject {
     }
 
     private func scopedSnapshot(_ summary: HealthSummary) -> [String: Any] {
-        var snapshot = summary.browserSnapshot(contextReviewAllowed: contextReviewAllowed, comparisonHistoryAllowed: comparisonHistoryAllowed)
-        let goal = contextReviewAllowed ? UserDefaults.standard.string(forKey: backgroundPreference) : nil
-        snapshot["backgroundReviewAllowed"] = goal != nil
-        snapshot["backgroundReviewGoalKey"] = goal as Any? ?? NSNull()
-        return snapshot
-    }
-
-    func chooseBackground(_ enabled: Bool) {
-        guard let managedGoal else { return }
-        backgroundSelected = enabled
-        // Existing imports can change just background delivery without reading more types or enabling longer history.
-        if contextReviewAllowed && !savedSelection.isEmpty {
-            persistBackgroundChoice(goal: managedGoal)
-            backgroundConsentChanged()
-            refreshHealth()
-        }
-    }
-
-    private func persistBackgroundChoice(goal: String) {
-        if backgroundSelected { UserDefaults.standard.set(goal, forKey: backgroundPreference) }
-        else if UserDefaults.standard.string(forKey: backgroundPreference) == goal {
-            UserDefaults.standard.removeObject(forKey: backgroundPreference)
-        }
+        summary.browserSnapshot(contextReviewAllowed: contextReviewAllowed, comparisonHistoryAllowed: comparisonHistoryAllowed)
     }
 
     private func publishHealthSnapshot(_ snapshot: [String: Any]) {
@@ -203,9 +178,7 @@ final class AlongBridgeModel: ObservableObject {
         UserDefaults.standard.removeObject(forKey: "along.health.selectedTypes")
         UserDefaults.standard.removeObject(forKey: "along.health.contextReview.v1")
         UserDefaults.standard.removeObject(forKey: "along.health.comparisonHistory.v1")
-        UserDefaults.standard.removeObject(forKey: backgroundPreference)
-        backgroundSelected = false
-        backgroundConsentChanged()
+        healthConsentChanged()
         reader.stopObserving()
         selection = []
         preview = nil
@@ -221,16 +194,12 @@ final class AlongBridgeModel: ObservableObject {
         view.evaluateJavaScript("window.__alongHealthBridgeFinish(...\(json))")
     }
 
-    func begin(id: String, webView: WKWebView, goalKey: String? = nil) {
+    func begin(id: String, webView: WKWebView) {
         // 在途导入已经有一个请求时，这次要明确答复，不能直接丢掉。
         if let refusal = HealthImportAdmission.refusal(pending: requestID) {
             deliver(id: id, result: refusal, to: webView)
             return
         }
-        managedGoal = goalKey.flatMap { key in
-            key == "health" || (key.hasPrefix("custom:") && (8...100).contains(key.count)) ? key : nil
-        }
-        backgroundSelected = managedGoal != nil && UserDefaults.standard.string(forKey: backgroundPreference) == managedGoal
         requestID = id
         self.webView = webView
         selection = savedSelection
@@ -268,8 +237,7 @@ final class AlongBridgeModel: ObservableObject {
         UserDefaults.standard.set(preview.selected.map(\.rawValue), forKey: "along.health.selectedTypes")
         UserDefaults.standard.set(true, forKey: "along.health.contextReview.v1")
         UserDefaults.standard.set(true, forKey: "along.health.comparisonHistory.v1")
-        if let managedGoal { persistBackgroundChoice(goal: managedGoal) }
-        backgroundConsentChanged()
+        healthConsentChanged()
         startObservers()
         finish(snapshot: scopedSnapshot(preview))
     }
@@ -290,7 +258,6 @@ final class AlongBridgeModel: ObservableObject {
 }
 
 enum AlongConnectionStore {
-    private static let legacyKey = "along.connection.v1"
     private static let service = "com.artstur.AlongHealth.connection"
     private static let account = "Along"
 
@@ -314,17 +281,12 @@ enum AlongConnectionStore {
 
     // A saved bearer can only be reused with the same TLS origin.
     static func permitsPairedTransport(_ input: [String: Any]) -> Bool {
-        guard let current = storedConnection() ?? UserDefaults.standard.dictionary(forKey: legacyKey),
+        guard let current = storedConnection(),
               let token = input["token"] as? String, let currentToken = current["token"] as? String,
               token.lowercased() == currentToken.lowercased() else { return true }
         guard let cloud = clean(current), let nextBase = input["baseURL"] as? String,
               let nextScope = bindingScopeId(baseURL: nextBase, token: token) else { return false }
         return cloud["bindingScopeId"] == nextScope
-    }
-
-    static func scopeSeed(_ connection: [String: String]) -> String? {
-        guard let base = connection["baseURL"], let token = connection["token"] else { return nil }
-        return connection["bindingScopeId"] ?? bindingScopeId(baseURL: base, token: token)
     }
 
     private static func storedConnection() -> [String: Any]? {
@@ -341,14 +303,7 @@ enum AlongConnectionStore {
     }
 
     static func load() -> [String: String]? {
-        if let stored = storedConnection() { return clean(stored) }
-        guard let legacy = UserDefaults.standard.dictionary(forKey: legacyKey),
-              let clean = clean(legacy) else { return nil }
-        // 迁移到钥匙串成功之后才删旧键：写失败还照删，就只剩一份凭证，而且再也回不来。
-        if save(clean.mapValues { $0 as Any }) != nil {
-            UserDefaults.standard.removeObject(forKey: legacyKey)
-        }
-        return clean
+        storedConnection().flatMap(clean)
     }
 
     static func savePairedConnection(_ value: [String: Any]) -> [String: String]? {
@@ -436,23 +391,20 @@ enum AlongConnectionStore {
         if let scope = bindingScopeId(baseURL: baseURL, token: token) {
             clean["bindingScopeId"] = scope
         }
-        if value["runtime"] as? String == "dsh-superagent" {
-            clean["runtime"] = "dsh-superagent"
-        }
         return clean
     }
 }
 
 struct AlongWebView: UIViewRepresentable {
     @ObservedObject var bridge: AlongBridgeModel
-    private let site = URL(string: "along://app/index.html?build=116")!
+    private let site = URL(string: "along://app/index.html?build=117")!
 
     func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
 
     func makeUIView(context: Context) -> WKWebView {
         bridge.foregroundReadsAllowed = { UIApplication.shared.applicationState != .background }
         bridge.requestHealthEventSync = { HealthEventDelivery.shared.request() }
-        bridge.backgroundConsentChanged = { BackgroundHealthReviews.shared.consentChanged(); HealthEventDelivery.shared.consentChanged() }
+        bridge.healthConsentChanged = { HealthEventDelivery.shared.consentChanged() }
         let controller = WKUserContentController()
         controller.add(context.coordinator, name: "alongHealth")
         controller.add(context.coordinator, name: "alongHealthRefresh")
@@ -491,19 +443,14 @@ struct AlongWebView: UIViewRepresentable {
         else item.reject(Object.assign(new Error(result.error || '导入已取消'), {code: result.code}));
       };
       window.AlongHealthBridge = {
-        connect: ({types, goalKey} = {}) => new Promise((resolve, reject) => {
+        connect: ({types} = {}) => new Promise((resolve, reject) => {
           const id = newId();
           pending.set(id, {resolve, reject});
-          window.webkit.messageHandlers.alongHealth.postMessage({id, types, goalKey});
+          window.webkit.messageHandlers.alongHealth.postMessage({id, types});
         }),
         healthEvents: () => new Promise((resolve, reject) => {
           const id = newId(); agentPending.set(id, {resolve, reject});
           window.webkit.messageHandlers.alongAgent.postMessage({id, operation: 'healthEvents'});
-        }),
-        backgroundReview: (action, value = {}) => new Promise((resolve, reject) => {
-          const id = newId();
-          agentPending.set(id, {resolve, reject});
-          window.webkit.messageHandlers.alongAgent.postMessage({id, operation: 'backgroundReview', action, value});
         }),
         refresh: () => new Promise((resolve, reject) => {
           const id = newId();
@@ -550,7 +497,7 @@ struct AlongWebView: UIViewRepresentable {
     })();
     """
 
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate, UNUserNotificationCenterDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
         let bridge: AlongBridgeModel
         private weak var webView: WKWebView?
         private weak var edgeBackGesture: UIScreenEdgePanGestureRecognizer?
@@ -603,7 +550,7 @@ struct AlongWebView: UIViewRepresentable {
                   let body = message.body as? [String: Any], let id = body["id"] as? String,
                   let webView = message.webView else { return }
             if message.name == "alongHealth" {
-                Task { @MainActor in bridge.begin(id: id, webView: webView, goalKey: origin.protocol == "along" ? body["goalKey"] as? String : nil) }
+                Task { @MainActor in bridge.begin(id: id, webView: webView) }
             } else if message.name == "alongHealthRefresh" {
                 Task { @MainActor in bridge.refreshSnapshot(id: id, webView: webView) }
             } else if message.name == "alongHealthClear" {
@@ -629,7 +576,7 @@ struct AlongWebView: UIViewRepresentable {
                     return
                 }
                 if body["operation"] as? String == "notification" {
-                    if ["readOnlyInventory","upcomingGoalReminder","eventTaskSync","eventTaskOpened","pendingLegacyNotification","legacyNotificationOpened"].contains(body["action"] as? String ?? ""), origin.protocol != "along" || origin.host != "app" {
+                    if ["readOnlyInventory","eventTaskSync","eventTaskOpened"].contains(body["action"] as? String ?? ""), origin.protocol != "along" || origin.host != "app" {
                         Self.deliverAlongResult(id: id, result: ["ok":false,"error":"请在 Along 中查看提醒"], webView: webView)
                         return
                     }
@@ -652,24 +599,10 @@ struct AlongWebView: UIViewRepresentable {
                     }
                     return
                 }
-                if body["operation"] as? String == "backgroundReview" {
-                    let result: [String: Any]
-                    do {
-                        guard origin.protocol == "along", origin.host == "app",
-                              let action = body["action"] as? String else { throw AgentBridgeError.invalidConfiguration }
-                        let response = try BackgroundHealthReviews.shared.bridgeAction(action, value: body["value"] as? [String: Any] ?? [:])
-                        result = ["ok": true, "value": response]
-                    } catch { result = ["ok": false, "error": error.localizedDescription] }
-                    Self.deliverAlongResult(id: id, result: result, webView: webView)
-                    return
-                }
                 if body["operation"] as? String == "connection" {
                     Task { @MainActor in
                         var result: [String: Any]
                         do {
-                            if body["action"] as? String == "workspace", origin.protocol != "along" || origin.host != "app" {
-                                throw AgentBridgeError.invalidConfiguration
-                            }
                             if body["action"] as? String == "save" {
                                 guard origin.protocol == "along", origin.host == "app",
                                       let value = body["value"] as? [String: Any] else { throw AgentBridgeError.invalidConfiguration }
@@ -701,9 +634,6 @@ struct AlongWebView: UIViewRepresentable {
             switch input["action"] as? String {
             case "load":
                 return AlongConnectionStore.load() ?? [:]
-            case "workspace":
-                guard let saved = AlongConnectionStore.load() else { return [:] }
-                return HealthEventDelivery.shared.cachedWorkspaceBinding(saved)
             default: throw AgentBridgeError.invalidConfiguration
             }
         }
@@ -713,11 +643,6 @@ struct AlongWebView: UIViewRepresentable {
             switch input["action"] as? String {
             case "readOnlyInventory":
                 return await EventTaskNotifications.shared.readOnlyInventory()
-            case "pendingLegacyNotification":
-                return EventTaskNotifications.shared.legacyOpen.map { ["route":$0] } ?? [:]
-            case "legacyNotificationOpened":
-                if let id=(input["value"] as? [String:Any])?["id"] as? String { EventTaskNotifications.shared.ackLegacy(id) }
-                return [:]
             case "eventTaskSync", "eventTaskOpened":
                 guard let value = input["value"] as? [String:Any] else { throw AgentBridgeError.invalidConfiguration }
                 if input["action"] as? String == "eventTaskSync" { return try await EventTaskNotifications.shared.synchronize(value) }
@@ -729,66 +654,6 @@ struct AlongWebView: UIViewRepresentable {
             case "status":
                 let settings = await center.notificationSettings()
                 return ["status": notificationStatus(settings.authorizationStatus)]
-            case "dailyReminderStatus", "applyDailyReminders", "cancelDailyReminders":
-                guard let value = input["value"] as? [String: Any] else { throw AgentBridgeError.invalidConfiguration }
-                switch input["action"] as? String {
-                case "applyDailyReminders": return try await DailyHealthReminders.apply(value)
-                case "cancelDailyReminders": return try await DailyHealthReminders.cancel(value)
-                default: return await DailyHealthReminders.status(try DailyReminderScope(value))
-                }
-            case "upcomingGoalReminder":
-                guard let value = input["value"] as? [String: Any], let goalKey = value["goalKey"] as? String,
-                      goalKey == "health" || (goalKey.hasPrefix("custom:") && (8...100).contains(goalKey.count))
-                else { throw AgentBridgeError.invalidConfiguration }
-                let pending = await center.pendingNotificationRequests()
-                let prefix = healthReminderPrefix(goalKey)
-                let candidates = pending.compactMap { request -> (Date, UNNotificationRequest, String)? in
-                    guard let id = request.content.userInfo["taskId"] as? String,
-                          request.content.userInfo["goalKey"] as? String == goalKey,
-                          (request.identifier == prefix + notificationIdentifier(id) || DailyHealthReminders.owns(request, goalKey: goalKey)),
-                          let trigger = request.trigger as? UNCalendarNotificationTrigger,
-                          !trigger.repeats, let date = trigger.nextTriggerDate(), date > Date() else { return nil }
-                    return (date, request, id)
-                }
-                guard let (date, request, taskID) = candidates.min(by: { $0.0 < $1.0 }) else { return [:] }
-                return ["goalKey": goalKey, "taskId": taskID, "requestId": request.content.userInfo["requestId"] as? String ?? "", "title": request.content.title,
-                        "scheduledFor": ISO8601DateFormatter().string(from: date)]
-            case "replaceHealthReminders":
-                guard let value = input["value"] as? [String: Any],
-                      let items = value["items"] as? [[String: Any]], items.count <= 6
-                else { throw AgentBridgeError.server("健康提醒列表无效") }
-                let goalKey = value["goalKey"] as? String ?? "health"
-                guard goalKey == "health" || (goalKey.hasPrefix("custom:") && (8...100).contains(goalKey.count))
-                else { throw AgentBridgeError.server("健康提醒的目标无效") }
-                return try await enqueueHealthReminderReplacement(items, goalKey: goalKey, center: center)
-            case "notify":
-                var status = await center.notificationSettings().authorizationStatus
-                if status == .notDetermined {
-                    let granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])
-                    status = granted ? .authorized : .denied
-                }
-                guard [.authorized, .provisional, .ephemeral].contains(status),
-                      let value = input["value"] as? [String: Any],
-                      let rawID = value["id"] as? String, !rawID.isEmpty,
-                      let rawTitle = value["title"] as? String, !rawTitle.isEmpty,
-                      let rawBody = value["body"] as? String, !rawBody.isEmpty,
-                      let kind = value["kind"] as? String, ["goal", "task"].contains(kind),
-                      let goalKey = value["goalKey"] as? String, !goalKey.isEmpty
-                else { throw AgentBridgeError.notificationUnavailable }
-                let content = UNMutableNotificationContent()
-                content.title = String(rawTitle.prefix(80))
-                content.body = String(rawBody.prefix(180))
-                content.sound = .default
-                content.threadIdentifier = "along.agent.action"
-                var userInfo = ["kind": kind, "goalKey": String(goalKey.prefix(100))]
-                if let taskID = value["taskId"] as? String { userInfo["taskId"] = String(taskID.prefix(64)) }
-                if let requestID = value["requestId"] as? String { userInfo["requestId"] = String(requestID.prefix(160)) }
-                content.userInfo = userInfo
-                let identifier = "along.agent.\(Self.notificationIdentifier(rawID))"
-                let request = UNNotificationRequest(identifier: identifier, content: content,
-                                                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false))
-                try await center.add(request)
-                return ["status": "scheduled", "scheduled": true]
             default:
                 throw AgentBridgeError.invalidConfiguration
             }
@@ -805,128 +670,11 @@ struct AlongWebView: UIViewRepresentable {
             }
         }
 
-        private static func notificationIdentifier(_ value: String) -> String {
-            let digest = SHA256.hash(data: Data(value.utf8))
-            return digest.map { String(format: "%02x", $0) }.joined()
-        }
-
-        private static func healthReminderPrefix(_ goalKey: String) -> String {
-            // Old installations already have reminders under this exact prefix.
-            if goalKey == "health" { return "along.health-plan." }
-            return "along.custom-health-plan." + notificationIdentifier(goalKey) + "."
-        }
-
-        @MainActor private static func enqueueHealthReminderReplacement(_ items: [[String: Any]], goalKey: String,
-                    center: UNUserNotificationCenter) async throws -> [String: Any] {
-            try await DailyHealthReminders.serialized { try await replaceHealthReminders(items, goalKey: goalKey, center: center) }
-        }
-
-        private static func replaceHealthReminders(_ items: [[String: Any]], goalKey: String, center: UNUserNotificationCenter) async throws -> [String: Any] {
-            let prefix = healthReminderPrefix(goalKey)
-            var desired: [UNNotificationRequest] = []
-            var identifiers = Set<String>()
-            let existingAtStart = await center.pendingNotificationRequests()
-            var dailyCoverage = Set<String>()
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-            let parser = ISO8601DateFormatter()
-            let fractionalParser = ISO8601DateFormatter()
-            fractionalParser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            for item in items {
-                guard let id = item["id"] as? String, !id.isEmpty, id.count <= 160,
-                      let title = item["title"] as? String, !title.isEmpty,
-                      let body = item["body"] as? String, !body.isEmpty,
-                      let taskID = item["taskId"] as? String, !taskID.isEmpty, taskID.count <= 64,
-                      let requestID = item["requestId"] as? String, !requestID.isEmpty, requestID.count <= 160,
-                      let raw = item["scheduledFor"] as? String,
-                      raw.range(of: #"(Z|[+-][0-9]{2}:[0-9]{2})$"#, options: .regularExpression) != nil,
-                      let date = parser.date(from: raw) ?? fractionalParser.date(from: raw), date > Date()
-                else { throw AgentBridgeError.server("健康提醒缺少任务信息或有效的未来时间") }
-                if let dailyID = DailyHealthReminders.coveredAdoptedID(taskID, goalKey: goalKey, date: date, pending: existingAtStart) {
-                    guard dailyCoverage.insert(dailyID).inserted else { throw AgentBridgeError.server("健康提醒重复") }
-                    continue
-                }
-                let identifier = prefix + notificationIdentifier(id)
-                guard identifiers.insert(identifier).inserted else { throw AgentBridgeError.server("健康提醒重复") }
-                let content = UNMutableNotificationContent()
-                content.title = String(title.prefix(80))
-                content.body = String(body.prefix(180))
-                content.sound = .default
-                content.threadIdentifier = "along.agent.action"
-                content.userInfo = ["kind": "task", "goalKey": goalKey, "taskId": taskID, "requestId": requestID]
-                let components = calendar.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: date)
-                desired.append(UNNotificationRequest(identifier: identifier, content: content,
-                    trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)))
-            }
-            let old = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(prefix) && !DailyHealthReminders.preservesIndependentRequest($0) }
-            let permission = await center.notificationSettings().authorizationStatus
-            let permitted = [.authorized, .provisional, .ephemeral].contains(permission)
-            if (desired.isEmpty && dailyCoverage.isEmpty) || !permitted {
-                center.removePendingNotificationRequests(withIdentifiers: old.map(\.identifier))
-                let remaining = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(prefix) && !DailyHealthReminders.preservesIndependentRequest($0) }.count
-                guard remaining == 0 else { throw AgentBridgeError.server("系统仍保留部分旧健康提醒，请稍后重试") }
-                return ["status": desired.isEmpty ? "cleared" : notificationStatus(permission), "scheduledCount": 0]
-            }
-            var added: [String] = []
-            do {
-                for request in desired {
-                    try await center.add(request)
-                    added.append(request.identifier)
-                }
-            } catch {
-                // Restore the previous pending set if an individual add fails.
-                center.removePendingNotificationRequests(withIdentifiers: added)
-                for prior in old where added.contains(prior.identifier) {
-                    if let trigger = prior.trigger as? UNCalendarNotificationTrigger,
-                       let date = trigger.nextTriggerDate(), date > Date() {
-                        try await center.add(prior)
-                    }
-                }
-                throw error
-            }
-            center.removePendingNotificationRequests(withIdentifiers: old.map(\.identifier).filter { !identifiers.contains($0) })
-            let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(prefix) && (identifiers.contains($0.identifier) || !DailyHealthReminders.preservesIndependentRequest($0)) }
-            guard Set(pending.map(\.identifier)) == identifiers else {
-                throw AgentBridgeError.server("系统中的健康提醒与当前安排不一致，请稍后重试")
-            }
-            let confirmed = Set(await center.pendingNotificationRequests().map(\.identifier))
-            guard dailyCoverage.isSubset(of: confirmed) else { throw AgentBridgeError.server("每日提醒已变化，请重新读取") }
-            return ["status": "scheduled", "scheduledCount": pending.count + dailyCoverage.count]
-        }
-
-        func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                                    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-            completionHandler([.banner, .list, .sound])
-        }
-
-        func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
-                                    withCompletionHandler completionHandler: @escaping () -> Void) {
-            EventTaskNotifications.shared.receiveLegacy(response.notification.request)
-            completionHandler()
-        }
-
-        static func legacyPayload(_ request: UNNotificationRequest) -> [String:String]? {
-            let info=request.content.userInfo
-            guard let goal=info["goalKey"] as? String, ["health","finance","custom"].contains(goal) ||
-                    goal.range(of:#"^custom:[A-Za-z0-9_:-]{1,90}$"#,options:.regularExpression) != nil,
-                  let kind=info["kind"] as? String, ["task","goal"].contains(kind) else { return nil }
-            var payload=["kind":kind,"goalKey":goal,"legacyOpenId":UUID().uuidString]
-            for key in ["taskId","requestId"] {
-                if let value=info[key] as? String, !value.isEmpty, value.count<=160 {payload[key]=value}
-            }
-            if let id=payload["taskId"], let timer=request.trigger as? UNCalendarNotificationTrigger,
-               request.identifier == healthReminderPrefix(goal)+notificationIdentifier(id) || DailyHealthReminders.owns(request,goalKey:goal) {
-                payload["reminderTitle"]=String(request.content.title.prefix(80))
-                payload["reminderBody"]=String(request.content.body.prefix(180))
-                if let date=timer.dateComponents.date {payload["reminderAt"]=ISO8601DateFormatter().string(from:date)}
-                payload["dailyTopic"]=DailyHealthReminders.deliveryTopic(request,goalKey:goal)
-                payload["planTaskId"]=DailyHealthReminders.deliveryTaskID(request,goalKey:goal)
-            }
-            return payload
-        }
-
         func openNotification(_ payload: [String: String]) {
-            guard !payload.isEmpty else { return }
+            guard let scope = payload["bindingScopeId"], AlongConnectionStore.load()?["bindingScopeId"] == scope else {
+                pendingNotificationOpen = nil
+                return
+            }
             guard webReady, let webView,
                   let data = try? JSONSerialization.data(withJSONObject: payload),
                   let json = String(data: data, encoding: .utf8) else {
@@ -954,9 +702,7 @@ struct AlongWebView: UIViewRepresentable {
                   components.user == nil, components.password == nil,
                   components.path.isEmpty, components.query == nil, components.fragment == nil,
                   let path = input["path"] as? String,
-                  // 新链路端点（docs/stage-a-tech-design.md §2.4.2）：全部 POST，语义与旧路径一致——仅网络转发。
-                  (["/pair", "/connection/status", "/goal/event", "/super-agent/tasks", "/super-agent/tasks/status", "/super-agent/daily-delegation",
-                   "/super-agent/goals", "/super-agent/goals/status", "/events", "/sync", "/sync/ack"].contains(path) || (privateNotificationRequest && ["/notifications/device","/notifications/scheduled"].contains(path)) || (privateSourceRequest && ["/sources/okx", "/sources/device"].contains(path))),
+                  (["/pair", "/connection/status", "/events", "/sync", "/sync/ack"].contains(path) || (privateNotificationRequest && ["/notifications/device","/notifications/scheduled"].contains(path)) || (privateSourceRequest && path == "/sources/device")),
                   let body = input["body"] as? [String: Any],
                   let url = URL(string: base + path)
             else { throw AgentBridgeError.invalidConfiguration }
@@ -996,8 +742,7 @@ struct AlongWebView: UIViewRepresentable {
                 if let status = result["status"] as? String, ["rejected", "conflict", "accepted", "duplicate"].contains(status) {
                     throw AgentBridgeError.receipt(result)
                 }
-                let hostMessage = result["error"] as? String ?? "Along 请求失败"
-                let message = hostMessage == "请先配对这台 Mac" ? "请先配对 Along 服务" : hostMessage
+                let message = result["error"] as? String ?? "Along 请求失败"
                 // HTTP 状态码一并带到 web 层：文案不变，但「凭据失效（401/403）」和
                 // 「服务暂不可用（5xx）」要分开说，网页才知道该让用户重新配对还是稍后重试。
                 if let statusCode = (response as? HTTPURLResponse)?.statusCode {
@@ -1014,7 +759,7 @@ struct AlongWebView: UIViewRepresentable {
 #if DEBUG
             if ProcessInfo.processInfo.environment["ALONG_OPEN_AGENT"] == "1" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    webView.evaluateJavaScript("document.querySelector('[data-action=edit-goal]')?.click()")
+                    webView.evaluateJavaScript("(document.querySelector('[data-action=event-chat]') ?? document.querySelector('[data-action=new-goal]'))?.click()")
                 }
             }
 #endif
@@ -1026,7 +771,6 @@ struct AlongWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            if UIApplication.shared.applicationState != .background { BackgroundHealthReviews.shared.foregroundStarted() }
             webReady = false
         }
 
@@ -1080,8 +824,7 @@ struct AlongWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
-            let legacyDuolingo = url.scheme == "https" && ["duolingo.com", "www.duolingo.com"].contains(url.host ?? "")
-            if legacyDuolingo || (navigationAction.navigationType == .linkActivated && Self.publicSource(url)) {
+            if navigationAction.navigationType == .linkActivated && Self.publicSource(url) {
                 UIApplication.shared.open(url)
                 decisionHandler(.cancel)
                 return
@@ -1283,13 +1026,6 @@ struct HealthSyncSheet: View {
                     Text("选择要读取的数据 · 已选 \(bridge.selection.count)/\(HealthMetric.allCases.count)")
                 } footer: {
                     Text("已选项目会在 App 前台自动检查。开关表示 Along 的选择；HealthKit 不会向 App 告知某项读取权限是否已被拒绝。")
-                }
-                if bridge.managedGoal != nil {
-                    Section {
-                        Toggle("允许 DSH 在后台评估当前目标", isOn: Binding(get: { bridge.backgroundSelected }, set: { bridge.chooseBackground($0) }))
-                    } footer: {
-                        Text("已有授权可单独切换，立即生效。DSH 只使用已选摘要，需要能连接已配对的 Along 服务。锁屏或离线时，打开 Along 后补读。")
-                    }
                 }
                 Section("睡眠评分") {
                     Text("Apple 睡眠评分目前没有可供第三方 App 直接读取的 HealthKit 类型。Along 可读取昨晚睡眠时长，但不会把它伪装成苹果评分。")

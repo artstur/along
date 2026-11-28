@@ -7,7 +7,7 @@ process.env.TZ='Asia/Shanghai';
 import {installDomStub} from './dom-stub.mjs';
 import {chatTimeline} from '../web/event-workspace.mjs';
 
-const config={baseURL:'https://localhost:4176',fingerprint:'A'.repeat(64),token:'b'.repeat(64)};
+const config={baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
 const settle=()=>new Promise(resolve=>setTimeout(resolve,30));
 // 只取一次本地 10:00，让这些消息即使在测试运行跨过午夜时也属于同一天。
 const fixtureTime=new Date().setHours(10,0,0,0);
@@ -110,7 +110,7 @@ test('the chat renders one centred time divider per break and keeps every bubble
   ];
   const saved={version:1,conversationVersion:1,recommendationsVersion:1,userId:'u_app_b',cursor:1,activeGoalId:goal.id,conversationId:null,
     goals:{[goal.id]:goal},messages:Object.fromEntries(messages.map(message=>[message.eventId,message])),drafts:{}};
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
   installEventBridge([{from:0,to:1e12,items:[]}]);document.visibilityState='visible';
   await import(`../web/app.mjs?chat-divider=${Date.now()}`);await settle();
   await dom.click({action:'event-chat'});await settle();
@@ -218,7 +218,11 @@ async function openSavedChat(messages) {
     goals:{[goal.id]:goal},messages:Object.fromEntries(messages.map(message=>[message.eventId,{
       goalId:goal.id,audience:'conversation',status:'received',...message,
     }])),drafts:{}};
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+  const dom=installDomStub({storage:{
+    'along.agent.v1':JSON.stringify(config),
+    'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),
+    'along.event-workspace.v1:u_app_b':JSON.stringify(saved),
+  }});
   const query=dom.app.querySelector.bind(dom.app);
   let scroller,html='';
   // Each full render replaces the scroll element and resets its position.
