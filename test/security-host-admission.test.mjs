@@ -144,8 +144,7 @@ async function waitFor(predicate,label,timeout=6_000) {
   assert.ok(false,`等待超时：${label}`);
 }
 
-// 通用 HTTP stub（云端 runner / Along Agent 桥 / Kimi Code Web Server 共用）：记录全部请求，
-// 由各测试给出按路径的应答。
+// Stub 记录 Along Agent 桥的请求，按路径返回指定应答。
 async function stubServer(t,handler=()=>({status:404,body:{error:'stub 404'}})) {
   const requests=[];
   const server=http.createServer((req,res)=>{
@@ -209,8 +208,6 @@ function probeConnect(port,source) {
     setTimeout(()=>finish(null),800).unref?.();
   });
 }
-
-// 云端 runner 的任务运行信封（runnerRun 校验 version:2/kind≠goal/runtime/actual/requestId）。
 
 // ---- 验收 #1：状态目录权限自愈（G-18）-----------------------------------------------------------
 

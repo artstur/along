@@ -426,7 +426,8 @@ test('多用户配对：CLI 发码 → 各自 /pair → 两 token 同时有效�
     const pairB=await phoneCall(host.port,'/pair',{method:'POST',body:{code:codeB}});
     assert.equal(pairA.status,200); assert.equal(pairB.status,200);
     assert.match(pairA.json.token,/^[a-f0-9]{64}$/); assert.match(pairB.json.token,/^[a-f0-9]{64}$/);
-    assert.deepEqual(Object.keys(pairA.json),['token'],'/pair 响应只有配对 token');
+    assert.deepEqual(Object.keys(pairA.json),['token','eventProtocol'],'配对响应只含 token 和协议版本');
+    assert.equal(pairA.json.eventProtocol,1);
     const tokenA1=pairA.json.token,tokenB1=pairB.json.token;
     const verify=token=>phoneCall(host.port,'/connection/verify',{method:'POST',headers:{authorization:`Bearer ${token}`}});
     assert.deepEqual((await verify(tokenA1)).json,{paired:true});
