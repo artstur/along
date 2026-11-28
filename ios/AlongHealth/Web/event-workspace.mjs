@@ -1,4 +1,4 @@
-import {agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=115';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=115';
 import {assembleEnvelope} from './event-envelope.mjs?v=115';
 import {validateGoalReply} from './goal-agent-core.mjs?v=115';
 import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=115';
@@ -405,7 +405,7 @@ function awaitingReply(messages,pending,error) {
 export function createEventWorkspace({config,onChange=()=>{},onNotifications}) {
   if (!id(config?.userId)) throw Error('缺少服务端绑定用户');
   bindEventAuthority(config);
-  const key=`along.event-workspace.v1:${config.userId}`;
+  const key=eventStorageKey(EVENT_WORKSPACE_KEY,config);
   let state=empty(config.userId),flight=null,lastError='',disposed=false;
   // 历史翻页的批次序号与会话号：已落地的批次号用来识别迟到的旧批次响应，
   // 会话号在切换目标时立即作废，用来识别换目标前发出的旧请求。

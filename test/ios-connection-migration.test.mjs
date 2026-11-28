@@ -10,7 +10,7 @@ const hasSwift=spawnSync('swift',['--version'],{encoding:'utf8'}).status===0;
 
 // 从真实发布的 Swift 源码里取出连接存储这一段，编译后跑一遍：
 // 断言的是 App 里真正在跑的那份逻辑，不是照抄一份。
-// 只有两个边界用替身：钥匙串写入（save）与 UserDefaults。
+// 钥匙串读取用替身。
 function storeSnippet() {
   const start=swiftSource.indexOf('enum AlongConnectionStore {');
   assert.notEqual(start,-1,'找不到连接存储');
@@ -18,32 +18,19 @@ function storeSnippet() {
   assert.ok(end>start,'连接存储没有闭合');
   let source=swiftSource.slice(start,end+3);
 
-  // 替身一：钥匙串写入可以失败。
-  const saveStart=source.indexOf('    @discardableResult\n    static func save(');
-  const saveEnd=source.indexOf('        return clean\n    }',saveStart);
-  assert.ok(saveStart>0&&saveEnd>saveStart,'找不到钥匙串写入');
-  source=source.slice(0,saveStart)+`    @discardableResult
-    static func save(_ value: [String: Any]) -> [String: String]? {
-        if keychainWriteFails { return nil }
-        return clean(value)
-    }
-`+source.slice(saveEnd+'        return clean\n    }'.length);
+  const readStart=source.indexOf('    private static func storedConnection()');
+  const readEnd=source.indexOf('    static func load()',readStart);
+  assert.ok(readStart>0&&readEnd>readStart);
+  return source.slice(0,readStart)+`    private static func storedConnection() -> [String: Any]? { testKeychain }
+`+source.slice(readEnd);
 
-  // 替身二：UserDefaults。
-  return source.replaceAll('UserDefaults.standard','FakeDefaults.shared');
 }
 
 const storeHarness=`import Foundation
 import Security
 import CryptoKit
 
-final class FakeDefaults {
-    static let shared = FakeDefaults()
-    var storage: [String: Any] = [:]
-    func dictionary(forKey key: String) -> [String: Any]? { storage[key] as? [String: Any] }
-    func removeObject(forKey key: String) { storage.removeValue(forKey: key) }
-}
-var keychainWriteFails = false
+var testKeychain: [String: Any]?
 `;
 
 function compileStore(main) {
@@ -58,25 +45,18 @@ ${main}
   finally { rmSync(dir,{recursive:true,force:true}); }
 }
 
-function compileMigration() {
-  return compileStore(`let legacy: [String: Any] = ["baseURL":"https://along.example.com:4176","fingerprint":"${'A'.repeat(64)}","token":"${'b'.repeat(64)}"]
-
-FakeDefaults.shared.storage["along.connection.v1"] = legacy
-keychainWriteFails = true
-_ = AlongConnectionStore.load()
-print("write-failed-kept:\\(FakeDefaults.shared.storage["along.connection.v1"] != nil)")
-
-FakeDefaults.shared.storage["along.connection.v1"] = legacy
-keychainWriteFails = false
-_ = AlongConnectionStore.load()
-print("write-ok-removed:\\(FakeDefaults.shared.storage["along.connection.v1"] == nil)")
+test('only the current Keychain binding is loaded',{skip:!hasSwift},()=>{
+  const output=compileStore(`let slot = "along.connection.v1"
+let defaults = UserDefaults.standard
+let legacy: [String: Any] = ["baseURL":"https://old.example.com","token":"${'b'.repeat(64)}"]
+defaults.set(legacy, forKey:slot)
+defer { defaults.removeObject(forKey:slot) }
+print(AlongConnectionStore.load() == nil)
+print(defaults.dictionary(forKey:slot)?["baseURL"] as? String == "https://old.example.com")
+testKeychain = ["baseURL":"https://along.example.com","token":"${'a'.repeat(64)}"]
+print(AlongConnectionStore.load()?["baseURL"] == "https://along.example.com")
 `);
-}
-
-test('the old connection is only dropped after it is safely stored in the keychain',{skip:hasSwift?false:'本机没有 Swift 工具链，跳过原生侧行为测试'},()=>{
-  const output=compileMigration();
-  assert.match(output,/^write-failed-kept:true$/m,'钥匙串写失败时不能删掉唯一一份凭证');
-  assert.match(output,/^write-ok-removed:true$/m,'迁移成功后旧键要清掉');
+  assert.deepEqual(output.trim().split('\n'),['true','true','true']);
 });
 
 // M6（docs/cloud-deploy-multi-user.md §4/§5.6）：连接地址在 RFC1918 私网 IPv4 之外放行合法 DNS 域名，
@@ -184,7 +164,7 @@ for (baseURL, path, expected) in cases {
 }
 let privateRequest: [String: Any] = ["baseURL": "https://along.example.com:4176", "fingerprint": fingerprint, "token": token, "path": "/notifications/device", "body": [:] as [String: Any]]
 print(probe(privateRequest, privateNotificationRequest: true) ? "ok private-flag-passes" : "FAIL private-flag-passes")
-print(probe(["baseURL": "https://along.example.com:4176", "fingerprint": fingerprint, "token": token, "path": "/sources/okx", "body": [:] as [String: Any]], privateSourceRequest: true) ? "ok source-flag-passes" : "FAIL source-flag-passes")
+print(probe(["baseURL": "https://along.example.com:4176", "fingerprint": fingerprint, "token": token, "path": "/sources/device", "body": [:] as [String: Any]], privateSourceRequest: true) ? "ok source-flag-passes" : "FAIL source-flag-passes")
 `);
     const output=execFileSync('swift',[file],{encoding:'utf8'});
     assert.doesNotMatch(output,/FAIL/,'请求守卫结果与预期不符');
@@ -322,7 +302,7 @@ let first = AlongConnectionStore.save(["baseURL":"https://8.8.8.8","token":token
 let next = AlongConnectionStore.save(["baseURL":"https://8.8.8.8:443","token":token,"fingerprint":"${'C'.repeat(64)}"])
 let local = AlongConnectionStore.save(["baseURL":"https://192.168.1.2","token":token,"fingerprint":"${'A'.repeat(64)}","trustPolicy":AlongConnectionStore.systemTrustPolicy])
 print(first?["trustPolicy"] == AlongConnectionStore.systemTrustPolicy && first?["fingerprint"] == nil)
-print(first.flatMap(AlongConnectionStore.scopeSeed) != nil && first.flatMap(AlongConnectionStore.scopeSeed) == next.flatMap(AlongConnectionStore.scopeSeed))
+print(first?["bindingScopeId"] != nil && first?["bindingScopeId"] == next?["bindingScopeId"])
 print(local == nil)
 `);
   assert.deepEqual(output.trim().split('\n'),['true','true','true']);
@@ -359,17 +339,18 @@ test('ordinary endpoint whitelist includes pairing, sync, notifications and devi
   assert.notEqual(funcStart,-1,'找不到 agentRequest');
   const condStart=swiftSource.indexOf('(["/pair"',funcStart);
   assert.notEqual(condStart,-1,'找不到路径白名单');
-  const condEnd=swiftSource.indexOf('.contains(path)))',condStart);
+  const condEnd=swiftSource.indexOf(' else {',condStart);
   assert.ok(condEnd>condStart,'路径白名单没有闭合');
-  const condition=swiftSource.slice(condStart,condEnd+'.contains(path)))'.length);
+  const condition=swiftSource.slice(condStart,condEnd);
   const groups=[...condition.matchAll(/\[([^\[\]]*)\]\.contains\(path\)/g)]
     .map(m=>m[1].split(',').map(s=>s.trim().replaceAll('"','')));
-  assert.equal(groups.length,3);
+  assert.equal(groups.length,2);
   assert.deepEqual(groups[0],
     ['/pair','/connection/status','/events','/sync','/sync/ack'],
     '主路径 5 条（/pair 是配对的唯一入口）');
   assert.deepEqual(groups[1],['/notifications/device','/notifications/scheduled'],'通知端点零新增');
-  assert.deepEqual(groups[2],['/sources/okx','/sources/device'],'设备来源端点零新增');
+  assert.match(condition,/privateSourceRequest && path == "\/sources\/device"/);
+  assert.doesNotMatch(condition,/\/sources\/okx/);
 });
 
 test('every agent request uses system trust, redirect blocking and the existing DIRECT policy',()=>{

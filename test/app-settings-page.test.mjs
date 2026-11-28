@@ -40,10 +40,11 @@ async function app({storage={},paired=false,health=null,healthRefresh=null,reque
     clear:async()=>{},
     ...(healthRefresh?{refresh:healthRefresh}:{})};
   globalThis.window.AlongAgentBridge={
-    connection:async action=>action==='load'?(paired?{baseURL:HOST,token:'b'.repeat(64),trustPolicy:'system-pki-v1',bindingScopeId:'scope-1'}:null):null,
+    connection:async (action,value)=>action==='load'
+      ?(paired?{baseURL:HOST,token:'b'.repeat(64),trustPolicy:'system-pki-v1',bindingScopeId:'scope-1'}:null)
+      :{...value,bindingScopeId:value.token},
     request:async input=>{calls.push(input.path);
       if (input.path==='/pair') return {token:'c'.repeat(64),eventProtocol:1};
-      if (input.path==='/connection/verify') return {paired:true};
       if (input.path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID};
       return {};},
     notification:async()=>({scheduled:true}),
@@ -82,7 +83,7 @@ test('a nickname can be set and is shown again after a restart, and the UID is u
 });
 
 test('an existing user can change the nickname they already set',async()=>{
-  const dom=await app({paired:true,storage:{[PROFILE_KEY]:JSON.stringify({version:1,nickname:'旧名字',userId:UID})}});
+  const dom=await app({paired:true,storage:{[PROFILE_KEY]:JSON.stringify({version:2,nicknames:{[`${ORIGIN}|${UID}`]:'旧名字'}})}});
   await dom.click({action:'open-settings'});
   assert.match(dom.app.innerHTML,/旧名字/);
   await dom.submitForm('nickname-form',{nickname:'新名字'});
@@ -90,7 +91,7 @@ test('an existing user can change the nickname they already set',async()=>{
 });
 
 test('a nickname set before pairing is kept and belongs to the identity once pairing succeeds',async()=>{
-  const dom=await app({storage:{[PROFILE_KEY]:JSON.stringify({version:1,nickname:'小明',userId:null})}});
+  const dom=await app({});
   await dom.click({action:'open-settings'});
   await dom.submitForm('nickname-form',{nickname:'小明'});
   assert.equal(JSON.parse(dom.storage.get(PROFILE_KEY)).nicknames['|'],'小明','还没配对时昵称先记在本机');

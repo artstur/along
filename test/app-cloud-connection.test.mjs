@@ -63,7 +63,7 @@ test('a cloud pair saves the native binding and switches from setup to event cha
   const requests=[];
   const dom=start({},async input=>{
     requests.push(input);
-    if (input.path==='/pair') return {token:HOST.token};
+    if (input.path==='/pair') return {token:HOST.token,eventProtocol:1};
     if (input.path==='/connection/status') return EVENT_STATUS;
     if (input.path==='/sync') return {items:[]};
     throw Error(input.path);
@@ -87,10 +87,12 @@ test('a cloud pair saves the native binding and switches from setup to event cha
 
 test('re-pairing to a service with the retired protocol preserves the current binding',async()=>{
   const oldest={baseURL:'https://old.example.com',token:'d'.repeat(64)};
-  const saves=[];
+  const saves=[],statusTokens=[];
   const dom=start({[AGENT_KEY]:JSON.stringify(HOST)},async ({path,token})=>{
     if (path==='/pair') return {token:oldest.token};
-    if (path==='/connection/status') return token===HOST.token?EVENT_STATUS:{ready:true,runtime:'kimi-code-swarm'};
+    if (path==='/connection/status') {
+      statusTokens.push(token);return EVENT_STATUS;
+    }
     if (path==='/sync') return {items:[]};
     throw Error(path);
   },async (action,value)=>{
@@ -103,6 +105,7 @@ test('re-pairing to a service with the retired protocol preserves the current bi
   await dom.click({action:'open-settings'});
   await dom.submitForm('pair-form',{baseURL:oldest.baseURL,code:'12345678'});
   assert.deepEqual(saves,[]);
+  assert.deepEqual(statusTokens,[HOST.token]);
   assert.deepEqual(JSON.parse(dom.storage.get(AGENT_KEY)),HOST);
   assert.equal(JSON.parse(dom.storage.get(EVENT_KEY)).userId,'u_cloud');
   assert.match(document.querySelector('#toast').textContent,/Along 服务版本不兼容/);
@@ -159,18 +162,18 @@ test('failed re-pairing keeps the original workspace, and an old sync cannot ove
   assert.doesNotMatch(dom.app.innerHTML,/旧连接迟到答复/);
 });
 
-test('saved local goals, tasks and messages can still be read without calling the retired Host',async()=>{
+test('the app ignores retired local goals and conversations without mutating their data',async()=>{
   const key='custom:stored';
-  const dom=start({
-    'along.goal-custom.v1':JSON.stringify({[key]:{title:'本机已存目标甲',task:'本机任务甲',reason:'历史任务内容'}}),
+  const storage={
+    'along.goal-custom.v1':JSON.stringify({[key]:{title:'本机已存目标甲',task:'本机任务甲'}}),
     'along.goal-conversations.v1':JSON.stringify({[key]:[{role:'user',text:'本机原话'}]}),
-  },async ({path})=>assert.fail(path));
-  await import('../web/app.mjs?local-read-only');
-  await dom.app.dispatch('change',{target:{id:'goal-select',value:`local:${key}`}});
-  assert.match(dom.app.innerHTML,/<h1>本机已存目标甲<\/h1>/);
-  assert.match(dom.app.innerHTML,/本机原话/);
-  assert.doesNotMatch(dom.app.innerHTML,/id="agent-form"|accept-goal|edit-goal/);
-  await dom.click({action:'local-task',taskId:'primary'});
-  assert.match(dom.app.innerHTML,/<h1>本机任务甲<\/h1>/);
-  assert.match(dom.app.innerHTML,/历史任务内容/);
+  };
+  const calls=[];
+  const dom=start(storage,async ({path})=>{calls.push(path);throw Error(path);});
+  await import('../web/app.mjs?retired-local-goals');
+  await dom.click({action:'new-goal'});
+  assert.match(dom.app.innerHTML,/id="pair-form"/);
+  assert.doesNotMatch(dom.app.innerHTML,/本机已存目标甲|本机任务甲|本机原话|accept-goal|edit-goal/);
+  assert.deepEqual(calls,[]);
+  for (const [slot,value] of Object.entries(storage)) assert.equal(dom.storage.get(slot),value);
 });

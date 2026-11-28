@@ -1,16 +1,5 @@
 import {HostError} from './host-error.mjs';
 
-export function validateOkxSourceRequest(input) {
-  if(!input||Array.isArray(input)||typeof input!=='object'||
-    typeof input.goalId!=='string'||!/^g_[A-Za-z0-9_-]{1,100}$/.test(input.goalId)||
-    !['status','connect','refresh','disconnect'].includes(input.action)||
-    Object.keys(input).some(k=>!['action','goalId','site','credentials'].includes(k))||
-    (input.action!=='connect'&&('credentials' in input||'site' in input))) {
-    throw new HostError('连接请求无效，请重新打开目标',400);
-  }
-  return input;
-}
-
 export function requireOwnedSourceGoal(detail,who,goalId) {
   if(detail?.goal?.id!==goalId||detail.goal.userId!==who.userId) {
     throw new HostError('这个目标当前无法连接 OKX，请同步目标后重试',403);

@@ -16,7 +16,7 @@ const clone=x=>JSON.parse(JSON.stringify(x));
 const key=(userId,goalId,provider='okx')=>createHash('sha256').update(JSON.stringify([userId,goalId,provider])).digest('hex');
 const stampOf=s=>s?{generation:s.generation,revision:s.revision,reference:s.reference,occurredAt:s.occurredAt}:null;
 export const sourceDigest=okxDataDigest;
-export const validSourceStamp=s=>exact(s,['generation','revision','reference','occurredAt'])&&positive(s.generation)&&positive(s.revision)&&OPAQUE.test(s.reference??'')&&iso(s.occurredAt);
+const validSourceStamp=s=>exact(s,['generation','revision','reference','occurredAt'])&&positive(s.generation)&&positive(s.revision)&&OPAQUE.test(s.reference??'')&&iso(s.occurredAt);
 const summary=x=>exact(x,['tradingEquityUsd','assetCount','positionCount'])&&Object.keys(x).length===3&&Number.isFinite(x.tradingEquityUsd)&&Number.isSafeInteger(x.assetCount)&&x.assetCount>=0&&Number.isSafeInteger(x.positionCount)&&x.positionCount>=0;
 const event=(row,state)=>({event_id:'source_'+createHash('sha256').update(JSON.stringify([row.userId,row.goalId,row.provider??'okx',state.generation,state.revision,state.reference,state.state])).digest('hex').slice(0,40),
  goal_id:row.goalId,provider:row.provider??'okx',generation:state.generation,revision:state.revision,state:state.state,
@@ -72,19 +72,6 @@ export function createSourceJournal({dir,now=Date.now}={}){
    const current={generation,revision,reference:'src_'+randomBytes(20).toString('hex'),occurredAt:timestamp(),state:metadata.state,connectionId:metadata.connectionId,producerVersion:metadata.version,...(metadata.state==='ready'?{digest:metadata.digest,...(metadata.capabilities?{capabilities:[...metadata.capabilities]}:{})}:{})};
    publish(row,current);write(db);return{status:'accepted',sourceStamp:stampOf(current),state:current.state};
   },
-  prepareReady({userId,goalId,operation,digest,priorStamp}){
-   if(!['connect','refresh','adopt'].includes(operation)||!/^\w{64}$/.test(digest??''))fail('invalid_transition');
-   const db=read(),row=getRow(db,userId,goalId),current=row.current;
-   if(operation!=='connect'&&current?.state==='ready'&&current.digest===digest&&validSourceStamp(priorStamp)&&current.reference===priorStamp.reference){return clone(priorStamp);}
-   if(operation==='adopt'&&validSourceStamp(priorStamp)&&(!current||priorStamp.revision>current.revision&&priorStamp.generation>=current.generation)){
-    row.generation=Math.max(row.generation,priorStamp.generation);row.revision=Math.max(row.revision,priorStamp.revision);row.pending={...priorStamp,state:'ready',digest};write(db);return clone(priorStamp);
-   }
-   const generation=operation==='refresh'&&current?.state==='ready'?current.generation:Math.max(row.generation,priorStamp?.generation??0)+1;
-   const revision=Math.max(row.revision,priorStamp?.revision??0)+1;
-   if(!positive(generation)||!positive(revision))fail('version_exhausted');
-   const stamp={generation,revision,reference:'src_'+randomBytes(20).toString('hex'),occurredAt:timestamp()};
-   row.generation=generation;row.revision=revision;row.pending={...stamp,state:'ready',digest};write(db);return stamp;
-  },
   prepareAbsent({userId,goalId,provider='okx',state='disconnected'}){
    if(!STATES.has(state)||state==='ready')fail('invalid_transition');const db=read(),row=getRow(db,userId,goalId,provider);
    if(row.pending?.state===state)return clone(row.pending);
@@ -92,24 +79,6 @@ export function createSourceJournal({dir,now=Date.now}={}){
    if(row.current?.connectionId&&!['unavailable'].includes(state)){row.retired??=[];row.retired.push(row.current.connectionId);}
    const stamp={generation:row.generation+1,revision:row.revision+1,reference:'src_'+randomBytes(20).toString('hex'),occurredAt:timestamp()};
    if(!positive(stamp.generation)||!positive(stamp.revision))fail('version_exhausted');row.generation=stamp.generation;row.revision=stamp.revision;row.pending={...stamp,state};write(db);return clone(row.pending);
-  },
-  commitSaved({userId,goalId,stamp,digest}){
-   if(!validSourceStamp(stamp))fail('invalid_stamp');const db=read(),row=getRow(db,userId,goalId);
-   if(row.current?.state==='ready'&&row.current.reference===stamp.reference&&row.current.digest===digest)return clone(row.current);
-   if(!row.pending||row.pending.state!=='ready'||row.pending.reference!==stamp.reference||row.pending.digest!==digest)fail('unreserved_stamp');
-   const result=publish(row,row.pending);write(db);return result;
-  },
-  recover({userId,goalId,stamp,digest,missing=false}){
-   const db=read(),row=getRow(db,userId,goalId);
-   if(missing){
-    if(row.pending&&row.pending.state!=='ready'){publish(row,row.pending);write(db);return;}
-    if(row.pending){row.pending=null;write(db);}return;
-   }
-   if(!validSourceStamp(stamp))fail('invalid_stamp');
-   if(row.current?.reference===stamp.reference&&row.current.state==='ready'&&row.current.digest===digest){if(row.pending){row.pending=null;write(db);}return;}
-   if(row.pending?.reference===stamp.reference&&row.pending.state==='ready'&&row.pending.digest===digest){publish(row,row.pending);write(db);return;}
-   if(!row.current||stamp.generation>=row.current.generation&&stamp.revision>row.current.revision){publish(row,{...stamp,state:'ready',digest});write(db);return;}
-   fail('stale_vault_stamp');
   },
   commitAbsent({userId,goalId,provider='okx',stamp}){
    const db=read(),row=getRow(db,userId,goalId,provider);
@@ -128,7 +97,6 @@ export function createSourceJournal({dir,now=Date.now}={}){
 
 const requestValid=r=>exact(r,['request_id','goal_id','provider','capability','generation','revision','max_age_seconds'])&&ID.test(r.request_id??'')&&ID.test(r.goal_id??'')&&r.provider==='okx'&&['trading_account_summary','trading_history'].includes(r.capability)&&positive(r.generation)&&positive(r.revision)&&Number.isSafeInteger(r.max_age_seconds)&&r.max_age_seconds>=1&&r.max_age_seconds<=86400;
 /** A bounded pump in the existing Host process. Adapters read admitted, persisted producer records.
- * The vault adapter is compatibility only; native producers never copy credentials back to it.
  * 每用户隔离（docs/cloud-deploy-multi-user.md §3.2 M2）：泵按调用方给定的绑定逐用户跑
  * （宿主按绑定表迭代），stillBound(who) 复查该绑定是否仍是现役绑定。 */
 export function createSourceEventBridge({journal,connection,bridge,endpoint,stillBound,isAuthorized,readGoals,adapters,now=Date.now,onError=()=>{}}={}){
@@ -147,15 +115,12 @@ export function createSourceEventBridge({journal,connection,bridge,endpoint,stil
  const allowed=(who,goalId,provider)=>providers[provider].authorized(who,goalId);
  async function snapshot(who,goalId,provider){
   const value=await providers[provider].lookup(who,goalId,{metadataOnly:false});
-  if(!active(who)||!value)return null;
-  if(value.metadata){
-   if(value.metadata.state==='ready'&&(!summary(value.summary)||value.history!==undefined&&!validOkxHistory(value.history,value.metadata.observedAt)||sourceDigest(value.summary,value.history)!==value.metadata.digest))fail('invalid_source_snapshot');
-   const recorded=journal.recordVerifiedState(who,goalId,provider,value.metadata);
-   const current=journal.current(who.userId,goalId,provider);
-   if(recorded.state!=='ready'||current?.connectionId!==value.metadata.connectionId||current.producerVersion!==value.metadata.version)return null;
-   return{sourceStamp:recorded.sourceStamp,observedAt:value.metadata.observedAt,summary:value.summary,...(value.history?{history:value.history}:{})};
-  }
-  return value;
+  if(!active(who)||!value?.metadata)return null;
+  if(value.metadata.state==='ready'&&(!summary(value.summary)||value.history!==undefined&&!validOkxHistory(value.history,value.metadata.observedAt)||sourceDigest(value.summary,value.history)!==value.metadata.digest))fail('invalid_source_snapshot');
+  const recorded=journal.recordVerifiedState(who,goalId,provider,value.metadata);
+  const current=journal.current(who.userId,goalId,provider);
+  if(recorded.state!=='ready'||current?.connectionId!==value.metadata.connectionId||current.producerVersion!==value.metadata.version)return null;
+  return{sourceStamp:recorded.sourceStamp,observedAt:value.metadata.observedAt,summary:value.summary,...(value.history?{history:value.history}:{})};
  }
  async function reconcile(who){
   for(const [provider,adapter] of Object.entries(providers)){
@@ -260,7 +225,7 @@ export function createSourceEventBridge({journal,connection,bridge,endpoint,stil
  };
 }
 
-/** Production wiring shared by the vault and later admitted-native-summary adapters. */
+/** Production wiring for admitted device sources. */
 export function createHostSourceEventBridge(options){
  const {bridge,stillBound}=options;
  const authorized=async(who,goalId)=>{

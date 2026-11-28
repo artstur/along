@@ -8,7 +8,7 @@ import {mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, statSync} 
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {loadUsers,loadPairings,readPairings,revokePairing,findPairing,issuePairingCode,consumeUserCode,failLimitFromEnv,CODE_TTL_MS,BINDING_TTL_MS} from '../host/pairing.mjs';
+import {loadUsers,readPairings,revokePairing,findPairing,issuePairingCode,consumeUserCode,failLimitFromEnv,CODE_TTL_MS,BINDING_TTL_MS} from '../host/pairing.mjs';
 
 // 多用户配对（docs/cloud-deploy-multi-user.md §4 M1 + docs/cloud-security-hardening.md §3.1-(4)(5)(6)，M1 验收 #4/#5/#6）：
 // - pairings.json 多绑定表（多用户条目带 30 天滑动过期 expiresAt）+ 旧单对象 pairing.json 幂等升级；
@@ -49,51 +49,6 @@ test('loadUsers：缺失返回 null（本地形态），格式无效抛错不静
       writeFileSync(join(dir,'users.json'),typeof bad==='string'?bad:JSON.stringify(bad),{mode:0o600});
       assert.throws(()=>loadUsers(dir),'格式无效必须抛错，不能降级成单用户模式往日志打通用码');
     }
-  } finally {cleanup();}
-});
-
-test('loadPairings：旧 pairing.json（仅 hash）幂等升级为一元数组并补齐身份，配对 token 不变',()=>{
-  const {dir,cleanup}=tempDir('along-pairings-');
-  try {
-    writeFileSync(join(dir,'pairing.json'),JSON.stringify({hash:'ab'.repeat(32)}),{mode:0o600});
-    const first=loadPairings(dir);
-    assert.deepEqual(first.map(entry=>entry.hash),['ab'.repeat(32)],'配对 token 不变、手机无感');
-    assert.match(first[0].user_id,/^u_[0-9a-f]{8}$/);
-    assert.match(first[0].device_id,/^d_[0-9a-f]{8}$/);
-    assert.equal(existsSync(join(dir,'pairing.json')),false,'升级后移除旧单对象文件');
-    assert.deepEqual(loadPairings(dir),first,'幂等：第二次启动不换号');
-  } finally {cleanup();}
-});
-
-test('loadPairings：带齐身份的旧文件原样保留；缺 hash 的旧文件没有绑定身份；坏条目丢弃；expiresAt 随条目透传（G-5）',()=>{
-  const {dir,cleanup}=tempDir('along-pairings-');
-  try {
-    const complete={hash:'cd'.repeat(32),user_id:USER_A,device_id:DEVICE_A};
-    writeFileSync(join(dir,'pairing.json'),JSON.stringify(complete),{mode:0o600});
-    assert.deepEqual(loadPairings(dir),[complete]);
-    assert.deepEqual(JSON.parse(readFileSync(join(dir,'pairings.json'),'utf8')),[complete],'升级结果落盘为 pairings.json');
-    assert.deepEqual(loadPairings(dir),[complete],'已升级过的文件不再重写');
-    writeFileSync(join(dir,'pairings.json'),JSON.stringify({}),{mode:0o600});
-    assert.deepEqual(loadPairings(dir),[],'没有有效配对就没有绑定身份，等下一次 /pair 生成');
-    writeFileSync(join(dir,'pairings.json'),JSON.stringify([
-      {hash:'zz'},{hash:'ef'.repeat(32),user_id:USER_B,device_id:DEVICE_B},complete]),{mode:0o600});
-    assert.deepEqual(loadPairings(dir),[{hash:'ef'.repeat(32),user_id:USER_B,device_id:DEVICE_B},complete],'坏 hash 条目丢弃、有效条目保留');
-    assert.deepEqual(JSON.parse(readFileSync(join(dir,'pairings.json'),'utf8')),
-      [{hash:'ef'.repeat(32),user_id:USER_B,device_id:DEVICE_B},complete],'清理结果落盘，重复启动结果一致');
-    // G-5：expiresAt 只在合法数值时透传；字段缺失的既有条目永不过期（grandfathered）；
-    // 显式给了却不合法 → 整条丢弃，不授权（复核报告：「显式非法的过期字段应拒绝授权」）。
-    const expiresAt=Date.now()+BINDING_TTL_MS;
-    writeFileSync(join(dir,'pairings.json'),JSON.stringify([
-      {hash:'11'.repeat(32),user_id:USER_A,device_id:DEVICE_A,expiresAt},
-      {hash:'22'.repeat(32),user_id:USER_B,device_id:DEVICE_B,expiresAt:'soon'}]),{mode:0o600});
-    const upgraded=loadPairings(dir);
-    assert.deepEqual(upgraded,[{hash:'11'.repeat(32),user_id:USER_A,device_id:DEVICE_A,expiresAt}],
-      '合法 expiresAt 透传；显式非法的 expiresAt 整条丢弃，不授权');
-    // 字段缺失的既有条目仍然保留（永不过期，历史兼容行为不变）。
-    writeFileSync(join(dir,'pairings.json'),JSON.stringify([
-      {hash:'33'.repeat(32),user_id:USER_B,device_id:DEVICE_B}]),{mode:0o600});
-    assert.deepEqual(loadPairings(dir),[{hash:'33'.repeat(32),user_id:USER_B,device_id:DEVICE_B}],
-      '缺少 expiresAt 的既有条目照常保留（永不过期）');
   } finally {cleanup();}
 });
 
@@ -429,9 +384,9 @@ test('多用户配对：CLI 发码 → 各自 /pair → 两 token 同时有效�
     assert.deepEqual(Object.keys(pairA.json),['token','eventProtocol'],'配对响应只含 token 和协议版本');
     assert.equal(pairA.json.eventProtocol,1);
     const tokenA1=pairA.json.token,tokenB1=pairB.json.token;
-    const verify=token=>phoneCall(host.port,'/connection/verify',{method:'POST',headers:{authorization:`Bearer ${token}`}});
-    assert.deepEqual((await verify(tokenA1)).json,{paired:true});
-    assert.deepEqual((await verify(tokenB1)).json,{paired:true});
+    const verify=token=>phoneCall(host.port,'/connection/status',{method:'POST',headers:{authorization:`Bearer ${token}`}});
+    assert.equal((await verify(tokenA1)).status,503);
+    assert.equal((await verify(tokenB1)).status,503);
     const table=pairingsFile();
     assert.equal(table.length,2,'pairings.json 每用户一条');
     for (const entry of table) {
@@ -480,9 +435,9 @@ test('多用户配对：CLI 发码 → 各自 /pair → 两 token 同时有效�
     assert.equal(rebound.find(item=>item.user_id===USER_A).user_id,USER_A);
     assert.match(rebound.find(item=>item.user_id===USER_A).device_id,/^d_[0-9a-f]{8}$/,'device_id 换新');
     assert.equal(rebound.find(item=>item.user_id===USER_B).hash,sha256hex(tokenB1),'B 的绑定不受影响');
-    assert.deepEqual((await verify(tokenA2)).json,{paired:true});
+    assert.equal((await verify(tokenA2)).status,503);
     assert.equal((await verify(tokenA1)).status,401,'A 的旧 token 立即失效');
-    assert.deepEqual((await verify(tokenB1)).json,{paired:true},'B 的 token 仍有效');
+    assert.equal((await verify(tokenB1)).status,503,'B 的 token 仍有效');
 
     // 防枚举（G-4）：窗口满后拒绝尚未过期的有效码且不消费；被限速的提交不追加失败。
     const codeB2=issueCodeViaCli(dir,USER_B).stdout.trim();
@@ -512,7 +467,7 @@ test('多用户配对：CLI 发码 → 各自 /pair → 两 token 同时有效�
     const rescued=await phoneCall(host.port,'/pair',{method:'POST',body:{code:codeB2}});
     assert.equal(rescued.status,200,'窗口恢复后未过期的码可配对');
     assert.deepEqual(readCodes(dir).failures,{},'成功只清本来源桶');
-    assert.deepEqual((await verify(rescued.json.token)).json,{paired:true});
+    assert.equal((await verify(rescued.json.token)).status,503);
     const pairedAgain=await phoneCall(host.port,'/pair',{method:'POST',body:{code:codeA3}});
     assert.equal(pairedAgain.status,200);
     assert.equal(pairingsFile().find(item=>item.user_id===USER_A).hash,sha256hex(pairedAgain.json.token));
@@ -541,4 +496,19 @@ test('本地形态：连续五次配对失败锁住当前启动码',async t=>{
     assert.deepEqual(paired.json,{error:'配对码无效或已过期'});
     assert.deepEqual(pairingsFile(),null,'拒绝后不产生绑定');
   } finally {cleanup();}
+});
+
+test('only current array entries with a complete identity authorize a binding',t=>{
+  const {dir,cleanup}=tempDir('along-current-pairings-');t.after(cleanup);
+  const current={hash:'ab'.repeat(32),user_id:USER_A,device_id:DEVICE_A,expiresAt:Date.now()+BINDING_TTL_MS};
+  const legacy=JSON.stringify({hash:'cd'.repeat(32),user_id:USER_B,device_id:DEVICE_B});
+  writeFileSync(join(dir,'pairing.json'),legacy,{mode:0o600});
+  assert.deepEqual(readPairings(dir),[]);
+  writeFileSync(join(dir,'pairings.json'),legacy,{mode:0o600});
+  assert.deepEqual(readPairings(dir),[]);
+  const values=[current,{hash:'cd'.repeat(32)},{...current,expiresAt:null}];
+  writeFileSync(join(dir,'pairings.json'),JSON.stringify(values),{mode:0o600});
+  assert.deepEqual(readPairings(dir),[current]);
+  assert.equal(readFileSync(join(dir,'pairing.json'),'utf8'),legacy);
+  assert.equal(readFileSync(join(dir,'pairings.json'),'utf8'),JSON.stringify(values));
 });

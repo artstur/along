@@ -6,7 +6,7 @@ const esc=value=>value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&g
 export const RESULT_TEXT_LIMIT=16000;
 
 // Keep this product-wire check independent of browser support for String.isWellFormed.
-// Legacy text rendering remains permissive; invalid optional new structures can fall back safely.
+// Format plain task result text, including results without optional structured presentation.
 export function wellFormedResultText(value) {
   if(typeof value!=='string')return false;
   for(let index=0;index<value.length;index++) {

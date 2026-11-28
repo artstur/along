@@ -176,12 +176,12 @@ exec "$ALONG_FIXTURE_DOCKER" "$@"
     assert.doesNotMatch(hostLog,/来源=198\.51\.100\.19/);
 
     async function verifyOriginalPairings(fingerprint, stage) {
-      for (const token of tokens) {
+      for (const [index,token] of tokens.entries()) {
         const deadline=Date.now()+5000;
         let verified;
         while (!verified) {
           try {
-            verified=await fetchEdge({path:'/connection/verify',token,body:{}});
+            verified=await fetchEdge({path:'/connection/status',token,body:{}});
           } catch (error) {
             // A graceful reload can reset a newly opened connection. Start a
             // fresh connection and still require the exact expected leaf.
@@ -190,7 +190,7 @@ exec "$ALONG_FIXTURE_DOCKER" "$@"
           }
         }
         assert.equal(verified.status,200,`${stage}: ${verified.text}`);
-        assert.equal(JSON.parse(verified.text).paired,true,stage);
+        assert.deepEqual(JSON.parse(verified.text),{along:true,ready:true,eventProtocol:1,userId:USERS[index]},stage);
         assert.equal(verified.fingerprint,fingerprint,stage);
       }
     }
