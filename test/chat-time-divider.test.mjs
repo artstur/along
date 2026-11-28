@@ -212,3 +212,73 @@ test('a pending original keeps its enqueue time across an offline reopen and the
   assert.equal((html.match(/待同步的原话/g)||[]).length,1);
   assert.deepEqual(dividersIn(html),[expectedLabel(pending.sentAt)]);
 });
+
+async function openSavedChat(messages) {
+  const saved={version:1,conversationVersion:1,recommendationsVersion:1,userId:'u_app_b',cursor:1,activeGoalId:goal.id,conversationId:null,
+    goals:{[goal.id]:goal},messages:Object.fromEntries(messages.map(message=>[message.eventId,{
+      goalId:goal.id,audience:'conversation',status:'received',...message,
+    }])),drafts:{}};
+  const dom=installDomStub({storage:{
+    'along.agent.v1':JSON.stringify(config),
+    'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),
+    'along.event-workspace.v1:u_app_b':JSON.stringify(saved),
+  }});
+  const query=dom.app.querySelector.bind(dom.app);
+  let scroller,html='';
+  // Each full render replaces the scroll element and resets its position.
+  Object.defineProperty(dom.app,'innerHTML',{
+    get:()=>html,
+    set(value){
+      html=value;
+      scroller=null;
+    },
+  });
+  dom.app.querySelector=selector=>{
+    if(selector!=='.agent-scroll')return query(selector);
+    if(!html.includes('class="agent-scroll"'))return null;
+    if(!scroller) {
+      const lastMessage=html.match(/data-event-id="[^"]+"/g)?.at(-1);
+      scroller={scrollTop:0,scrollHeight:1240,clientHeight:400,
+        getBoundingClientRect:()=>({bottom:400}),
+        querySelectorAll:()=>lastMessage?[{getBoundingClientRect:()=>({bottom:1220-scroller.scrollTop})}]:[],
+        scrollTo({top}){this.scrollTop=Math.min(top,this.scrollHeight-this.clientHeight);},
+      };
+    }
+    return scroller;
+  };
+  installEventBridge([{from:0,to:1e12,items:[]}]);document.visibilityState='visible';
+  await import(`../web/app.mjs?chat-presentation=${Date.now()}`);await settle();
+  return dom;
+}
+
+test('Agent chat renders Markdown while keeping raw HTML inert and user text literal',async()=>{
+  const dom=await openSavedChat([
+    {eventId:'m_user',role:'user',text:'**保留原话**'},
+    {eventId:'m_reply',role:'assistant',text:'## 计划\n\n- **散步**\n- `30 分钟`\n\n<img src=x onerror=alert(1)>'},
+  ]);
+  await dom.click({action:'event-chat'});
+  const html=dom.app.innerHTML;
+  assert.match(html,/data-event-id="m_reply"/);
+  assert.match(html,/<h3>计划<\/h3>/);
+  assert.match(html,/<ul><li><strong>散步<\/strong><\/li><li><code>30 分钟<\/code><\/li><\/ul>/);
+  assert.match(html,/&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.doesNotMatch(html,/<img src=x/);
+  assert.match(html,/<p>\*\*保留原话\*\*<\/p>/);
+});
+
+test('opening and reopening a long goal chat places the latest message above the composer',async()=>{
+  const dom=await openSavedChat(Array.from({length:18},(_,index)=>({
+    eventId:`m_${index}`,role:index%2?'assistant':'user',text:`对话消息 ${index}`,
+  })));
+  for(let visits=0;visits<2;visits++){
+    await dom.click({action:'event-chat'});
+    const box=dom.app.querySelector('.agent-scroll');
+    assert.match(dom.app.innerHTML,/对话消息 17/);
+    assert.equal(box.scrollTop,820);
+    box.scrollTop=0;
+    await dom.tick(3000);
+    assert.equal(dom.app.querySelector('.agent-scroll').scrollTop,0);
+    await dom.click({action:'agent-back'});
+    assert.equal(dom.app.querySelector('.agent-scroll'),null);
+  }
+});
