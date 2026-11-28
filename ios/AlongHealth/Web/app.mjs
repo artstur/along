@@ -201,6 +201,7 @@ function connectEventWorkspace(userId) {
     if (health!==state) persistHealthState(health);
     const view=eventWorkspace.view();
     waitingForSavedGoal=!view.activeGoalId&&!view.composing;
+    if (!waitingForSavedGoal&&localSelection?.initial) localSelection=null;
     if (!localSelection&&waitingForSavedGoal) {
       const choices=localGoalEntries();
       const local=choices.find(item=>item.key===storedActiveGoal)??choices[0];
