@@ -23,16 +23,6 @@ import UserNotifications
     private var nextPlan: (connection: [String:String], body: [String:Any])?
     private var sendingPlan = false
     weak var coordinator: AlongWebView.Coordinator?
-    private let legacyKey = "along.notification.legacy-open.v1"
-    var legacyOpen: [String:String]? { defaults.dictionary(forKey:legacyKey) as? [String:String] }
-    func ackLegacy(_ id: String) { if legacyOpen?["legacyOpenId"] == id {defaults.removeObject(forKey:legacyKey)} }
-    func receiveLegacy(_ request: UNNotificationRequest) {
-        guard let route=AlongWebView.Coordinator.legacyPayload(request) else {return}
-        defaults.removeObject(forKey:routeKey)
-        defaults.set(route,forKey:legacyKey)
-        coordinator?.openNotification(route)
-    }
-
     private func valid(_ value: String?) -> Bool {
         guard let value else { return false }
         return value.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"#, options: .regularExpression) != nil
@@ -41,22 +31,20 @@ import UserNotifications
     private func verified(_ connection: [String:String], user: String) async throws -> String {
         // 作用域种子不再用叶指纹：云端系统信任形态改用 bindingScopeId，
         // 换叶证书不会被误判成换用户（docs/iphone-ca-profile-design.md §2.2）。
-        guard let seed = AlongConnectionStore.scopeSeed(connection) else { throw AgentBridgeError.invalidConfiguration }
-        let scope = HealthEventDelivery.shared.notificationScope(connection, user: user) ?? DailyReminderScope.hash([seed, user].joined(separator: "\n"))
+        guard let seed = connection["bindingScopeId"] else { throw AgentBridgeError.invalidConfiguration }
+        let scope = TaskNotificationSupport.hash([seed, user].joined(separator: "\n"))
         if checkedScope == scope { return scope }
         var input: [String:Any] = connection
-        input["path"] = "/connection/status"; input["body"] = ["runtime":"dsh-superagent"]
+        input["path"] = "/connection/status"; input["body"] = [:]
         let response = try await AlongWebView.Coordinator.agentRequest(input)
-        guard response["ready"] as? Bool == true, response["eventProtocol"] as? Int == 1,
-              response["userId"] as? String == user, AlongConnectionStore.load() == connection,
-              scope == (HealthEventDelivery.shared.notificationScope(connection, user: user) ?? DailyReminderScope.hash([seed, user].joined(separator: "\n"))) else {
+        guard AlongEventStatus.user(response) == user, AlongConnectionStore.load() == connection else {
             throw AgentBridgeError.invalidConfiguration
         }
         checkedScope = scope; cursor = -1; sentPlan = nil; planExpires = .distantPast
         if defaults.string(forKey: scopeKey) != scope {
             defaults.set(scope, forKey: scopeKey); defaults.removeObject(forKey: sinceKey)
             defaults.removeObject(forKey: receiptsKey)
-            if pendingRoute?["userId"] as? String != user { defaults.removeObject(forKey: routeKey) }
+            if pendingRoute == nil { defaults.removeObject(forKey: routeKey) }
         }
         return scope
     }
@@ -77,11 +65,11 @@ import UserNotifications
     private func refreshRegistration() async {
         guard !registering, Date() >= retryRegistration, let user = deviceUser, let scope = checkedScope,
               let connection = AlongConnectionStore.load(),
-              let seed = AlongConnectionStore.scopeSeed(connection),
-              scope == (HealthEventDelivery.shared.notificationScope(connection, user: user) ?? DailyReminderScope.hash([seed, user].joined(separator:"\n"))) else { return }
+              let seed = connection["bindingScopeId"],
+              scope == (TaskNotificationSupport.hash([seed, user].joined(separator:"\n"))) else { return }
         let desired = scope + (registrationAllowed ? (deviceToken ?? "") : "off")
         guard registered != desired || Date() >= registrationExpires else { return }
-        var body: [String:Any] = ["expectedUserId":user]
+        var body: [String:Any] = ["expectedUserId":user, "notificationScope":scope]
         if registrationAllowed {
             guard let environment else { return }
             guard let deviceToken else {
@@ -117,7 +105,7 @@ import UserNotifications
     }
 
     private func requestID(scope: String, goal: String, task: String) -> String {
-        prefix + "task." + DailyReminderScope.hash([scope,goal,task].joined(separator:"\n"))
+        prefix + "task." + TaskNotificationSupport.hash([scope,goal,task].joined(separator:"\n"))
     }
 
     private func ownsTaskRequest(_ request: UNNotificationRequest, scope: String, user: String) -> Bool {
@@ -130,7 +118,7 @@ import UserNotifications
         guard let route = request.content.userInfo["along"] as? [String: Any], route["userId"] as? String == user,
               let kind = route["kind"] as? String, ["recommendation_ready", "task_result"].contains(kind),
               let event = route["eventId"] as? String else { return false }
-        return request.identifier == prefix + "result." + DailyReminderScope.hash(scope + "\n" + event)
+        return request.identifier == prefix + "result." + TaskNotificationSupport.hash(scope + "\n" + event)
     }
 
     // The notification inventory is read-only and can run offline.
@@ -148,9 +136,6 @@ import UserNotifications
                 if let value = route[key] as? String, value.count <= 180 { identity[key] = value }
             }
             if let revision = route["revision"] as? Int { identity["revision"] = revision }
-            for key in ["goalKey", "taskId", "requestId"] {
-                if let value = info[key] as? String, value.count <= 180 { identity["legacy_" + key] = value }
-            }
             result["identity"] = identity
             if let trigger = request.trigger as? UNCalendarNotificationTrigger {
                 var components: [String: Any] = [:]
@@ -180,7 +165,7 @@ import UserNotifications
     }
 
     func synchronize(_ value: [String:Any]) async throws -> [String:Any] {
-        try await DailyHealthReminders.serialized { try await self.reconcile(value) }
+        try await TaskNotificationSupport.serialized { try await self.reconcile(value) }
     }
 
     static func reminderTiming(date: Date, rule: String?, timezone: String?, weekday: Int?, wallTime: Date?, now: Date) -> (parts: DateComponents, repeats: Bool)? {
@@ -212,8 +197,7 @@ import UserNotifications
         guard let c = AlongConnectionStore.load(), let user = value["userId"] as? String, valid(user),
               // 归属核对改用作用域 ID：叶指纹不再是绑定身份，云端系统信任形态下网页也可能不再带它
               // （docs/iphone-ca-profile-design.md §2.2）。旧 pin 形态继续按 bindingScopeId 对齐。
-              let scopeId = value["bindingScopeId"] as? String,
-              scopeId == (c["bindingScopeId"] ?? AlongConnectionStore.bindingScopeId(baseURL: c["baseURL"] ?? "", token: c["token"] ?? "")),
+              let scopeId = c["bindingScopeId"], value["bindingScopeId"] as? String == scopeId,
               let version = value["cursor"] as? Int, version >= 0,
               let rows = value["reminders"] as? [[String:Any]], let activeTasks = value["activeTasks"] as? [[String:Any]], let results = value["results"] as? [[String:Any]] else {
             throw AgentBridgeError.invalidConfiguration
@@ -245,15 +229,15 @@ import UserNotifications
             for row in rows {
                 guard let goal = row["goalId"] as? String, valid(goal), let task = row["taskId"] as? String, valid(task),
                       let revision = row["revision"] as? Int, revision >= 0, let body = row["body"] as? String,
-                      !body.isEmpty, body.utf16.count <= 120, let date = DailyReminderScope.date(row["scheduledAt"] as? String) else {
+                      !body.isEmpty, body.utf16.count <= 120, let date = TaskNotificationSupport.date(row["scheduledAt"] as? String) else {
                     throw AgentBridgeError.invalidConfiguration
                 }
                 guard (row["repeat"] == nil || row["repeat"] is String),
                       (row["timezone"] == nil || row["timezone"] is String),
                       (row["weekday"] == nil || row["weekday"] is Int),
-                      (row["wallTime"] == nil || DailyReminderScope.date(row["wallTime"] as? String) != nil),
+                      (row["wallTime"] == nil || TaskNotificationSupport.date(row["wallTime"] as? String) != nil),
                       let timing = Self.reminderTiming(date:date,rule:row["repeat"] as? String,timezone:row["timezone"] as? String,
-                        weekday:row["weekday"] as? Int,wallTime:DailyReminderScope.date(row["wallTime"] as? String),now:now) else {
+                        weekday:row["weekday"] as? Int,wallTime:TaskNotificationSupport.date(row["wallTime"] as? String),now:now) else {
                     throw AgentBridgeError.invalidConfiguration
                 }
                 guard date > now || timing.repeats else { continue }
@@ -261,7 +245,7 @@ import UserNotifications
                 let content = UNMutableNotificationContent()
                 content.title = "Along 任务提醒"; content.body = body; content.sound = .default
                 content.userInfo = ["along":["kind":"reminder","userId":user,"goalId":goal,"taskId":task,
-                    "eventId":DailyReminderScope.hash(identifier+"|"+String(revision)), "revision":revision] as [String:Any]]
+                    "eventId":TaskNotificationSupport.hash(identifier+"|"+String(revision)), "revision":revision] as [String:Any]]
                 let trigger = UNCalendarNotificationTrigger(dateMatching:timing.parts,repeats:timing.repeats)
                 // The system decides the actual next civil occurrence, including DST behavior.
                 // A system recurrence disagreeing with the Agent's first deadline stays one-time.
@@ -311,15 +295,15 @@ import UserNotifications
             }
             return receipt
         }
-        queuePlanReport(connection:c,user:user,inventory:inventory)
+        queuePlanReport(connection:c,user:user,scope:scope,inventory:inventory)
         cursor = version
         var result: [String:Any] = ["scheduledCount":ids.count,"deferredCount":desired.count-ids.count]
         if let route = pendingRoute, route["userId"] as? String == user { result["route"] = route }
         return result
     }
 
-    private func queuePlanReport(connection: [String:String], user: String, inventory: [[String:Any]]) {
-        nextPlan = (connection,["expectedUserId":user,"reminders":inventory])
+    private func queuePlanReport(connection: [String:String], user: String, scope: String, inventory: [[String:Any]]) {
+        nextPlan = (connection,["expectedUserId":user,"notificationScope":scope,"reminders":inventory])
         guard !sendingPlan else { return }
         sendingPlan = true
         Task {
@@ -361,10 +345,10 @@ import UserNotifications
         for row in rows {
             guard let event = row["eventId"] as? String, event.range(of:#"^[A-Za-z0-9_.:-]{1,200}$"#,options:.regularExpression) != nil,
                   let kind = row["kind"] as? String, ["recommendation_ready","task_result"].contains(kind),
-                  let date = DailyReminderScope.date(row["createdAt"] as? String), date >= since, Date().timeIntervalSince(date) <= 600,
+                  let date = TaskNotificationSupport.date(row["createdAt"] as? String), date >= since, Date().timeIntervalSince(date) <= 600,
                   let goal = row["goalId"] as? String, valid(goal), let revision = row["revision"] as? Int, revision>=0,
                   row["taskId"] == nil || valid(row["taskId"] as? String) else { continue }
-            let key = prefix+"result."+DailyReminderScope.hash(scope+"\n"+event)
+            let key = prefix+"result."+TaskNotificationSupport.hash(scope+"\n"+event)
             if receipts[key] != nil || delivered.contains(where:{ $0.request.identifier == key }) { continue }
             let content = UNMutableNotificationContent()
             content.title = kind == "recommendation_ready" ? "Along 推荐已就绪" : "Along 任务有了结果"
@@ -377,7 +361,12 @@ import UserNotifications
         }
     }
 
-    private var pendingRoute: [String:Any]? { defaults.dictionary(forKey:routeKey) }
+    private var pendingRoute: [String:Any]? {
+        guard let route = defaults.dictionary(forKey: routeKey),
+              let binding = AlongConnectionStore.load()?["bindingScopeId"],
+              route["bindingScopeId"] as? String == binding else { return nil }
+        return route
+    }
 
     func opened(_ value: [String:Any]) {
         guard let route = pendingRoute, let event = value["eventId"] as? String, route["eventId"] as? String == event,
@@ -388,7 +377,6 @@ import UserNotifications
 
     func attach(_ coordinator: AlongWebView.Coordinator) {
         self.coordinator = coordinator
-        if let route=legacyOpen {coordinator.openNotification(route)}
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -406,14 +394,23 @@ import UserNotifications
                   !event.isEmpty, event.count <= 200, let kind = route["kind"] as? String,
                   ["reminder","reminder_due","recommendation_ready","task_result"].contains(kind),
                   route["taskId"] == nil || valid(route["taskId"] as? String) else { handler(); return }
-            let clean = route.compactMapValues { $0 as? String }.filter { ["userId","goalId","taskId","eventId","kind"].contains($0.key) }
-            defaults.removeObject(forKey:legacyKey)
+            let request = response.notification.request
+            guard let binding = AlongConnectionStore.load()?["bindingScopeId"], let user = route["userId"] as? String else {
+                handler(); return
+            }
+            let scope = TaskNotificationSupport.hash([binding, user].joined(separator: "\n"))
+            let ownsRequest = kind == "reminder" ? ownsTaskRequest(request, scope: scope, user: user)
+                : request.trigger is UNPushNotificationTrigger ? route["notificationScope"] as? String == scope
+                : ownsResultRequest(request, scope: scope, user: user)
+            guard ownsRequest else { handler(); return }
+            var clean = route.compactMapValues { $0 as? String }.filter { ["userId","goalId","taskId","eventId","kind"].contains($0.key) }
+            clean["bindingScopeId"] = binding
             defaults.set(clean,forKey:routeKey)
             if let task = clean["taskId"] { updateProbe(task,["deliveredAt":ISO8601DateFormatter().string(from:response.notification.date),
                                                               "tappedAt":ISO8601DateFormatter().string(from:Date())]) }
             coordinator?.openNotification(clean)
             handler()
-        } else { receiveLegacy(response.notification.request);handler() }
+        } else {handler()}
     }
 
     private func updateProbe(_ task: String, _ values: [String:String]) {
@@ -421,14 +418,14 @@ import UserNotifications
         guard valid(task), let cache = FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first else { return }
         let url = cache.appendingPathComponent("AlongNotificationProbe.json")
         var state = (try? Data(contentsOf:url)).flatMap { try? JSONSerialization.jsonObject(with:$0) as? [String:String] } ?? [:]
-        let marker = DailyReminderScope.hash(task)
+        let marker = TaskNotificationSupport.hash(task)
         if let probe = ProcessInfo.processInfo.environment["ALONG_NOTIFICATION_PROBE_TASK"] {
             guard probe == task else { return }
             if state["probe"] != marker { state = ["probe":marker] }
             state["probeExpiresAt"] = ISO8601DateFormatter().string(from:Date().addingTimeInterval(1800))
         } else {
             // A cold notification tap may relaunch without the debug environment.
-            guard state["probe"] == marker, let until=DailyReminderScope.date(state["probeExpiresAt"]), Date()<until else { return }
+            guard state["probe"] == marker, let until=TaskNotificationSupport.date(state["probeExpiresAt"]), Date()<until else { return }
         }
         state.merge(values) { _,new in new }
         try? JSONSerialization.data(withJSONObject:state).write(to:url,options:[.atomic,.completeFileProtection])

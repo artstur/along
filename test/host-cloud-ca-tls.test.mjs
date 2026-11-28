@@ -65,7 +65,7 @@ async function startHost({dir,tlsEnv={},cloud=true}) {
   const tokenFile=join(dir,'runner-token');
   writeFileSync(tokenFile,'cd'.repeat(32),{mode:0o600});
   const env={...process.env,ALONG_AGENT_STATE_DIR:dir,ALONG_AGENT_HOST:'127.0.0.1',ALONG_AGENT_PORT:String(port),
-    ...(cloud?{ALONG_DSH_RUNNER_URL:'http://127.0.0.1:1',ALONG_RUNNER_TOKEN_FILE:tokenFile}:{})};
+    ...(cloud?{ALONG_TLS_MODE:'ca'}:{})};
   delete env.ALONG_TLS_DAYS;delete env.ALONG_TLS_CN;
   Object.assign(env,tlsEnv);
   const child=spawn(process.execPath,[HOST_FILE],{env,stdio:['ignore','pipe','pipe']});

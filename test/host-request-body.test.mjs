@@ -4,7 +4,6 @@ import {readFileSync} from 'node:fs';
 import {readJsonBody} from '../host/request-body.mjs';
 
 const agentHostSource=readFileSync(new URL('../host/agent-host.mjs',import.meta.url),'utf8');
-const serverSource=readFileSync(new URL('../host/server.mjs',import.meta.url),'utf8');
 
 // 把一段 UTF-8 正文从某个多字节字符的中间切开，模拟 TCP 分段。
 function splitInsideCharacter(text) {
@@ -44,9 +43,7 @@ test('a long chinese conversation is not refused as too large',async()=>{
   assert.equal(parsed.message.length,15_000,'中文长对话不该被判「请求过大」');
 });
 
-test('both host entry points read the body with the shared reader',()=>{
+test('the Agent Host reads the body with the shared reader',()=>{
   assert.match(agentHostSource,/readJsonBody\(req,32_000\)/,'Agent 宿主要用共享的读体实现');
-  assert.match(serverSource,/readJsonBody\(req,8192\)/,'本地服务要用共享的读体实现');
   assert.doesNotMatch(agentHostSource,/text\+=chunk/,'不能再逐块 toString');
-  assert.doesNotMatch(serverSource,/raw\+=part/,'不能再逐块 toString');
 });

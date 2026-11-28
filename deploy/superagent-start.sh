@@ -40,7 +40,7 @@ BRIDGE_TOKEN_FILE="${ALONG_BRIDGE_TOKEN_FILE:-/run/secrets/bridge-token}"
 # 进程环境（DSH 的 llm-deepseek 适配器按 apiKeyEnv=DEEPSEEK_API_KEY 从环境取）。
 # 与 Tier 1 的 runner 共用同一份宿主文件（../../secrets/model-credentials）。
 #
-# 权限口径与 runner 一致（deploy/agent-runner.mjs 的 readSecretFile）：组/其他可读
+# 按凭证文件权限口径检查：组/其他可读
 # 等同配置错误——直接拒绝启动，且报错只提路径不回显内容（G-6）。
 MODEL_KEY_FILE="${ALONG_MODEL_API_KEY_FILE:-/run/secrets/model-credentials}"
 CLI_DIR=/app/deploy/agent-dsh

@@ -14,7 +14,7 @@ Apple Health 保留现有 HealthKit 权限、七类摘要和 wire 协议；提�
 
 保留 `okx + trading_account_summary`（交易权益、资产数、持仓数）；新手机还采集有界历史并提供 `trading_history`，保留真实窗口、分页覆盖、币种和缺失数据。Host 对明细生成确定性费用与普通交易分量报告，Agent 按目标解读；不把部分窗口称完整策略收益。见[历史接入契约](okx-trade-history.md)。界面区分本机已读取、Mac已接收、Agent源事实/按需读取结果已记录、Agent实际任务产出。手机收到publish回执只显示Mac已接收，不称Agent已同步或已执行。
 
-旧 Mac vault 不向手机下载密钥；迁移时只清理该作用域的旧凭证。旧 `/sources/okx` connect/refresh 不再收真实密钥，返回升级提示；纯断开继续允许清理。采集事实的 provenance 为 iOS 原生设备报告，不能称 Host 独立向 OKX 验证。
+OKX 仅经原生设备来源接口 `/sources/device` 接入。设备建立授权后，Host 按目标作用域清理旧 Mac vault 文件。iPhone 在传输已排队摘要前通过服务状态核对当前事件协议与用户。采集事实的 provenance 为 iOS 原生设备报告，不能称 Host 独立向 OKX 验证。
 
 ## 原生专用入口
 

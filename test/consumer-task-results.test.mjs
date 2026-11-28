@@ -4,7 +4,7 @@ import {installDomStub} from './dom-stub.mjs';
 import {createEventWorkspace} from '../web/event-workspace.mjs';
 import {taskResultBodyRelevant} from '../web/task-results.mjs';
 
-const config={userId:'u_readable',baseURL:'https://localhost:4176',fingerprint:'a'.repeat(64),token:'b'.repeat(64)};
+const config={userId:'u_readable',baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
 const key='along.event-workspace.v1:'+config.userId;
 const receipt='calc_'+'a'.repeat(40);
 const resultId='followup_readable';

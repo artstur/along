@@ -28,7 +28,7 @@ export function taskResultRelevant(route,goal,task) {
       :r.kind==='research'&&r.outcome==='researched'&&r.recommendationEventId===e.id);
 }
 
-// Unlike legacy open-task alerts, a plain private body always needs a durable execution link.
+// A private result body requires a durable execution link.
 export function taskResultBodyRelevant(message,goal,task) {
   const e=message?.resultEvidence;
   if(message?.role!=='assistant'||message.status!=='received'||message.audience!=='background'||

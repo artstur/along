@@ -1,11 +1,10 @@
-import {assembleEnvelope} from './event-envelope.mjs?v=116';
+import {assembleEnvelope} from './event-envelope.mjs?v=117';
 
 export const AGENT_KEY = 'along.agent.v1';
-export const GOALS_KEY = 'along.goal-custom.v1';
-export const CONVERSATIONS_KEY = 'along.goal-conversations.v1';
 // 事件待同步队列（docs/stage-a-tech-design.md §2.2.7，SD-4：队列落 web 层，协议层组件、不接任何 UI）。
 // pending 存序列化信封本身：重试复用同一份信封、不重新组包，payload_hash 才稳定（同号重试不被误判
 // conflict，001 §4.3）。failed 记录终态回执（rejected/conflict），让「已登记但被拒」本地可查。
+export const EVENT_WORKSPACE_KEY = 'along.event-workspace.v1';
 export const EVENT_QUEUE_KEY = 'along.events.pending.v1';
 export const EVENT_FAILED_KEY = 'along.events.failed.v1';
 const EVENT_FAILED_LIMIT = 50;
@@ -36,23 +35,39 @@ export async function agentCall(config, path, body) {
 
 // ---- 事件待同步队列（BC-08-01/02 的客户端断言）----------------------------------------------------------
 
-const eventKey = (base, config) => config?.userId ? `${base}:${config.userId}` : base;
+export function eventStorageKey(base,config) {
+  const scope=config?.storageScope??config?.userId;
+  return scope?`${base}:${scope}`:base;
+}
+
+export function eventStorageScope(userId,origin,verifiedSavedBinding) {
+  const ownerKey=`along.event-storage-origin.v1:${userId}`;
+  let owner=localStorage.getItem(ownerKey);
+  if (owner===null) {
+    // Preserve current event data only when its saved binding proves the origin.
+    const hasData=[EVENT_WORKSPACE_KEY,EVENT_QUEUE_KEY,EVENT_FAILED_KEY].some(key=>
+      localStorage.getItem(eventStorageKey(key,{userId}))!==null);
+    owner=verifiedSavedBinding||!hasData?origin:'';
+    localStorage.setItem(ownerKey,owner);
+  }
+  return owner===origin?userId:`${userId}:${encodeURIComponent(origin)}`;
+}
 const eventAuthorities=new Map();
 const authority=config=>JSON.stringify([config?.baseURL,config?.bindingScopeId,config?.token]);
 export function bindEventAuthority(config) {eventAuthorities.set(config.userId,authority(config));}
 export function retireEventAuthority(config) {
   if(eventAuthorities.get(config.userId)===authority(config))eventAuthorities.set(config.userId,null);
 }
-export function pendingEvents(config) { return readStored(eventKey(EVENT_QUEUE_KEY,config), []); }
+export function pendingEvents(config) { return readStored(eventStorageKey(EVENT_QUEUE_KEY,config), []); }
 
 function dropPending(eventId,config,envelope) {
-  writeStored(eventKey(EVENT_QUEUE_KEY,config), pendingEvents(config).filter(item => item.event_id !== eventId||JSON.stringify(item.envelope)!==envelope));
+  writeStored(eventStorageKey(EVENT_QUEUE_KEY,config), pendingEvents(config).filter(item => item.event_id !== eventId||JSON.stringify(item.envelope)!==envelope));
 }
 
 function recordFailure(eventId, receipt,config) {
-  const failures = readStored(eventKey(EVENT_FAILED_KEY,config), []);
+  const failures = readStored(eventStorageKey(EVENT_FAILED_KEY,config), []);
   failures.unshift({event_id:eventId, status:receipt?.status, reason:receipt?.reason, at:new Date().toISOString()});
-  writeStored(eventKey(EVENT_FAILED_KEY,config), failures.slice(0, EVENT_FAILED_LIMIT));
+  writeStored(eventStorageKey(EVENT_FAILED_KEY,config), failures.slice(0, EVENT_FAILED_LIMIT));
 }
 
 /**
@@ -74,7 +89,7 @@ async function sendQueuedEvent(config, item) {
       return {event_id:item.event_id, status:'retry', error:error?.message ?? '网络失败'};
     }
   }
-  // A reply from the retired Mac must not acknowledge the new cloud authority's queue.
+  // A reply from a superseded binding must not acknowledge the active queue.
   // The exact current envelope is re-read as well, so a same-id replacement is never lost.
   if(eventAuthorities.has(config.userId)&&eventAuthorities.get(config.userId)!==authority(config)||
     !pendingEvents(config).some(row=>row.event_id===item.event_id&&JSON.stringify(row.envelope)===envelope))
@@ -105,7 +120,7 @@ export async function queueEvent(config, envelope, {send=true}={}) {
   const queued = pendingEvents(config);
   if (queued.some(item => item.event_id === safe.event_id)) return {ok:true, event_id:safe.event_id, queued:false};
   queued.push({event_id:safe.event_id, envelope:safe});
-  writeStored(eventKey(EVENT_QUEUE_KEY,config), queued);
+  writeStored(eventStorageKey(EVENT_QUEUE_KEY,config), queued);
   if (!send) return {ok:true,event_id:safe.event_id,queued:true,status:'pending'};
   const outcome = await sendQueuedEvent(config, {event_id:safe.event_id, envelope:safe});
   return {ok:true, event_id:safe.event_id, queued:true, ...outcome};
@@ -148,7 +163,7 @@ export function dropQueuedEvent(config, eventId) {
   const queued=pendingEvents(config);
   const kept=queued.filter(item=>item.event_id!==eventId);
   if (kept.length===queued.length) return false;
-  writeStored(eventKey(EVENT_QUEUE_KEY,config), kept);
+  writeStored(eventStorageKey(EVENT_QUEUE_KEY,config), kept);
   return true;
 }
 
@@ -162,13 +177,13 @@ export function dropQueuedCompletions(config, taskId) {
   const isCompletion=item=>item?.envelope?.kind==='task.completed'&&item.envelope.task_id===taskId;
   const kept=queued.filter(item=>!isCompletion(item));
   if (kept.length===queued.length) return false;
-  writeStored(eventKey(EVENT_QUEUE_KEY,config), kept);
+  writeStored(eventStorageKey(EVENT_QUEUE_KEY,config), kept);
   return true;
 }
 
 /** 本地失败状态（被拒/冲突回执），供排查「为什么没有生效」；只记录、不提供任何重试入口。上限 50 条，最旧的会被挤掉。 */
 export function readEventFailures(config) {
-  return readStored(eventKey(EVENT_FAILED_KEY,config), []);
+  return readStored(eventStorageKey(EVENT_FAILED_KEY,config), []);
 }
 
 export async function loadNativeConnection() {

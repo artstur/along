@@ -1,36 +1,4 @@
-import {numberLikeTarget} from './goal-agent-core.mjs?v=116';
-
-export const ADAPTIVE_LAYOUTS_KEY = 'along.adaptive-layouts.v1';
-
-// 只有字符串和数字算文本；对象、数组、布尔都不是。
-function layoutText(value) {
-  if (typeof value==='string') return value;
-  if (typeof value==='number'&&Number.isFinite(value)) return String(value);
-  return value;
-}
-// 截断真的文本；类型不对的值原样留着，交给共享校验层拒收。
-function trim(raw,max,fallback) {
-  if (raw==null) return fallback;
-  const text=layoutText(raw);
-  if (typeof text!=='string') return text;
-  return text.trim().slice(0,max)||fallback;
-}
-
-export function isCustomGoalKey(value) {
-  return value === 'custom' || (typeof value === 'string' && value.startsWith('custom:'));
-}
-
-export function goalDomain(value) {
-  return isCustomGoalKey(value) ? 'custom' : value;
-}
-
-export function customGoalEntries(goals={}, layouts={}) {
-  const keys=new Set([...Object.keys(goals),...Object.keys(layouts)]);
-  return [...keys]
-    .filter(isCustomGoalKey)
-    .map(key=>({key,title:goals[key]?.title || layouts[key]?.title || ''}))
-    .filter(item=>item.title);
-}
+import {numberLikeTarget} from './goal-agent-core.mjs?v=117';
 
 const MODULE_KINDS = new Set(['summary', 'fact_list', 'chips', 'metric']);
 const TASK_STATES = new Set(['temporary', 'planned', 'deferred']);
@@ -119,86 +87,6 @@ function cleanConnection(value) {
   };
 }
 
-function inferredConnections(layout, domain, connections) {
-  if (connections.length || domain!=='custom') return connections;
-  const context=[layout.title,layout.summary,...layout.tasks.map(task=>`${task.title} ${task.detail}`)].join(' ');
-  if (!/(日语|N5|五十音|假名|Japanese)/i.test(context)) return connections;
-  return [{id:'duolingo',name:'Duolingo',reason:'把每日练习放进现有学习习惯，降低启动成本。',capability:'打开日语课程；账户进度需经 Duolingo 授权后才能同步。',status:'recommended'}];
-}
-
-// 待确认问题：两条运行时必须给出同一个判断。Kimi 运行时先把模型给的列表归一，
-// DSH 运行时不归一——同一份模型输出会让一边作废整份目标空间、一边照单全收。
-// 这里把两边的口径统一：不是列表就当没有，最多取 6 条，每条截到 240 字。
-export function normalizeQuestions(value) {
-  const questions=Array.isArray(value)?value:[];
-  // 只有字符串和数字算文本：对象、数组、布尔都不算，不能兜底成 "[object Object]"
-  // 落到用户的首页上。算不出文本的那一条直接丢掉——待确认问题是可选列表，
-  // 不该因为其中一条是脏数据就把整份目标空间作废。
-  return questions.slice(0,6)
-    .map(question=>layoutText(question))
-    .filter(question=>typeof question==='string')
-    .map(question=>question.trim().slice(0,240)||'待确认问题');
-}
-
-// 模型给的布局常常有点毛刺：标题太长、模块 id 重复、给了第 7 个模块、
-// 混进了没被允许的模块类型。两条运行时必须对同一份输出给出同一个结论，
-// 所以归一放在共享层，两条运行时都用它。
-// 能修的修掉（截断、编号、去重、丢掉超量与未知类型）；修不了的（文本类型
-// 不对）原样留给共享校验层拒绝——不兜底成 "[object Object]"，那种脏文本会
-// 直接出现在用户的首页上。
-// 推荐连接也是可选列表：一条脏连接不该把整份目标空间带崩（回复和任务都还在）。
-// 修得了的修好（编号、截断），修不了的（文本类型不对）丢掉这一条。
-function normalizeConnections(value,nextId) {
-  return (Array.isArray(value)?value:[]).slice(0,4)
-    .filter(item=>item&&typeof item==='object')
-    .map((item,index)=>({
-      id:nextId(item.id,'connection',index),
-      name:trim(item.name,60,`连接 ${index+1}`),
-      reason:trim(item.reason,240,'待补充'),
-      capability:trim(item.capability,160,'待补充'),
-      status:'recommended',
-    }))
-    .filter(item=>typeof item.name==='string'&&typeof item.reason==='string'&&typeof item.capability==='string');
-}
-
-export function normalizeAdaptiveLayout(value, domain='health') {
-  if (!value||typeof value!=='object') return value;
-  const used=new Set();
-  const nextId=(raw,prefix,index)=>{
-    const base=String(raw||`${prefix}-${index+1}`).toLowerCase().replace(/[^a-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,52)||`${prefix}-${index+1}`;
-    let id=base,n=2;while(used.has(id)) id=`${base.slice(0,48)}-${n++}`;used.add(id);return id;
-  };
-  const modules=(Array.isArray(value.modules)?value.modules:[]).filter(module=>module&&['summary','fact_list','chips','metric'].includes(module.kind)&&!(domain==='custom'&&module.kind==='metric')).slice(0,6).map((module,index)=>{
-    const base={kind:module.kind,id:nextId(module.id,'module',index),title:trim(module.title,60,`模块 ${index+1}`)};
-    if (module.kind==='summary') return {...base,content:trim(module.content||module.note,500,'待补充')};
-    if (module.kind==='fact_list') {
-      const facts=Array.isArray(module.items)?module.items:Array.isArray(module.facts)?module.facts:[];
-      return {...base,items:facts.slice(0,6).map((fact,factIndex)=>fact&&typeof fact==='object'
-        ? {label:trim(fact.label,40,`要点 ${factIndex+1}`),value:trim(fact.value,180,'待补充')}
-        : {label:`要点 ${factIndex+1}`,value:trim(fact,180,'待补充')})};
-    }
-    if (module.kind==='chips') {
-      const chips=Array.isArray(module.items)?module.items:Array.isArray(module.chips)?module.chips:[];
-      return {...base,items:chips.slice(0,8).map(chip=>trim(chip,32,'要点'))};
-    }
-    return {...base,source:trim(module.source,30,''),target:module.target,unit:module.unit==null?null:trim(module.unit,20,''),note:module.note==null?null:trim(module.note,180,'')};
-  });
-  const tasks=(Array.isArray(value.tasks)?value.tasks:[]).slice(0,6).map((task,index)=>({
-    id:nextId(task?.id,'task',index),when:trim(task?.when,80,'待安排'),title:trim(task?.title,100,`任务 ${index+1}`),detail:trim(task?.detail,300,'待补充'),
-    state:['temporary','planned','deferred'].includes(task?.state)?task.state:'planned',
-    kind:task?.kind,scheduledFor:task?.scheduledFor,
-  }));
-  return {
-    version:1,
-    title:trim(value.title,80,'我的目标'),
-    badge:value.badge==null?null:trim(value.badge,40,''),
-    summary:trim(value.summary,600,'目标计划已生成'),
-    modules,tasks,
-    questions:normalizeQuestions(value.questions),
-    connections:normalizeConnections(value.connections,nextId),
-  };
-}
-
 export function validateAdaptiveLayout(value, domain='health') {
   if (!['health','finance','custom'].includes(domain)) throw Error('目标类型无效');
   const layout=object(value, '个性化页面');
@@ -207,7 +95,7 @@ export function validateAdaptiveLayout(value, domain='health') {
   const tasks=list(layout.tasks, '动态任务', 6).map(cleanTask);
   // 待确认问题是可选列表：没给就当没有，不能因此把整份目标空间作废（和推荐连接一致）。
   const questions=list(layout.questions ?? [], '待确认问题', 6).map(item=>text(item, '待确认问题', 240));
-  const connections=inferredConnections(layout,domain,list(layout.connections??[], '推荐连接', 4).map(cleanConnection));
+  const connections=list(layout.connections??[], '推荐连接', 4).map(cleanConnection);
   const ids=[...modules.map(item=>item.id),...tasks.map(item=>item.id),...connections.map(item=>item.id)];
   if (new Set(ids).size !== ids.length) throw Error('页面模块 ID 重复');
   return {
@@ -225,15 +113,4 @@ export function validateAdaptiveLayout(value, domain='health') {
 export function safeAdaptiveLayout(value, domain='health') {
   try { return validateAdaptiveLayout(value,domain); }
   catch { return null; }
-}
-
-export function findInitialCustomGoalCandidate(history, existingGoal=null, existingLayout=null) {
-  if (existingGoal || existingLayout || !Array.isArray(history)) return null;
-  for (let index=history.length-1; index>=0; index-=1) {
-    const item=history[index];
-    if (item?.role !== 'assistant' || item.proposal?.target !== null || !item.proposal?.title || !item.layout?.title) continue;
-    if (!Array.isArray(item.layout.tasks) || item.layout.tasks.length === 0) continue;
-    return {index,item};
-  }
-  return null;
 }

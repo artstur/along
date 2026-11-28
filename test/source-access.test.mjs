@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateOkxSourceRequest,requireOkxGoal,requireOwnedSourceGoal,reconcileOkxSources} from '../host/source-access.mjs';
+import {requireOkxGoal,requireOwnedSourceGoal,reconcileOkxSources} from '../host/source-access.mjs';
 const who={userId:'u_one'},goalId='g_one';
 const goal=()=>({goal:{id:goalId,userId:who.userId,status:'active',currentRevision:3},
   revision:{goalId,userId:who.userId,status:'active',revision:3},dataSources:[{provider:'okx',status:'recommended'}]});
@@ -27,11 +27,4 @@ test('revocation clears only a current owned connection and never trusts histori
   assert.throws(()=>requireOwnedSourceGoal(current,who,goalId));
   cleared=[];await assert.rejects(reconcileOkxSources(page,who,deps));assert.deepEqual(cleared,[]);
   await reconcileOkxSources(page,who,{...deps,isCurrent:()=>false});assert.deepEqual(cleared,[]);
-});
-test('source route refuses claimed identities and arbitrary URLs before connection work',()=>{
-  const input={action:'status',goalId};assert.equal(validateOkxSourceRequest(input),input);
-  for(const value of [{...input,user_id:'u_other'},{...input,baseURL:'https://evil.test'},
-    {...input,credentials:{}},{...input,action:'trade'},{...input,goalId:'../../g_one'},null]) {
-    assert.throws(()=>validateOkxSourceRequest(value),/连接请求无效/);
-  }
 });

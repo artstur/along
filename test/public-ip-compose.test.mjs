@@ -58,7 +58,7 @@ test('public IPv4 Compose ingress validates the IP SAN, renews and rolls back wi
     const command=(args,label)=>assertOK(compose(args),label??args.join(' '));
     const realDocker=execFileSync('which',['docker'],{encoding:'utf8'}).trim();
     const caDir=join(base,'ca'), caFile=join(caDir,'ca.crt');
-    const runner=join(base,'runner-token'), bridge=join(base,'bridge-token'), model=join(base,'model-credentials');
+    const bridge=join(base,'bridge-token'), model=join(base,'model-credentials');
     const marker=join(base,'reload-fault');
     environment.ALONG_EDGE_CA_FILE=caFile;
 
@@ -89,7 +89,7 @@ test('public IPv4 Compose ingress validates the IP SAN, renews and rolls back wi
     const fp1=deployLeaf(first);
     writeFileSync(join(edge,'webroot/.well-known/acme-challenge/probe'),'along-ip-http01');
     writeFileSync(join(host,'users.json'),JSON.stringify(USERS.map(userId=>({userId}))),{mode:0o600});
-    for (const file of [runner,bridge]) writeFileSync(file,randomBytes(32).toString('hex'),{mode:0o600});
+    writeFileSync(bridge,randomBytes(32).toString('hex'),{mode:0o600});
     writeFileSync(model,'sk-synthetic-public-ip-test',{mode:0o600});
     writeFileSync(overlay,`services:
   host:
@@ -98,7 +98,7 @@ test('public IPv4 Compose ingress validates the IP SAN, renews and rolls back wi
     build:
       tags: !override ["${project}:host"]
     volumes: ["${host}:/data"]
-    secrets: !override [runner-token, bridge-token]
+    secrets: !override [bridge-token]
   netns:
     container_name: ${project}-netns
   superagent:
@@ -108,7 +108,6 @@ test('public IPv4 Compose ingress validates the IP SAN, renews and rolls back wi
   edge:
     ports: !override ["127.0.0.1::80", "127.0.0.1::443"]
 secrets:
-  runner-token: {file: "${runner}"}
   bridge-token: {file: "${bridge}"}
   model-credentials: {file: "${model}"}
 `);
@@ -177,12 +176,12 @@ exec "$ALONG_FIXTURE_DOCKER" "$@"
     assert.doesNotMatch(hostLog,/来源=198\.51\.100\.19/);
 
     async function verifyOriginalPairings(fingerprint, stage) {
-      for (const token of tokens) {
+      for (const [index,token] of tokens.entries()) {
         const deadline=Date.now()+5000;
         let verified;
         while (!verified) {
           try {
-            verified=await fetchEdge({path:'/connection/verify',token,body:{}});
+            verified=await fetchEdge({path:'/connection/status',token,body:{}});
           } catch (error) {
             // A graceful reload can reset a newly opened connection. Start a
             // fresh connection and still require the exact expected leaf.
@@ -191,7 +190,7 @@ exec "$ALONG_FIXTURE_DOCKER" "$@"
           }
         }
         assert.equal(verified.status,200,`${stage}: ${verified.text}`);
-        assert.equal(JSON.parse(verified.text).paired,true,stage);
+        assert.deepEqual(JSON.parse(verified.text),{along:true,ready:true,eventProtocol:1,userId:USERS[index]},stage);
         assert.equal(verified.fingerprint,fingerprint,stage);
       }
     }

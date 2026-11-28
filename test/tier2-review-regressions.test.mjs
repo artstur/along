@@ -82,12 +82,6 @@ test('P1-2：上游构建输入锁到远端 git 上下文的固定提交，不�
   assert.ok(source.includes('${ALONG_SUPERAGENT_SOURCE'),'必须允许用 ALONG_SUPERAGENT_SOURCE 覆盖');
 });
 
-test('P1-2：Agent 镜像的上游来源同样钉住，且两份来源一致',()=>{
-  assert.equal(services.agent.build.additional_contexts.along,
-    superagent.build.additional_contexts.along,
-    '两个镜像的上游来源必须一致——否则装的是两个不同的 Super Agent');
-});
-
 // ---- P1-3：容器重建不断链 -----------------------------------------------------
 
 test('P1-3：Tier 2 用独立的命名空间锚点，host 与 superagent 都不挂在对方身上',()=>{
@@ -127,10 +121,10 @@ test('P1-4：模型密钥经 file secret 挂给长驻服务，不进 compose 的
     '模型密钥不得进 compose 的 environment');
   assert.equal(superagent.environment.ALONG_MODEL_API_KEY_FILE,'/run/secrets/model-credentials',
     '长驻服务必须知道模型密钥文件的挂载点');
-  assert.ok(tier2.services.superagent.secrets.includes('model-credentials'),
+  assert.ok(superagent.secrets.includes('model-credentials'),
     '长驻服务必须挂模型密钥 secret');
-  assert.equal(tier2.secrets['model-credentials'].file,'../../secrets/model-credentials',
-    '模型密钥的宿主文件与 Tier 1 runner 共用同一份');
+  assert.equal(composeDoc.secrets['model-credentials'].file,'../../secrets/model-credentials',
+    '模型密钥由独立宿主文件提供');
 });
 
 test('P1-4：启动脚本读模型密钥并按 0600 校验（权限过宽拒绝启动）',()=>{

@@ -11,7 +11,9 @@ Along 提供 iPhone、Web 和 Host；相邻 `../along-superagent/` 是 Along Age
 | C：健康跟进 | 前后台摘要队列、逐目标筛选、自动派工与任务调整已实现；[阶段 C](stage-c-tech-design.md)；需重新安装 App，真机后台机会仍待验收 |
 | D：长期记忆 | Runtime、工具与 SQLite 降级已接通；[记忆实施](https://github.com/artstur/along-superagent/blob/main/docs/along/006-memory-implementation.md)；扩大质量集与长期稳定性待验收 |
 | E：批量作业 | [定时记忆维护](https://github.com/artstur/along-superagent/blob/main/docs/along/008-scheduled-maintenance.md)已接通，可配置 `alongMaintenanceTime`；完整复盘、Skill 自动发布及回退待实现 |
-| 运行拓扑 | 本机用 `npm run activate`；云端见[部署入口](../deploy/README.md)。启用 `ALONG_EVENT_INGEST=on` 后 Host 代理 `/events`、`/sync` 和 `/sync/ack`，Along Agent 才是目标、任务和对话的持久写端。基础 Tier 1 不启用该协议，不能用其配对成功证明事件链路可用。 |
+| 运行拓扑 | 本机用 `npm run activate`。云端见[部署入口](../deploy/README.md)。Host 代理 `/events`、`/sync` 和 `/sync/ack`，Along Agent 是目标、任务和对话的持久写端。 |
+
+App 仅连接声明 `eventProtocol: 1` 的服务。离线工作区校验绑定作用域和 HTTPS origin；同一个 UID 在不同服务地址上的草稿、缓存和待发队列按 origin 隔离。同步始终请求当前对话投影，通知按当前绑定与用户登记。
 
 ## 文档分工
 
@@ -25,8 +27,8 @@ Along 提供 iPhone、Web 和 Host；相邻 `../along-superagent/` 是 Along Age
 - [实施与验收](https://github.com/artstur/along-superagent/blob/main/docs/along/003-implementation.md)：阶段范围、验收门槛和迁移边界。
 - [业务测试用例](business-test-cases.md)：业务验收标准与执行记录，未执行项不等于已通过。
 - [阶段 0 验证](https://github.com/artstur/along-superagent/blob/main/docs/along/004-phase0-validation.md)：前置验证快照，后续接线以上表各阶段记录为准。
-- [目标与 Agent 技术链路](goal-agent-flow.md)：新链路入口和旧 Host 兼容路径说明。
-- [离线恢复历史方案](offline-health-review-plan.md)：旧 Host 兼容路径的参考草案。
+- [目标与 Agent 技术链路](goal-agent-flow.md)：事件链路与历史协议退役记录。
+- [离线恢复历史方案](offline-health-review-plan.md)：旧 Host 的历史草案。
 
 ## 交互边界
 
@@ -34,7 +36,7 @@ Along 提供 iPhone、Web 和 Host；相邻 `../along-superagent/` 是 Along Age
 
 多目标冲突优先遵守用户明确的优先级和硬约束，其余由 Agent 自动协调，无法同时满足硬约束时才询问。首期不做额外的健康授权撤回及关联历史数据清理流程，不设应用侧每日预算或累计模型用量上限。
 
-采用流程、目标直接编辑与首次建目标的特殊处理仅属于旧 Host 兼容路径，不作为新事件链路规范。
+目标通过聊天改变，沿用校验后自动生效的事件流程。
 
 ## Agent 提醒计划与统一通知通道（2026-11-16）
 
