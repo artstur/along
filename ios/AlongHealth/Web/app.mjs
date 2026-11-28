@@ -7,7 +7,7 @@ import {taskResultBodyRelevant} from './task-results.mjs?v=115';
 import {taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=115';
 import {AGENT_KEY, GOALS_KEY, CONVERSATIONS_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=115';
 import {ADAPTIVE_LAYOUTS_KEY, goalDomain, isCustomGoalKey, safeAdaptiveLayout} from './adaptive-ui.mjs?v=115';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,isLegacyScope,hostOfScope,bindingFingerprint,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=115';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,isLegacyScope,bindingFingerprint,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=115';
 const TICKET_KEY = 'along.goal-ticket.v1';
 const PLANNING_STATE_KEY='along.contextual-planning.v1';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
@@ -258,7 +258,6 @@ if (!eventConnection()||restoringExperiment) persistHealthState(state);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 // 仓库外的 Agent 服务给出的字段不保证是字符串：不能直接对它调用 .slice()，
 // 那会在 render() 里抛 TypeError，整个界面停在旧页面上再也动不了。
-const shortText = (value,max=8) => typeof value==='string'&&value?value.slice(0,max):'—';
 // 旧版本宿主写下的记录里可能没有时间戳：Intl 格式化无效日期会抛 RangeError，
 // 整个 render() 挂掉，界面停在旧页面上再也动不了。
 const formatStamp = (value,options) => {
@@ -269,14 +268,12 @@ const formatStamp = (value,options) => {
   return Number.isFinite(date.getTime())?new Intl.DateTimeFormat('zh-CN',options).format(date):'—';
 };
 const formatDate = value => formatStamp(value,{month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'});
-const formatTime = value => formatStamp(value,{hour:'2-digit', minute:'2-digit'});
 function notice(message) {
   toast.textContent = message;
   toast.classList.add('show');
   setTimeout(() => toast.classList.remove('show'), 3200);
 }
 // The OS queue can include a dated action explicitly requested on the paired Mac.
-let reminderRead=null;
 async function enableAgentNotifications() {
   if (!window.AlongAgentBridge?.notification) return;
   try { await window.AlongAgentBridge.notification('enable'); }
