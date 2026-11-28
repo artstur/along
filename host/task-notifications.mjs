@@ -4,6 +4,7 @@ import {HostError} from './host-error.mjs';
 import {taskResultRelevant,resultEvidence} from '../web/task-results.mjs';
 
 const lifetime=10*60_000;
+const validScope=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const eventId=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9:_.-]{0,179}$/.test(value);
 const same=(a,b)=>a?.userId===b?.userId&&a?.deviceId===b?.deviceId;
@@ -87,15 +88,17 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     }
   }
   restore();
-  const start=who=>({...who,token:null,cursor:0,enabledAt:0,seen:[],queue:[],scheduled:[]});
+  const start=(who,notificationScope)=>({...who,notificationScope,token:null,cursor:0,enabledAt:0,seen:[],queue:[],scheduled:[]});
   const stillBound=who=>{const current=binding();return Boolean(who&&current&&same(who,current));};
-  const active=who=>Boolean(who&&same(who,state)&&stillBound(who)&&state?.token&&send);
+  const ownsState=who=>Boolean(who&&same(who,state)&&stillBound(who)&&validScope(state?.notificationScope));
+  const active=who=>Boolean(ownsState(who)&&state.token&&send);
   function checkBinding(who,input) {
     if (!stillBound(who)||input?.expectedUserId!==who.userId) throw new HostError('通知绑定已变更',409);
+    if (!validScope(input.notificationScope)) throw new HostError('通知作用域格式不正确',400);
   }
   function register(who,input) {
     checkBinding(who,input);
-    const previous=same(who,state)?state:start(who);
+    const previous=ownsState(who)&&input.notificationScope===state.notificationScope?state:start(who,input.notificationScope);
     if (input.enabled===false) {
       if (previous.token||previous.queue.length) save({...previous,token:null,queue:[],scheduled:[]});
     } else {
@@ -114,7 +117,7 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     if (!Array.isArray(input.reminders)||input.reminders.length>64||input.reminders.some(r=>!r||!id(r.goalId)||
       !id(r.taskId)||!Number.isSafeInteger(r.revision)||r.revision<0||!Number.isFinite(Date.parse(r.scheduledAt))||!validRecurrence(r)))
       throw new HostError('系统排程回执格式不正确',400);
-    const previous=same(who,state)?state:start(who);
+    const previous=ownsState(who)&&input.notificationScope===state.notificationScope?state:start(who,input.notificationScope);
     // A request disappears from pending when it fires. Retain that occurrence through the remote retry window.
     const justFired=previous.scheduled.filter(r=>Date.parse(r.scheduledAt)<=now()&&Date.parse(r.scheduledAt)+lifetime>now())
       .map(({goalId,taskId,revision,scheduledAt})=>({goalId,taskId,revision,scheduledAt}));
@@ -125,7 +128,7 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     return {userId:who.userId,accepted:rows.length};
   }
   function owns(who,item) {
-    if (!who||!same(who,state)||!stillBound(who)) return false;
+    if (!ownsState(who)) return false;
     const n=item.payload?.notification;
     if (!n) return false;
     return state.seen.some(s=>s.id===n.event_id)||state.queue.some(q=>q.route.eventId===n.event_id)||
@@ -133,7 +136,7 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
   }
   function decorate(who,page,input={}) {
     let fallback=[];
-    if (input.notificationFallback===true&&same(who,state)&&stillBound(who)) {
+    if (input.notificationFallback===true&&ownsState(who)) {
       const ids=input.notificationReceipts??[];
       if (!Array.isArray(ids)||ids.length>50||!ids.every(eventId)) throw new HostError('通知回执格式不正确',400);
       const seen=state.seen.filter(s=>s.expires>now());
@@ -185,9 +188,9 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     if (!active(who)||busy||now()<afterFailure) return;
     busy=true;
     try {
-      const cursor=state.cursor,token=state.token;
+      const cursor=state.cursor,token=state.token,scope=state.notificationScope;
       const page=await readPage(who,cursor,100);
-      if (!active(who)||state.cursor!==cursor||state.token!==token) return;
+      if (!active(who)||state.cursor!==cursor||state.token!==token||state.notificationScope!==scope) return;
       ingest(page,who);
       if (page.nextCursor!==undefined) return; // Catch up with cancellations and newer revisions first.
       for (const q of [...state.queue]) {
@@ -197,7 +200,7 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
         let result;
         try {result=await send(state,q.route,q.expires);} catch {result='retry';}
         inFlight=null;
-        if (!active(who)||state.token!==token||!state.queue.includes(q)) return;
+        if (!active(who)||state.token!==token||state.notificationScope!==scope||!state.queue.includes(q)) return;
         settle(q,result);
       }
     } catch {afterFailure=now()+3000;} finally {busy=false;inFlight=null;}

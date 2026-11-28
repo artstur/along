@@ -46,20 +46,20 @@ test('通知登记：重配对后旧设备的登记与派发立即失效，新�
       readPage:async()=>({items:[]}),send:async route=>{sent.push(route);return 'accepted';}});
     const oldWho={userId:A,deviceId:dA1},bWho={userId:B,deviceId:dB};
     const svcA=make(A),svcB=make(B);
-    svcA.register(oldWho,{expectedUserId:A,token:'ab'.repeat(32),environment:'development'});
-    svcB.register(bWho,{expectedUserId:B,token:'cd'.repeat(32),environment:'development'});
+    svcA.register(oldWho,{expectedUserId:A,notificationScope:'ab'.repeat(32),token:'ab'.repeat(32),environment:'development'});
+    svcB.register(bWho,{expectedUserId:B,notificationScope:'cd'.repeat(32),token:'cd'.repeat(32),environment:'development'});
     // 重配对：同一用户整条替换绑定（user 不变、device 换新），他人不动。
     bindings[A]={userId:A,deviceId:dA2};
     assert.equal(svcA.active(oldWho),false,'旧绑定的登记不再活跃');
-    assert.throws(()=>svcA.register(oldWho,{expectedUserId:A,token:'ee'.repeat(32),environment:'development'}),
+    assert.throws(()=>svcA.register(oldWho,{expectedUserId:A,notificationScope:'ab'.repeat(32),token:'ee'.repeat(32),environment:'development'}),
       error=>error instanceof HostError&&error.status===409&&/通知绑定已变更/.test(error.message),
       '旧设备不能借重配对前的会话改登记');
-    assert.throws(()=>svcA.scheduled(oldWho,{expectedUserId:A,reminders:[]}),
+    assert.throws(()=>svcA.scheduled(oldWho,{expectedUserId:A,notificationScope:'ab'.repeat(32),reminders:[]}),
       error=>error.status===409&&/通知绑定已变更/.test(error.message));
     await svcA.dispatch();
     assert.deepEqual(sent,[],'派发自解析现役绑定：旧绑定的泵一轮也不跑');
     // 新设备在同一份每用户文件上重新登记；B 的文件不动。
-    assert.equal(svcA.register({userId:A,deviceId:dA2},{expectedUserId:A,token:'ff'.repeat(32),environment:'development'}).remoteNotifications,true);
+    assert.equal(svcA.register({userId:A,deviceId:dA2},{expectedUserId:A,notificationScope:'ab'.repeat(32),token:'ff'.repeat(32),environment:'development'}).remoteNotifications,true);
     const notes=readdirSync(dir).filter(name=>name.startsWith('notification-device.')).sort();
     assert.deepEqual(notes,[`notification-device.${A}.json`,`notification-device.${B}.json`].sort(),'仍是每用户一份，没有多出新文件');
     const stored=user=>JSON.parse(readFileSync(join(dir,`notification-device.${user}.json`),'utf8'));
@@ -319,8 +319,8 @@ test('真实进程：A 重配对整条替换绑定——旧 token 401、新 toke
   },'两个绑定各自注册');
   const deviceBefore=JSON.parse(readFileSync(join(dir,'pairings.json'),'utf8'));
   // 两人各自登记通知设备（APNs 三件套已在 env，登记可落盘）。
-  const regA=await call(tokenA1,'/notifications/device',{expectedUserId:USER_A,token:'ab'.repeat(32),environment:'development'});
-  const regB=await call(tokenB,'/notifications/device',{expectedUserId:USER_B,token:'cd'.repeat(32),environment:'development'});
+  const regA=await call(tokenA1,'/notifications/device',{expectedUserId:USER_A,notificationScope:'ab'.repeat(32),token:'ab'.repeat(32),environment:'development'});
+  const regB=await call(tokenB,'/notifications/device',{expectedUserId:USER_B,notificationScope:'cd'.repeat(32),token:'cd'.repeat(32),environment:'development'});
   assert.deepEqual(regA.json,{userId:USER_A,remoteNotifications:true});
   assert.deepEqual(regB.json,{userId:USER_B,remoteNotifications:true});
   // A 重配对：换码换绑定；旧 token 全面失效（authorized 按绑定表查找，替换后未命中）。
@@ -329,12 +329,12 @@ test('真实进程：A 重配对整条替换绑定——旧 token 401、新 toke
   const staleVerify=await call(tokenA1,'/connection/status',{});
   assert.equal(staleVerify.status,401);
   assert.equal(staleVerify.json.error,'请先配对 Along 服务');
-  assert.equal((await call(tokenA1,'/notifications/device',{expectedUserId:USER_A,token:'11'.repeat(16),environment:'development'})).status,401,
+  assert.equal((await call(tokenA1,'/notifications/device',{expectedUserId:USER_A,notificationScope:'ab'.repeat(32),token:'11'.repeat(16),environment:'development'})).status,401,
     '旧 token 连通知登记也被拒');
   // 新 token 接管；B 完全不受影响。
   assert.equal((await call(tokenA2,'/connection/status',{})).status,503);
   assert.equal((await call(tokenB,'/connection/status',{})).status,503);
-  const regA2=await call(tokenA2,'/notifications/device',{expectedUserId:USER_A,token:'ee'.repeat(32),environment:'development'});
+  const regA2=await call(tokenA2,'/notifications/device',{expectedUserId:USER_A,notificationScope:'ab'.repeat(32),token:'ee'.repeat(32),environment:'development'});
   assert.deepEqual(regA2.json,{userId:USER_A,remoteNotifications:true});
   // 绑定表：恰好两条，A 的 device 换新、hash 是新 token 的 SHA-256；B 的 hash/device 原样。
   const after=JSON.parse(readFileSync(join(dir,'pairings.json'),'utf8'));

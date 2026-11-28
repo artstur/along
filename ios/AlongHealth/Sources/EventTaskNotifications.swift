@@ -69,7 +69,7 @@ import UserNotifications
               scope == (TaskNotificationSupport.hash([seed, user].joined(separator:"\n"))) else { return }
         let desired = scope + (registrationAllowed ? (deviceToken ?? "") : "off")
         guard registered != desired || Date() >= registrationExpires else { return }
-        var body: [String:Any] = ["expectedUserId":user]
+        var body: [String:Any] = ["expectedUserId":user, "notificationScope":scope]
         if registrationAllowed {
             guard let environment else { return }
             guard let deviceToken else {
@@ -295,15 +295,15 @@ import UserNotifications
             }
             return receipt
         }
-        queuePlanReport(connection:c,user:user,inventory:inventory)
+        queuePlanReport(connection:c,user:user,scope:scope,inventory:inventory)
         cursor = version
         var result: [String:Any] = ["scheduledCount":ids.count,"deferredCount":desired.count-ids.count]
         if let route = pendingRoute, route["userId"] as? String == user { result["route"] = route }
         return result
     }
 
-    private func queuePlanReport(connection: [String:String], user: String, inventory: [[String:Any]]) {
-        nextPlan = (connection,["expectedUserId":user,"reminders":inventory])
+    private func queuePlanReport(connection: [String:String], user: String, scope: String, inventory: [[String:Any]]) {
+        nextPlan = (connection,["expectedUserId":user,"notificationScope":scope,"reminders":inventory])
         guard !sendingPlan else { return }
         sendingPlan = true
         Task {
@@ -400,7 +400,7 @@ import UserNotifications
             }
             let scope = TaskNotificationSupport.hash([binding, user].joined(separator: "\n"))
             let ownsRequest = kind == "reminder" ? ownsTaskRequest(request, scope: scope, user: user)
-                : request.trigger is UNPushNotificationTrigger ? defaults.string(forKey: scopeKey) == scope
+                : request.trigger is UNPushNotificationTrigger ? route["notificationScope"] as? String == scope
                 : ownsResultRequest(request, scope: scope, user: user)
             guard ownsRequest else { handler(); return }
             var clean = route.compactMapValues { $0 as? String }.filter { ["userId","goalId","taskId","eventId","kind"].contains($0.key) }

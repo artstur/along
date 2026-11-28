@@ -33,7 +33,7 @@ test('通知登记按用户分文件互不覆盖；别人的事件记录推不�
     const sent=[];
     const make=(user,readPage=async()=>({items:[]}))=>taskNotifications({dir,userId:user.userId,binding:()=>user,now:()=>clock,readPage,
       send:async route=>{sent.push(route);return 'accepted';}});
-    const input=(user,token='ab'.repeat(32))=>({token,environment:'development',expectedUserId:user.userId});
+    const input=(user,token='ab'.repeat(32))=>({token,environment:'development',expectedUserId:user.userId,notificationScope:'ab'.repeat(32)});
     make(A).register(A,input(A));
     make(B).register(B,input(B,'cd'.repeat(32)));
     assert.deepEqual(readdirSync(dir).sort(),
@@ -198,8 +198,8 @@ test('多用户隔离全链路：回环身份头与通知分文件',async t=>{
   assert.equal(events().at(-2).headers['x-along-user'],USER_A);
 
   // 通知登记：notification-device.<userId>.json 互不覆盖（APNs 三件套已在 env，登记可落盘）。
-  const registerA=await call(tokenA,'/notifications/device',{expectedUserId:USER_A,token:'ab'.repeat(32),environment:'development'});
-  const registerB=await call(tokenB,'/notifications/device',{expectedUserId:USER_B,token:'cd'.repeat(32),environment:'development'});
+  const registerA=await call(tokenA,'/notifications/device',{expectedUserId:USER_A,notificationScope:'ab'.repeat(32),token:'ab'.repeat(32),environment:'development'});
+  const registerB=await call(tokenB,'/notifications/device',{expectedUserId:USER_B,notificationScope:'cd'.repeat(32),token:'cd'.repeat(32),environment:'development'});
   assert.deepEqual(registerA.json,{userId:USER_A,remoteNotifications:true});
   assert.deepEqual(registerB.json,{userId:USER_B,remoteNotifications:true});
   const stored=user=>JSON.parse(readFileSync(join(dir,`notification-device.${user}.json`),'utf8'));
