@@ -32,7 +32,7 @@
 
 - Agent 工程统一称为 **Along Agent**；本地目录沿用 `../along-superagent/`，包名与插件 ID 沿用 `dsh-superagent`。
 
-- `ALONG_EVENT_INGEST=on` 的事件工作区使用 Along Agent，App 配对后自动协商。仅旧 Host 兼容路径有 `dsh-superagent` / `kimi-code-swarm` 双运行时，前端未选过时默认 Kimi；定义在 `web/super-agent.mjs`，Host 路由在 `host/agent-host.mjs`。
+- `ALONG_EVENT_INGEST=on` 的事件工作区使用 Along Agent，App 配对后自动协商。仅旧 Host 兼容路径识别 `dsh-superagent` / `kimi-code-swarm`，沿用已保存的运行时，无配置时默认 Kimi；定义在 `web/super-agent.mjs`，Host 路由在 `host/agent-host.mjs`。
 - 状态目录由 `ALONG_AGENT_STATE_DIR` 决定，默认 `~/.along/agent-host/`（直接 `npm run agent-host`）；`npm run activate` 用 `~/.along/phone-test/`；云端部署用挂载卷（`/opt/along/data/host`）。环境变量见 `README.md` 与 `deploy/env.example`。
 - 云端部署形态（一台云主机 + Docker Compose、2 个静态用户、每用户一次性配对码）的设计、决策与上线 Runbook 见 `docs/cloud-deploy-multi-user.md`；先从 `deploy/README.md` 选编排。云端与本地共用同一套源码，不新增模式开关。Mac 本地 Host 保留用于开发与旧版客户端。iPhone Build 95 起只配对云端 HTTPS。
 - 线上是**一套**栈（compose 项目 `deploy`：`anchor` + `superagent` + `host`），443 与 10531 两个入口都指向它；不要另起一套"个人栈"——同一份业务库只能有一个写端。
