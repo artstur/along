@@ -51,6 +51,7 @@ enum PhoneSourceCoordinatorError: String, LocalizedError {
     private let now: () -> Date
     private var operations: [String: UUID] = [:]
     private var unavailableOperations = Set<UUID>()
+    private var verifiedUsers: [UUID: String] = [:]
     private var blockedScopes = Set<String>()
     private var collections: [String: (UUID, Task<OKXDeviceObservation, Error>)] = [:]
 
@@ -108,7 +109,7 @@ enum PhoneSourceCoordinatorError: String, LocalizedError {
         let initialRecord = try recordBytes(load(operation))
         let context = try await call(["action": "context", "provider": "okx", "goalId": goalID], operation)
         guard context["provider"] as? String == "okx", context["goalId"] as? String == goalID,
-              let user = context["userId"] as? String, Self.validID(user),
+              let user = context["userId"] as? String, user == verifiedUsers[operation.id],
               let device = context["deviceId"] as? String, Self.validID(device) else { throw PhoneSourceCoordinatorError.invalidResponse }
         // A delayed context from another coordinator instance must not replace
         // a newer durable intent. There is no await between this check and save.
@@ -230,7 +231,11 @@ enum PhoneSourceCoordinatorError: String, LocalizedError {
         let id = UUID(); operations[goal] = id
         return Operation(goal: goal, binding: binding, scope: Self.hash(["phone-source-v1", "okx", binding, goal]), id: id)
     }
-    private func end(_ operation: Operation) { unavailableOperations.remove(operation.id); if operations[operation.goal] == operation.id { operations.removeValue(forKey: operation.goal) } }
+    private func end(_ operation: Operation) {
+        unavailableOperations.remove(operation.id)
+        verifiedUsers.removeValue(forKey: operation.id)
+        if operations[operation.goal] == operation.id { operations.removeValue(forKey: operation.goal) }
+    }
     private func check(_ operation: Operation, grant: String? = nil) throws {
         guard !Task.isCancelled else { throw PhoneSourceCoordinatorError.cancelled }
         guard protectedDataAvailable() else { throw PhoneSourceCoordinatorError.protectedDataUnavailable }
@@ -272,6 +277,19 @@ enum PhoneSourceCoordinatorError: String, LocalizedError {
         guard !unavailableOperations.contains(operation.id) else { throw PhoneSourceCoordinatorError.hostUnavailable }
         guard let pair = connection() else { throw PhoneSourceCoordinatorError.pairingUnavailable }
         var input: [String: Any] = pair.mapValues { $0 as Any }
+        if verifiedUsers[operation.id] == nil {
+            input["path"] = "/connection/status"; input["body"] = [:]
+            let status = try? await transport(input)
+            try check(operation)
+            guard let status, let user = AlongEventStatus.user(status) else {
+                unavailableOperations.insert(operation.id)
+                throw PhoneSourceCoordinatorError.hostUnavailable
+            }
+            verifiedUsers[operation.id] = user
+        }
+        if let state = try load(operation), state["userId"] as? String != verifiedUsers[operation.id] {
+            throw PhoneSourceCoordinatorError.hostUnavailable
+        }
         input["path"] = "/sources/device"; input["body"] = body
         let result: [String: Any]
         do { result = try await transport(input) }
@@ -513,7 +531,7 @@ enum PhoneSourceCoordinatorError: String, LocalizedError {
     private static func binding(_ pair: [String: String]) throws -> String {
         guard pair["trustPolicy"] == AlongConnectionStore.systemTrustPolicy,
               let token = pair["token"], validHash(token.lowercased()) else { throw PhoneSourceCoordinatorError.pairingUnavailable }
-        guard let scope = pair["bindingScopeId"] ?? AlongConnectionStore.bindingScopeId(baseURL: pair["baseURL"] ?? "", token: token),
+        guard let scope = pair["bindingScopeId"],
               validHash(scope.lowercased()) else { throw PhoneSourceCoordinatorError.pairingUnavailable }
         return hash([scope.lowercased(), token.lowercased()])
     }

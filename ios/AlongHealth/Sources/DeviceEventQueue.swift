@@ -1,4 +1,21 @@
 import Foundation
+import CoreFoundation
+
+enum AlongEventStatus {
+    static func user(_ response: [String: Any]) -> String? {
+        guard let version = response["eventProtocol"] as? NSNumber,
+              CFGetTypeID(version) != CFBooleanGetTypeID(), version.compare(1) == .orderedSame,
+              confirmed(response["along"]), confirmed(response["ready"]),
+              let user = response["userId"] as? String,
+              user.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"#, options: .regularExpression) != nil else { return nil }
+        return user
+    }
+
+    private static func confirmed(_ value: Any?) -> Bool {
+        guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { return false }
+        return flag.boolValue
+    }
+}
 
 // Shared by HealthKit and account collectors. Authorization belongs to the
 // producer; a receipt can only advance the exact durable event it names.

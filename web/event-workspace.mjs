@@ -402,11 +402,12 @@ function awaitingReply(messages,pending,error) {
   return answered?null:request;
 }
 
-export function createEventWorkspace({config,onChange=()=>{},onNotifications}) {
+export function createEventWorkspace({config,onChange=()=>{},onNotifications,canSync=()=>true}) {
   if (!id(config?.userId)) throw Error('缺少服务端绑定用户');
   bindEventAuthority(config);
   const key=eventStorageKey(EVENT_WORKSPACE_KEY,config);
   let state=empty(config.userId),flight=null,lastError='',disposed=false;
+  const canRequest=()=>!disposed&&canSync();
   // 历史翻页的批次序号与会话号：已落地的批次号用来识别迟到的旧批次响应，
   // 会话号在切换目标时立即作废，用来识别换目标前发出的旧请求。
   let historySeq=0,appliedHistorySeq=0,historySession=0;
@@ -518,7 +519,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications}) {
     const scopedMessages=messages.filter(scope.inScope);
     const visibleMessages=scopedMessages.filter(scope.visible);
     return {...next,draftScope:draftScope(next),error:lastError,messages,scopedMessages,visibleMessages,
-      awaiting:awaitingReply(visibleMessages,pending,lastError)};
+      awaiting:awaitingReply(visibleMessages,pending,lastError||!canRequest())};
   }
   function draftScope(value=state) {
     const conversationScope = `conversation:${value.conversationId??'new'}`;
@@ -672,13 +673,14 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications}) {
     const history=historyOf(state.history);
     const current=history&&history.goalId===goalId?history:{tasks:[],cursor:undefined,exhausted:false};
     if (current.exhausted) return {added:0,exhausted:true};
+    if (!canRequest()) throw Error('Along 服务尚未确认可用');
     // 记住发起请求时的那一批（游标）、序号与会话：响应只能写回同一目标、同一批次、同一会话。
     const batch=current.cursor, seq=++historySeq, session=historySession;
     const page=await agentCall(config,'/sync',{after_seq:state.cursor,limit:1,conversation_version:1,
       tasks_page:{goal_id:goalId,status:'done',limit:50,...(current.cursor?{cursor:current.cursor}:{})}});
     // 迟到的响应（换了目标导致会话作废、期间换了目标、同目标已翻到别的批次，或已有更新的批次落地）直接丢弃：
     // 它不得改写当前目标的卡片、游标与「加载更早的任务」收口状态。
-    if (session!==historySession) return {added:0,exhausted:true};
+    if (!canRequest()||session!==historySession) return {added:0,exhausted:true};
     if (state.activeGoalId!==goalId) return {added:0,exhausted:true};
     if (seq<=appliedHistorySeq) return {added:0,exhausted:true};
     const latest=historyOf(state.history);
@@ -856,12 +858,13 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications}) {
   async function synchronize() {
     if (state.pendingAck?.length) {
       await agentCall(config,'/sync/ack',{seqs:state.pendingAck});
+      if (!canRequest()) return;
       save({...state,pendingAck:[]});
     }
     const pendingBefore=JSON.stringify([pendingEvents(config),readEventFailures(config)]);
     // 还没确认状态的那条完成事实先不送达：等核对结果，别让服务端记成第二次完成。
-    const flushed=await flushEventQueue(config,{defer:deferredCompletion});
-    if(disposed) return;
+    const flushed=await flushEventQueue(config,{defer:item=>!canRequest()||deferredCompletion(item)});
+    if (!canRequest()) return;
     // 投递的终态回执先记到各自的完成事实上：受理了就不再是「待完成」，终态拒收就回到可重试。
     // 这一步与同步成败无关，也不依赖本地失败台账（那份台账有上限，会被别的任务挤掉）。
     recordDeliveryOutcomes(flushed?.outcomes);
@@ -869,7 +872,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications}) {
     // 分页游标：回放与普通同步都要按服务端给的 nextCursor 接着取页，不能跳回旧游标——
     // 目标快照可能落在后面几页，跳过去就永远读不到它。
     let pageCursor;
-    for (;;) {
+    while (canRequest()) {
       const receipts=onNotifications?(state.notificationReceipts??[]).slice(0,50):[];
       // Old clients acknowledged messages without retaining the optional recommendation.
       // Replay once from the durable outbox, preserving the acknowledged cursor and drafts.
@@ -887,7 +890,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications}) {
       const after=pageCursor??(replay?Math.min(...replayCursors):state.cursor);
       const page=await agentCall(config,'/sync',{after_seq:after,limit:50,conversation_version:1,
         ...(onNotifications?{notificationFallback:true,notificationReceipts:receipts}:{})});
-      if(disposed) return;
+      if (!canRequest()) return;
       if (!record(page)||!Array.isArray(page.items)||page.items.length>50) throw Error('同步响应格式不正确');
       const next=recoverPending(),seqs=[];
       const fallbacks=onNotifications?page.notificationFallback??[]:[];
@@ -962,13 +965,15 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications}) {
       }
       save(next);onChange();
       // Cache commit precedes ack. A failed ack is retried before pulling further, without replaying data.
+      if (!canRequest()) return;
       await agentCall(config,'/sync/ack',{seqs});
+      if (!canRequest()) return;
       save({...state,pendingAck:[]});
       if (page.nextCursor===undefined) break;
       // 下一页接着本页的游标取。
       pageCursor=Number(page.nextCursor);
     }
-    if (onNotifications&&!disposed) {
+    if (onNotifications&&canRequest()) {
       // Reconcile only a complete sync. A torn page, stale connection or offline cache must never withdraw other tasks.
       const active=Object.values(state.goals).filter(g=>g.status==='active');
       const reminders=active.flatMap(g=>g.tasks.filter(t=>t.status==='open'&&(!t.trigger||t.trigger.actor==='user'||t.trigger.notifyBefore===true)&&
@@ -983,7 +988,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications}) {
       // 归属标识用 bindingScopeId，不再用叶指纹：换叶证书不会被当成新用户
       // （docs/iphone-ca-profile-design.md §2.2）。
       await onNotifications({userId:config.userId,bindingScopeId:config.bindingScopeId,cursor:state.cursor,reminders,activeTasks,results});
-      if (!disposed&&queued.length) {
+      if (canRequest()&&queued.length) {
         const receipts=new Set(state.notificationReceipts??[]);
         for (const r of queued) if (r.fallback) receipts.add(r.eventId);
         save({...state,notificationResults:[],notificationReceipts:[...receipts]});
@@ -991,7 +996,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications}) {
     }
   }
   function sync() {
-    if(disposed) return Promise.resolve();
+    if (!canRequest()) return Promise.resolve();
     if (flight) return flight;
     const beforeError=lastError;
     flight=synchronize().then(()=>{lastError='';}).catch(error=>{lastError=error?.message||'同步未完成';})

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {assembleEnvelope} from '../web/event-envelope.mjs';
 import {installDomStub} from './dom-stub.mjs';
 
 const HOST={baseURL:'https://along.example.com',token:'a'.repeat(64),bindingScopeId:'scope-cloud'};
@@ -177,3 +178,45 @@ test('the app ignores retired local goals and conversations without mutating the
   assert.deepEqual(calls,[]);
   for (const [slot,value] of Object.entries(storage)) assert.equal(dom.storage.get(slot),value);
 });
+
+for (const [label,status] of [['current',EVENT_STATUS],['retired',{along:true,ready:true}]]) {
+  test(`the cold workspace waits for ${label} status before sending its durable event`,async()=>{
+    const pendingKey=`along.events.pending.v1:${EVENT_STATUS.userId}`;
+    const assembled=assembleEnvelope({event_id:'original-event',event_type:'along.user_message',timezone:'UTC',
+      occurred_at:'2026-11-29T01:00:00Z',payload:{event_type:'along.user_message',text:'离线期间的原话'}});
+    assert.equal(assembled.ok,true);
+    const pending=JSON.stringify([{event_id:'original-event',envelope:assembled.envelope}]);
+    const storage={[AGENT_KEY]:JSON.stringify(HOST),[EVENT_KEY]:JSON.stringify({
+      bindingScopeId:HOST.bindingScopeId,bindingOrigin:'https://along.example.com:443',userId:EVENT_STATUS.userId,
+    }),[pendingKey]:pending,[`along.event-workspace.v1:${EVENT_STATUS.userId}`]:JSON.stringify({
+      version:1,userId:EVENT_STATUS.userId,cursor:0,activeGoalId:null,conversationId:'original-event',composing:true,goals:{},drafts:{},
+      messages:{'original-event':{eventId:'original-event',role:'user',conversationId:'original-event',text:'离线期间的原话',status:'pending'}},
+    })};
+    let resolveStatus;
+    const requests=[];
+    const dom=start(storage,async input=>{
+      requests.push(input);
+      if(input.path==='/connection/status') return new Promise(resolve=>{resolveStatus=resolve;});
+      if(input.path==='/events') return {status:'accepted',event_id:input.body.event_id};
+      if(input.path==='/sync') return {items:[]};
+      throw Error(input.path);
+    });
+    await import(`../web/app.mjs?cold-protocol=${label}`);
+    await settle();
+    await dom.tick(3000);await settle();
+    assert.deepEqual(requests.map(input=>input.path),['/connection/status']);
+    assert.equal(dom.storage.get(pendingKey),pending);
+    assert.match(dom.app.innerHTML,/离线期间的原话[\s\S]*待同步/);
+    assert.doesNotMatch(dom.app.innerHTML,/Agent 正在回复/);
+    resolveStatus(status);await settle();
+    await dom.tick(3000);await settle();
+    const delivered=requests.filter(input=>input.path==='/events');
+    if(label==='current') {
+      assert.deepEqual(delivered.map(input=>input.body),[assembled.envelope]);
+      assert.equal(dom.storage.get(pendingKey),'[]');
+    } else {
+      assert.deepEqual(requests.map(input=>input.path),['/connection/status']);
+      assert.equal(dom.storage.get(pendingKey),pending);
+    }
+  });
+}

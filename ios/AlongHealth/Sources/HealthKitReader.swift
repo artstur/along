@@ -438,12 +438,14 @@ enum ReaderError: LocalizedError {
         input["path"] = path; input["body"] = body
         return try await AlongWebView.Coordinator.agentRequest(input, background: UIApplication.shared.applicationState == .background)
     }
-    func configure() async throws -> [String: Any] {
-        guard let c = AlongConnectionStore.load() else { throw AgentBridgeError.invalidConfiguration }
-        let hash = try connectionHash(c)
+    private func verifiedUser(_ c: [String: String]) async throws -> String {
         let status = try await call(c, path: "/connection/status", body: [:])
-        guard status["eventProtocol"] as? Int == 1, status["ready"] as? Bool == true,
-              let user = status["userId"] as? String, !user.isEmpty, try connection().0 == c else { throw AgentBridgeError.invalidConfiguration }
+        guard let user = AlongEventStatus.user(status), try connection().0 == c else { throw AgentBridgeError.invalidConfiguration }
+        return user
+    }
+    func configure() async throws -> [String: Any] {
+        let (c, hash) = try connection()
+        let user = try await verifiedUser(c)
         var state = try load()
         if !owns(state, hash: hash) || state["user"] as? String != user {
             // Keep an old outbox on disk for its original identity instead of sending it to the new one.
@@ -507,6 +509,11 @@ enum ReaderError: LocalizedError {
                 state["lastContent"] = content
                 try save(state) // Never send an event that has not been committed locally.
             }
+        }
+        if (state["pending"] as? [[String: Any]])?.isEmpty == false {
+            guard try await verifiedUser(c) == user else { return }
+            state = try load()
+            guard owns(state, hash: hash), state["user"] as? String == user else { return }
         }
         while let event = (state["pending"] as? [[String: Any]])?.first {
             guard types == selected, !types.isEmpty, try connection().0 == c else { return }

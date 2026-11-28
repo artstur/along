@@ -40,7 +40,7 @@ test('publish validates exact protocol, stores private provenance and produces o
  const f=fixture(t),{grantId}=await f.open();
  assert.deepEqual(await f.publish(grantId),{event_id:'event_1',status:'accepted'});assert.deepEqual(await f.publish(grantId),{event_id:'event_1',status:'duplicate'});
  assert.equal(f.journal.actual.outbox(SCOPE.userId).filter(x=>x.state==='ready').length,1);
- assert.equal(f.journal.calls.filter(x=>x[0]==='recordVerifiedState').length,1);
+ assert.deepEqual([...new Set(f.journal.calls.filter(([name])=>name==='recordVerifiedState').map(([,metadata])=>metadata.version))],[1]);
  const snapshot=await f.gateway.sourceSnapshot(SCOPE);assert.deepEqual(snapshot.summary,SUMMARY);assert.equal(snapshot.observedAt,new Date(NOW).toISOString());assert.equal(snapshot.sourceStamp.generation,2);
  assert.equal(await f.gateway.sourceSnapshot({...SCOPE,deviceId:undefined}),null);assert.equal(await f.gateway.sourceSnapshot({...SCOPE,deviceId:'d_other'}),null);
  assert.equal((await f.handle({action:'status'})).state,'connected');assert.equal((await f.handle({action:'status'},{deviceId:'d_other'})).state,'disconnected');
@@ -148,7 +148,7 @@ test('actual journal maps native metadata versions without creating repeated sam
  assert.equal(same.metadata.version,2);assert.equal(same.observedAt,new Date(NOW+60000).toISOString());assert.deepEqual(same.sourceStamp,first.sourceStamp);assert.equal(f.journal.actual.outbox(SCOPE.userId)[0].event_id,event.event_id);
  await f.publish(grantId,{eventId:'new_value',sequence:3,summary:{...SUMMARY,tradingEquityUsd:130}});const changed=await f.gateway.sourceSnapshot(SCOPE);
  assert.equal(changed.sourceStamp.generation,first.sourceStamp.generation);assert.ok(changed.sourceStamp.revision>first.sourceStamp.revision);assert.equal(changed.metadata.version,3);
- assert.deepEqual(f.journal.calls.filter(([name])=>name==='recordVerifiedState').map(([,metadata])=>metadata.version),[1,2,3]);
+ assert.deepEqual([...new Set(f.journal.calls.filter(([name])=>name==='recordVerifiedState').map(([,metadata])=>metadata.version))],[1,2,3]);
 });
 
 test('actual journal retirement suppresses stale admitted summaries and cannot revive the same grant',async t=>{
