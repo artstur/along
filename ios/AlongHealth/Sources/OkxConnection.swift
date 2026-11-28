@@ -250,7 +250,7 @@ private enum OKXConnectionAction: String {
                  "连接 Along 服务失败。请检查网络和服务地址后重试。",
                  "iPhone 未能验证 Along 服务的证书。请检查服务地址和证书信任设置。":
                 reason = message
-            case "请先配对这台 Mac", "请先配对 Along 服务":
+            case "请先配对 Along 服务":
                 reason = "请先配对 Along 服务。"
             default: return failureMessage
             }

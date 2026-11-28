@@ -45,7 +45,7 @@ import UserNotifications
         let scope = HealthEventDelivery.shared.notificationScope(connection, user: user) ?? DailyReminderScope.hash([seed, user].joined(separator: "\n"))
         if checkedScope == scope { return scope }
         var input: [String:Any] = connection
-        input["path"] = "/connection/status"; input["body"] = ["runtime":"dsh-superagent"]
+        input["path"] = "/connection/status"; input["body"] = [:]
         let response = try await AlongWebView.Coordinator.agentRequest(input)
         guard response["ready"] as? Bool == true, response["eventProtocol"] as? Int == 1,
               response["userId"] as? String == user, AlongConnectionStore.load() == connection,

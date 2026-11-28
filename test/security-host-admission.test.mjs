@@ -10,8 +10,6 @@ import {networkInterfaces, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {BINDING_TTL_MS,BINDING_RENEW_AHEAD_MS} from '../host/pairing.mjs';
-import {agentHealthSnapshot} from '../web/contextual-planning.mjs';
-import {DSH_RUNTIME,KIMI_RUNTIME} from '../web/super-agent.mjs';
 import {provideCloudCa} from './cloud-ca-fixture.mjs';
 
 // M1 host-admission 验收测试（docs/cloud-security-hardening.md §3.1 / §4-M1，验收 #1-#12）。
@@ -86,7 +84,7 @@ async function spawnHost(t,{dir,host='127.0.0.1',env={}}={}) {
   const port=await freePort();
   // 云端形态（配置了云端 Runner）必须加载预签发的 CA 叶证书，缺失就在监听前拒启
   // （docs/iphone-ca-profile-design.md §3.1）。这里铺一套隔离测试 CA。
-  const cloudCa=env.ALONG_DSH_RUNNER_URL?provideCloudCa(dir,{host:'along.test.local'}):null;
+  const cloudCa=env.ALONG_TLS_MODE==='ca'?provideCloudCa(dir,{host:'along.test.local'}):null;
   const child=spawn(process.execPath,[HOST_FILE],{env:{
     ...process.env,
     ALONG_AGENT_STATE_DIR:dir,
@@ -213,7 +211,6 @@ function probeConnect(port,source) {
 }
 
 // 云端 runner 的任务运行信封（runnerRun 校验 version:2/kind≠goal/runtime/actual/requestId）。
-const taskRun=(requestId,result,status='done')=>({version:2,kind:'task',requestId,runtime:DSH_RUNTIME,actual:true,status,result});
 
 // ---- 验收 #1：状态目录权限自愈（G-18）-----------------------------------------------------------
 
@@ -402,7 +399,7 @@ test('验收#5 G-5：--revoke 后被吊销 token 下一个请求 401（host 不�
 
     // 被吊销 token 的下一个请求即 401（同一 host 进程，不重启）
     assert.equal((await verifyToken(host.port,tokenA)).status,401,'被吊销 token → 401');
-    assert.deepEqual((await verifyToken(host.port,tokenA)).json,{error:'请先配对这台 Mac'});
+    assert.deepEqual((await verifyToken(host.port,tokenA)).json,{error:'请先配对 Along 服务'});
     assert.deepEqual((await verifyToken(host.port,tokenB)).json,{paired:true},'其他用户不受影响');
 
     // CLI 失败路径：缺参 / 未知用户 → exit 1
@@ -449,7 +446,7 @@ test('验收#6 G-5：过期 token 401；剩余<7 天成功请求续期到 now+30
     rewrite([{...pairedEntry,expiresAt:Date.now()-1000}]);
     const expired=await verifyToken(host.port,tokenA);
     assert.equal(expired.status,401,'过期绑定 → 401');
-    assert.deepEqual(expired.json,{error:'请先配对这台 Mac'});
+    assert.deepEqual(expired.json,{error:'请先配对 Along 服务'});
 
     // 剩余 <7 天（BINDING_RENEW_AHEAD_MS）：成功请求续期到 now+30 天（续期为异步写盘，轮询等待）
     const renewAt=Date.now();
@@ -525,264 +522,6 @@ test('验收#6 G-5：过期绑定在 source 泵/登记的每用户迭代中被�
 });
 
 // ---- 验收 #7：运行链路限流与 429 透传（G-1 host 侧）---------------------------------------------
-
-test('验收#7 G-1：60s 内第 11 次 /super-agent/goals 与 /super-agent/tasks → 429「请求过于频繁」；stub runner /run 回 429 → 客户端 429 + 原文案（不折叠 502）；status 端点不受限',async t=>{
-  const {dir,cleanup}=tempDir('along-adm-runlimit-');
-  let runnerReply={status:429,body:{error:'模型运行并发已达上限，请稍后再试'}};
-  const runner=await stubServer(t,()=>runnerReply);
-  try {
-    writeUsers(dir,[{userId:USER_A,label:'A'},{userId:USER_B,label:'B'}]);
-    const host=await spawnHost(t,{dir,env:{
-      ALONG_DSH_RUNNER_URL:runner.url,
-      ALONG_RUNNER_TOKEN_FILE:writeSecret(dir,'runner-token'),
-    }});
-    await waitFor(()=>host.text().includes('证书指纹'),'启动横幅');
-    const tokenA=(await pairCode(host,issueCodeViaCli(dir,USER_A).stdout.trim())).json.token;
-    const tokenB=(await pairCode(host,issueCodeViaCli(dir,USER_B).stdout.trim())).json.token;
-    const post=(token,path,body)=>phoneCall(host.port,path,{method:'POST',body,headers:{authorization:`Bearer ${token}`}});
-
-    // runner 的 429 原样透传（goals 与 tasks 两条 start 端点），不折叠成 502
-    const passGoal=await post(tokenA,'/super-agent/goals',
-      {runtime:DSH_RUNTIME,goal:{domain:'custom',title:'演示目标'},message:'你好',requestId:'adm-goal-429'});
-    assert.equal(passGoal.status,429,'runnerCall 对 429 保留原状态码');
-    assert.equal(passGoal.json.error,'模型运行并发已达上限，请稍后再试','客户端收到 runner 原文案');
-    const passTask=await post(tokenB,'/super-agent/tasks',
-      {runtime:DSH_RUNTIME,requestId:'adm-task-429',task:{title:'演示任务'},goal:{domain:'custom'},context:{}});
-    assert.equal(passTask.status,429);
-    assert.equal(passTask.json.error,'模型运行并发已达上限，请稍后再试');
-
-    // 打满 USER_A 的 goals 窗口：以上透传 1 次 + 9 次无效体（400，不达上游）= 10 次 → 第 11 次 429
-    for (let i=1;i<=9;i++) assert.equal((await post(tokenA,'/super-agent/goals',{})).status,400);
-    const goalEleven=await post(tokenA,'/super-agent/goals',{});
-    assert.equal(goalEleven.status,429,'60s 内第 11 次 /super-agent/goals → 429');
-    assert.match(goalEleven.json.error,/请求过于频繁/,'限流文案「请求过于频繁」');
-
-    // USER_B 的 tasks 窗口：透传 1 次 + 9 次缺 requestId（400）= 10 次 → 第 11 次 429
-    for (let i=1;i<=9;i++) assert.equal((await post(tokenB,'/super-agent/tasks',{})).status,400);
-    const taskEleven=await post(tokenB,'/super-agent/tasks',{});
-    assert.equal(taskEleven.status,429,'60s 内第 11 次 /super-agent/tasks → 429');
-    assert.match(taskEleven.json.error,/请求过于频繁/);
-
-    // 两个 status 端点不受限：窗口满后连发 12 次都按上游错误 502，绝不 429（每 4s 轮询是合法高频）
-    runnerReply={status:404,body:{error:'无此运行'}};
-    for (let i=1;i<=12;i++) {
-      const goalStatus=await post(tokenA,'/super-agent/goals/status',{requestId:'adm-goal-429'});
-      assert.equal(goalStatus.status,502,'goals/status 不限流（仅上游故障 502）');
-      assert.notEqual(goalStatus.status,429);
-      const taskStatus=await post(tokenB,'/super-agent/tasks/status',{requestId:'adm-task-429'});
-      assert.equal(taskStatus.status,502,'tasks/status 不限流');
-      assert.notEqual(taskStatus.status,429);
-    }
-  } finally {cleanup();}
-});
-
-test('验收#7 G-1：本地单用户形态不启用限流（12 次 start 无 429），/pair 不产生审计行（Mac 行为不变）',async t=>{
-  const {dir,cleanup}=tempDir('along-adm-local-');
-  try {
-    const host=await spawnHost(t,{dir});
-    await waitFor(()=>host.pairingCode(),'启动横幅出现通用码');
-    const universal=host.pairingCode();
-    const token=(await pairCode(host,universal)).json.token;
-    for (let i=1;i<=12;i++) {
-      const run=await phoneCall(host.port,'/super-agent/goals',{method:'POST',body:{},
-        headers:{authorization:`Bearer ${token}`}});
-      assert.notEqual(run.status,429,`本地第 ${i} 次 start 绝不限流`);
-      assert.equal(run.status,400,'本地无 DSH runner，无效体照常 400');
-    }
-    assert.doesNotMatch(host.text(),/请求过于频繁/,'本地形态无限流文案');
-    assert.doesNotMatch(host.text(),/配对成功|配对失败/,'本地形态 /pair 无新增审计行（G-15 只在多用户形态）');
-  } finally {cleanup();}
-});
-
-// ---- 验收 #8：任务信封输出契约 normalizeTaskRun（G-7）-------------------------------------------
-
-test('验收#8 G-7：normalizeTaskRun 合法 {summary,next} 原样；缺任一/空串/超长/多键/非字符串/数组 → blocked 终态 result:null error 含「输出校验失败」；result:null 透传；start 与 status 两路径都执行',async t=>{
-  const {dir,cleanup}=tempDir('along-adm-taskrun-');
-  const envelopes=new Map();
-  const runner=await stubServer(t,record=>{
-    const id=record.method==='POST'&&record.path==='/run'
-      ?record.body?.requestId
-      :decodeURIComponent(record.path.replace(/^\/run\//,''));
-    const run=envelopes.get(id);
-    return run?{status:200,body:{run}}:{status:404,body:{error:'无此运行'}};
-  });
-  try {
-    writeUsers(dir,[{userId:USER_A,label:'A'},{userId:USER_B,label:'B'}]);
-    const host=await spawnHost(t,{dir,env:{
-      ALONG_DSH_RUNNER_URL:runner.url,
-      ALONG_RUNNER_TOKEN_FILE:writeSecret(dir,'runner-token'),
-    }});
-    await waitFor(()=>host.text().includes('证书指纹'),'启动横幅');
-    const tokenA=(await pairCode(host,issueCodeViaCli(dir,USER_A).stdout.trim())).json.token;
-    const tokenB=(await pairCode(host,issueCodeViaCli(dir,USER_B).stdout.trim())).json.token;
-    const post=(token,path,body)=>phoneCall(host.port,path,{method:'POST',body,headers:{authorization:`Bearer ${token}`}});
-    const taskBody=(token,requestId)=>post(token,'/super-agent/tasks',
-      {runtime:DSH_RUNTIME,requestId,task:{title:'演示任务'},goal:{domain:'custom'},context:{}});
-    const statusBody=(token,requestId)=>post(token,'/super-agent/tasks/status',{requestId});
-
-    // 合法 {summary,next}：start 路径原样透传
-    envelopes.set('adm-task-ok',taskRun('adm-task-ok',{summary:'已完成演示摘要',next:'查看演示结果'}));
-    const ok=await taskBody(tokenA,'adm-task-ok');
-    assert.equal(ok.status,200);
-    assert.equal(ok.json.run.status,'done');
-    assert.deepEqual(ok.json.run.result,{summary:'已完成演示摘要',next:'查看演示结果'},'合法输出原样');
-    assert.equal('error' in ok.json.run,false,'合法输出无 error');
-
-    // 非法输出：一律 blocked 终态 + result:null + error 含「输出校验失败」（不 5xx、不原样入站）
-    const invalid=[
-      ['缺 next',{summary:'有摘要'}],
-      ['缺 summary',{next:'有下一步'}],
-      ['空串',{summary:'   ',next:'n'}],
-      ['summary 超长',{summary:'超'.repeat(301),next:'n'}],
-      ['next 超长',{summary:'s',next:'长'.repeat(301)}],
-      ['多键',{summary:'s',next:'n',extra:'任意其他键即拒绝'}],
-      ['非字符串',{summary:42,next:'n'}],
-      ['数组 result',['摘要','下一步']],
-    ];
-    for (const [label,result] of invalid) {
-      const id=`adm-task-bad-${invalid.findIndex(item=>item[0]===label)}`;
-      envelopes.set(id,taskRun(id,result));
-      const reply=await taskBody(tokenA,id);
-      assert.equal(reply.status,200,`${label}：落终态而不是 5xx`);
-      const run=reply.json.run;
-      assert.equal(run.status,'blocked',`${label} → blocked 终态`);
-      assert.equal(run.statusLabel,'输出需要重试',`${label} → statusLabel`);
-      assert.equal(run.result,null,`${label} → result:null（任意形状 JSON 不入运行信封）`);
-      assert.match(run.error,/输出校验失败/,`${label} → error 含「输出校验失败」`);
-    }
-
-    // result:null 中间态透传（working）
-    envelopes.set('adm-task-working',taskRun('adm-task-working',null,'working'));
-    const working=await taskBody(tokenB,'adm-task-working');
-    assert.equal(working.json.run.status,'working','result:null 中间态原样透传');
-    assert.equal(working.json.run.result,null);
-
-    // status 路径同样强制执行：非法 → blocked；合法 → 原样
-    envelopes.set('adm-task-status-bad',taskRun('adm-task-status-bad',{summary:'只有摘要'}));
-    const badStatus=await statusBody(tokenB,'adm-task-status-bad');
-    assert.equal(badStatus.json.status,'blocked','status 路径的非法输出 → blocked');
-    assert.equal(badStatus.json.result,null);
-    assert.match(badStatus.json.error,/输出校验失败/);
-    envelopes.set('adm-task-status-ok',taskRun('adm-task-status-ok',{summary:'状态摘要',next:'状态下一步'}));
-    const okStatus=await statusBody(tokenB,'adm-task-status-ok');
-    assert.equal(okStatus.json.status,'done','status 路径的合法输出原样');
-    assert.deepEqual(okStatus.json.result,{summary:'状态摘要',next:'状态下一步'});
-  } finally {cleanup();}
-});
-
-// ---- 验收 #9：tasks 路径 context 全域清洗（G-20）------------------------------------------------
-
-test('验收#9 G-20（云端 runner 路径）：finance/custom/health/无合法域的 context 在上游收到前完成清洗',async t=>{
-  const {dir,cleanup}=tempDir('along-adm-context-');
-  const runner=await stubServer(t,record=>({status:200,body:{run:taskRun(record.body?.requestId??'stub',{summary:'s',next:'n'})}}));
-  try {
-    writeUsers(dir,[{userId:USER_C,label:'C'},{userId:USER_D,label:'D'},{userId:USER_E,label:'E'}]);
-    const host=await spawnHost(t,{dir,env:{
-      ALONG_DSH_RUNNER_URL:runner.url,
-      ALONG_RUNNER_TOKEN_FILE:writeSecret(dir,'runner-token'),
-    }});
-    await waitFor(()=>host.text().includes('证书指纹'),'启动横幅');
-    const tokenC=(await pairCode(host,issueCodeViaCli(dir,USER_C).stdout.trim())).json.token;
-    const tokenD=(await pairCode(host,issueCodeViaCli(dir,USER_D).stdout.trim())).json.token;
-    const tokenE=(await pairCode(host,issueCodeViaCli(dir,USER_E).stdout.trim())).json.token;
-    const post=(token,requestId,goal,context)=>phoneCall(host.port,'/super-agent/tasks',
-      {method:'POST',body:{runtime:DSH_RUNTIME,requestId,task:{title:'演示任务'},goal,context},
-        headers:{authorization:`Bearer ${token}`}});
-    const sent=requestId=>runner.requests.find(record=>
-      record.method==='POST'&&record.path==='/run'&&record.body?.requestId===requestId);
-
-    // finance：{saved:123,junk:…} → 上游仅收到 {saved:123,source:'演示数据'}
-    const finance=await post(tokenC,'adm-ctx-finance',{domain:'finance'},{saved:123,junk:'原始明细',nested:{secret:1}});
-    assert.equal(finance.status,200);
-    const sentFinance=sent('adm-ctx-finance');
-    assert.ok(sentFinance,'runner 收到一次 /run');
-    assert.deepEqual(sentFinance.body.input.context,{saved:123,source:'演示数据'},'finance 只留 saved+演示数据来源');
-    assert.equal(sentFinance.raw.includes('原始明细'),false,'junk 不出站到模型');
-    assert.equal(sentFinance.raw.includes('secret'),false);
-
-    // custom：任意值 → {source:'暂无连接'}
-    await post(tokenD,'adm-ctx-custom',{domain:'custom'},{raw:'原始',saved:1});
-    assert.deepEqual(sent('adm-ctx-custom').body.input.context,{source:'暂无连接'},'custom → {source:暂无连接}');
-
-    // health：与 agentHealthSnapshot 一致（tasks 无 planning）
-    const sample={selectedTypes:['workout','sleep'],workoutMinutes:210,capturedAt:'2026-11-21T08:00:00.000Z',source:'watch'};
-    await post(tokenE,'adm-ctx-health',{domain:'health'},sample);
-    assert.deepEqual(sent('adm-ctx-health').body.input.context,agentHealthSnapshot(sample),
-      'health 域与 agentHealthSnapshot 逐键一致');
-
-    // 无合法域 → {}
-    await post(tokenD,'adm-ctx-bogus',{domain:'bogus'},{saved:1,junk:'原始'});
-    assert.deepEqual(sent('adm-ctx-bogus').body.input.context,{},'无合法域 → {}');
-  } finally {cleanup();}
-});
-
-test('验收#9 G-20（Mac bridge 路径）：本地形态（无 ALONG_DSH_RUNNER_URL）的 tasks 同样收到清洗后 context',async t=>{
-  const {dir,cleanup}=tempDir('along-adm-bridge-');
-  const along=await stubServer(t,()=>({status:200,body:{ok:true}}));
-  try {
-    const host=await spawnHost(t,{dir,env:{ALONG_SUPERAGENT_URL:along.url}});
-    await waitFor(()=>host.pairingCode(),'启动横幅出现通用码');
-    const token=(await pairCode(host,host.pairingCode())).json.token;
-    const reply=await phoneCall(host.port,'/super-agent/tasks',{method:'POST',
-      body:{runtime:DSH_RUNTIME,requestId:'adm-bridge-ctx',task:{title:'演示任务'},goal:{domain:'finance'},
-        context:{saved:123,junk:'机密原始明细'}},
-      headers:{authorization:`Bearer ${token}`}});
-    assert.equal(reply.status,200);
-    const sent=along.requests.find(record=>record.method==='POST'&&record.path==='/along-source/api/tasks');
-    assert.ok(sent,'Along Agent 桥收到一次 /along-source/api/tasks');
-    assert.deepEqual(sent.body.context,{saved:123,source:'演示数据'},'Mac bridge 路径同样收到清洗后 context');
-    assert.equal(sent.raw.includes('机密原始明细'),false,'原始 context 不出站');
-  } finally {cleanup();}
-});
-
-test('验收#9 G-20（Kimi 分支）：清洗发生在分流之前——Kimi 提示词与 kimi-runs.json 落盘都不含原始 context',async t=>{
-  const {dir,cleanup}=tempDir('along-adm-kimi-');
-  const kimi=await stubServer(t,record=>{
-    if (record.path==='/api/v1/meta') return {status:200,body:{code:0,data:{server_version:'stub',features:[{name:'swarm',state:'Active'}]}}};
-    if (record.path==='/api/v1/auth') return {status:200,body:{code:0,data:{models_ready:true}}};
-    if (record.path==='/api/v1/oauth/userinfo') return {status:200,body:{code:0,data:{kind:'ok',userInfo:{userLevelName:'Team'}}}};
-    if (record.path==='/api/v1/sessions') return {status:200,body:{code:0,data:{id:'stub-session'}}};
-    if (record.path==='/api/v1/sessions/stub-session/profile') return {status:200,body:{code:0,data:{}}};
-    if (record.path==='/api/v1/sessions/stub-session/prompts') return {status:200,body:{code:0,data:{}}};
-    if (record.path==='/api/v1/sessions/stub-session') return {status:200,body:{code:0,data:{busy:false,last_turn_reason:'completed',pending_interaction:null,updated_at:'2026-11-21T08:00:00.000Z'}}};
-    if (record.path==='/api/v1/sessions/stub-session/messages') return {status:200,body:{code:0,data:{items:[]}}};
-    if (record.path==='/api/v1/sessions/stub-session/children') return {status:200,body:{code:0,data:{items:[]}}};
-    if (record.path.startsWith('/api/v1/sessions/stub-session/transcript')) return {status:200,body:{code:0,data:{items:[]}}};
-    return {status:200,body:{code:0,data:{}}};
-  });
-  try {
-    writeUsers(dir,[{userId:USER_F,label:'F'}]);
-    const host=await spawnHost(t,{dir,env:{
-      ALONG_KIMI_CODE_URL:kimi.url,
-      ALONG_KIMI_CODE_TOKEN:'kimi-stub-token',
-    }});
-    await waitFor(()=>host.text().includes('证书指纹'),'启动横幅');
-    const token=(await pairCode(host,issueCodeViaCli(dir,USER_F).stdout.trim())).json.token;
-    const reply=await phoneCall(host.port,'/super-agent/tasks',{method:'POST',
-      body:{runtime:KIMI_RUNTIME,requestId:'adm-kimi-ctx',task:{title:'演示任务'},goal:{domain:'finance'},
-        context:{saved:123,junk:'机密原始明细'}},
-      headers:{authorization:`Bearer ${token}`}});
-    assert.equal(reply.status,200);
-    assert.equal(reply.json.run.runtime,KIMI_RUNTIME,'Kimi 分支正常返回');
-    assert.equal('result' in reply.json.run,false,'Kimi 任务信封本就无 result 字段');
-
-    // 提示词（分流前的同一份 dshInput）：含清洗后的 context，不含原始明细
-    const prompt=kimi.requests.find(record=>record.path==='/api/v1/sessions/stub-session/prompts');
-    assert.ok(prompt,'Kimi 收到一次 prompts 提交');
-    const promptText=prompt.body?.content?.[0]?.text??'';
-    assert.equal(promptText.includes('机密原始明细'),false,'Kimi 提示词不含原始明细');
-    assert.match(promptText,/"saved":123/,'Kimi 提示词含清洗后 context');
-
-    // kimi-runs.json 落盘的 entry.input 同样是清洗后的 context
-    const runs=JSON.parse(readFileSync(join(dir,'kimi-runs.json'),'utf8'));
-    const entry=runs[`${USER_F}:adm-kimi-ctx`];
-    assert.ok(entry,'运行记录按 userId:requestId 落盘');
-    assert.deepEqual(entry.input.context,{saved:123,source:'演示数据'},'kimi-runs.json 落盘清洗后 context');
-    assert.equal(readFileSync(join(dir,'kimi-runs.json'),'utf8').includes('机密原始明细'),false,'原始 context 不落盘');
-  } finally {cleanup();}
-});
-
-// ---- 验收 #10：连接级防护（G-3，真实进程行为级）-------------------------------------------------
 
 test('验收#10 G-3：同 IP 第 25 个并发 TCP 连接被销毁、前 24 个可用、close 后计数递减；源码断言 maxConnections=64/headersTimeout=15_000/requestTimeout=60_000',async t=>{
   // 源码切片断言（三个常数内置，两种形态一致）

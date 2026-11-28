@@ -92,7 +92,7 @@ PROBE_URL="${ALONG_DEPLOY_PROBE_URL:-http://127.0.0.1:3083/}"
 # 注意用的是 ${VAR-default} 而不是 ${VAR:-default}：**显式设成空串**表示"不核对这一类"
 #（隔离栈没有生产那样的卷与凭证），只有**没有设**才取默认值。
 EXPECT_BINDS="${ALONG_DEPLOY_EXPECT_BINDS-host:/data=data/host superagent:/var/lib/dsh=data/superagent/dsh superagent:/var/lib/along=data/superagent/along superagent:/var/lib/memory=data/superagent/memory}"
-EXPECT_SECRETS="${ALONG_DEPLOY_EXPECT_SECRETS-runner-token=secrets/runner-token memory-env=secrets/memory-env bridge-token=data/superagent/along/data/bridge-token}"
+EXPECT_SECRETS="${ALONG_DEPLOY_EXPECT_SECRETS-memory-env=secrets/memory-env bridge-token=data/superagent/along/data/bridge-token}"
 EXPECT_CONTEXTS="${ALONG_DEPLOY_EXPECT_CONTEXTS-host=along}"
 EXPECT_ADDCTX="${ALONG_DEPLOY_EXPECT_ADDCTX-superagent:along=along-superagent}"
 # 切换前核对镜像产物与源码是否一致（默认开；关掉就只剩 mtime 隔离这一道防线）。

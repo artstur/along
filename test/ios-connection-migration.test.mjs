@@ -157,21 +157,23 @@ func probe(_ input: [String: Any], privateNotificationRequest: Bool = false, pri
 let fingerprint = "${'A'.repeat(64)}"
 let token = "${'b'.repeat(64)}"
 let cases: [(String, String, Bool)] = [
-    ("https://192.168.1.2:4176", "/goal/event", false),
+    ("https://192.168.1.2:4176", "/sync", false),
     ("https://10.0.0.2:4176", "/pair", false),
     ("https://172.16.0.2:4176", "/events", false),
     ("https://macbook.Local:4176", "/pair", false),
     ("https://foo.localhost:4176", "/pair", false),
     ("https://home.arpa:4176", "/pair", false),
     ("https://mac.home.arpa:4176", "/pair", false),
-    ("https://along.example.com:4176", "/goal/event", true),
+    ("https://along.example.com:4176", "/sync", true),
     ("https://along.example.com:4176", "/connection/verify", false),
-    ("http://along.example.com:4176", "/goal/event", false),
-    ("https://user:pass@along.example.com:4176", "/goal/event", false),
-    ("https://along.example.com/pair", "/goal/event", false),
-    ("https://172.32.0.1:4176", "/goal/event", true),
-    ("https://8.8.8.8:4176", "/goal/event", true),
-    ("https://along..example.com:4176", "/goal/event", false),
+    ("https://along.example.com:4176", "/goal/event", false),
+    ("https://along.example.com:4176", "/super-agent/goals", false),
+    ("http://along.example.com:4176", "/sync", false),
+    ("https://user:pass@along.example.com:4176", "/sync", false),
+    ("https://along.example.com/pair", "/sync", false),
+    ("https://172.32.0.1:4176", "/sync", true),
+    ("https://8.8.8.8:4176", "/sync", true),
+    ("https://along..example.com:4176", "/sync", false),
     ("https://along.example.com:4176", "/not/whitelisted", false),
     ("https://along.example.com:4176", "/notifications/device", false),
     ("https://along.example.com:4176", "/workspace-handoff/status", false),
@@ -186,8 +188,8 @@ print(probe(["baseURL": "https://along.example.com:4176", "fingerprint": fingerp
 `);
     const output=execFileSync('swift',[file],{encoding:'utf8'});
     assert.doesNotMatch(output,/FAIL/,'请求守卫结果与预期不符');
-    assert.match(output,/^ok https:\/\/along\.example\.com:4176 \/goal\/event$/m,'域名要走通 agentRequest 守卫');
-    assert.match(output,/^ok https:\/\/192\.168\.1\.2:4176 \/goal\/event$/m,'原生应拒绝旧局域网连接');
+    assert.match(output,/^ok https:\/\/along\.example\.com:4176 \/sync$/m,'域名要走通 agentRequest 守卫');
+    assert.match(output,/^ok https:\/\/192\.168\.1\.2:4176 \/sync$/m,'原生应拒绝旧局域网连接');
     assert.match(output,/^ok https:\/\/along\.example\.com:4176 \/notifications\/device$/m,'私有端点仍要求对应开关');
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
@@ -282,17 +284,17 @@ let good = "${'A'.repeat(64)}"
 let tok = "${'b'.repeat(64)}"
 // (baseURL, path, fingerprint, token, expected)
 let cases: [(String, String, String, String, Bool)] = [
-    ("https://along.example.com", "/goal/event", good, tok, true),   // 无端口域名走通文档验收例
+    ("https://along.example.com", "/sync", good, tok, true),   // 无端口域名走通文档验收例
     ("https://along.example.com", "/pair", good, tok, true),         // 多用户配对复用 /pair，域名下必须可达
-    ("https://192.168.1.2", "/goal/event", good, tok, false),
+    ("https://192.168.1.2", "/sync", good, tok, false),
     // 云端证书由系统信任评估。入口无视旧版页面传来的叶指纹。
-    ("https://along.example.com:4176", "/goal/event", String(repeating:"F",count:63), tok, true),
-    ("https://192.168.1.2:4176", "/goal/event", String(repeating:"F",count:63), tok, false),
+    ("https://along.example.com:4176", "/sync", String(repeating:"F",count:63), tok, true),
+    ("https://192.168.1.2:4176", "/sync", String(repeating:"F",count:63), tok, false),
     // token 的 64hex 校验在连接存储时（clean()，:458-459）；agentRequest 入口守卫从不校验 token，
     // 只在 :977 读取后放进 Bearer 头——这是 M6 之前就有的行为（已对 HEAD 核实），文档 §3.4「指纹与
     // token 仍须 64hex」的行号引用容易误读成入口也校验 token，此处按真实既有语义断言。
-    ("https://along.example.com:4176", "/goal/event", good, String(repeating:"f",count:63), true),
-    ("https://along.example.com:4176/", "/goal/event", good, tok, false), // path "/" 在入口守卫拒绝
+    ("https://along.example.com:4176", "/sync", good, String(repeating:"f",count:63), true),
+    ("https://along.example.com:4176/", "/sync", good, tok, false), // path "/" 在入口守卫拒绝
     ("https://8.8.8.8", "/pair", "", "", true),
     ("https://8.8.8.8", "/connection/verify", "", tok, false),
     ("https://8.8.8.8", "/sync", "", tok, true),
@@ -308,7 +310,7 @@ for (baseURL, path, fp, tk, expected) in cases {
 `);
     const output=execFileSync('swift',[file],{encoding:'utf8'});
     assert.doesNotMatch(output,/FAIL/,'agentRequest 入口守卫结果与文档预期不符');
-    assert.match(output,/^ok https:\/\/along\.example\.com \/goal\/event$/m,'无端口域名要走通入口守卫');
+    assert.match(output,/^ok https:\/\/along\.example\.com \/sync$/m,'无端口域名要走通入口守卫');
     assert.match(output,/^ok https:\/\/along\.example\.com \/pair$/m,'配对端点在域名下仍可达');
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
@@ -338,7 +340,7 @@ test('native rebuild linkage: bundled page cache marker and bundle version both 
   assert.doesNotMatch(pbxproj,/CURRENT_PROJECT_VERSION/,'pbxproj 不得出现 CURRENT_PROJECT_VERSION 覆盖 Info.plist 的 CFBundleVersion');
 });
 
-test('Keychain connection preserves the cloud DSH hint and ignores unknown runtime values',{skip:!hasSwift},()=>{
+test('Keychain drops obsolete runtime hints',{skip:!hasSwift},()=>{
   const output=compileStore(`
 let connection = ["baseURL": "https://along.example.com",
                   "fingerprint": String(repeating: "A", count: 64),
@@ -349,7 +351,7 @@ var unknown = connection
 unknown["runtime"] = "other-runtime"
 print(AlongConnectionStore.save(unknown)?["runtime"] ?? "missing")
 `);
-  assert.equal(output.trim(),'dsh-superagent\nmissing');
+  assert.equal(output.trim(),'missing\nmissing');
 });
 
 test('ordinary endpoint whitelist includes pairing, sync, notifications and device sources',()=>{
@@ -364,8 +366,8 @@ test('ordinary endpoint whitelist includes pairing, sync, notifications and devi
     .map(m=>m[1].split(',').map(s=>s.trim().replaceAll('"','')));
   assert.equal(groups.length,3);
   assert.deepEqual(groups[0],
-    ['/pair','/connection/status','/goal/event','/super-agent/tasks','/super-agent/tasks/status','/super-agent/daily-delegation','/super-agent/goals','/super-agent/goals/status','/events','/sync','/sync/ack'],
-    '主路径 11 条（/pair 是配对的唯一入口）');
+    ['/pair','/connection/status','/events','/sync','/sync/ack'],
+    '主路径 5 条（/pair 是配对的唯一入口）');
   assert.deepEqual(groups[1],['/notifications/device','/notifications/scheduled'],'通知端点零新增');
   assert.deepEqual(groups[2],['/sources/okx','/sources/device'],'设备来源端点零新增');
 });

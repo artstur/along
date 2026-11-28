@@ -9,9 +9,7 @@ import {mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, chmodSync
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {KimiCodeAgent} from '../host/kimi-code-agent.mjs';
 import {taskNotifications} from '../host/task-notifications.mjs';
-import {registerDailyGrant} from '../host/daily-delegation.mjs';
 
 // 每用户隔离（docs/cloud-deploy-multi-user.md §4 M2，验收 #2）：
 // - 每请求身份：/sync、/events 回环身份头等于请求者自己的绑定（A、B 各自解析，不共享单例）；
@@ -27,53 +25,6 @@ const PAIR_CODE_FILE=fileURLToPath(new URL('../host/pair-code.mjs',import.meta.u
 const sha256hex=value=>createHash('sha256').update(value).digest('hex');
 
 // ---- 单元切片：Kimi 运行键与通知登记 --------------------------------------------------------------------------------
-
-const layout={
-  version:1,title:'日语阅读 60 天',badge:'试运行',summary:'每天用碎片时间阅读。',
-  modules:[{kind:'summary',id:'plan',title:'方案',content:'以读为主。'}],
-  tasks:[{id:'read-10',when:'今天',title:'阅读 10 分钟',detail:'选一段入门材料。',state:'planned'}],questions:[],
-};
-const goalResult={reply:'已拆成一个可持续的 60 天方案。',proposal:{active:true,title:'60 天学会基础日语',target:120,task:'今天阅读 10 分钟',reason:'符合每天 30 分钟的限制'},layout};
-const goalInput={goal:{domain:'health',title:'运动',target:120},snapshot:{},message:'做一个计划',history:[]};
-
-function json(data) { return new Response(JSON.stringify({code:0,msg:'success',data,request_id:'test'}),{status:200,headers:{'content-type':'application/json'}}); }
-function kimiFetch(output) {
-  let created=0;
-  return async(url,options={})=>{
-    const path=new URL(url).pathname;
-    if (path==='/api/v1/meta') return json({server_version:'2.5.0',features:[{name:'swarm',state:'Active'}]});
-    if (path==='/api/v1/auth') return json({models_ready:true});
-    if (path==='/api/v1/oauth/userinfo') return json({kind:'ok',userInfo:{userLevelName:'Pro'}});
-    if (path==='/api/v1/sessions'&&options.method==='POST') return json({id:`session-${++created}`});
-    const match=path.match(/^\/api\/v1\/sessions\/([^/]+)(\/.*)?$/);
-    if (match) {
-      const id=decodeURIComponent(match[1]),rest=match[2]||'';
-      if (rest==='/profile'||rest==='/prompts') return json({accepted:true});
-      if (rest==='') return json({id,busy:false,last_turn_reason:'completed',pending_interaction:'none',updated_at:'2026-11-05T08:00:00Z'});
-      if (rest==='/messages') return json({items:[{role:'assistant',content:[{type:'text',text:output}]}]});
-      if (rest==='/children') return json({items:[]});
-      if (rest==='/transcript') return json({items:[]});
-    }
-    throw Error(`unexpected ${path}`);
-  };
-}
-
-test('Kimi 运行键带 userId 前缀：B 查 A 的 requestId 报「运行记录不存在」，回执 requestId 仍是手机自己的编号',async()=>{
-  const dir=mkdtempSync(join(tmpdir(),'along-iso-kimi-'));
-  const statePath=join(dir,'kimi-runs.json');
-  try {
-    const agent=new KimiCodeAgent({token:'t',statePath,workspace:'/along',fetchImpl:kimiFetch(JSON.stringify(goalResult))});
-    await agent.startGoal({...goalInput,requestId:'req-iso'},USER_A);
-    const saved=JSON.parse(readFileSync(statePath,'utf8'));
-    assert.deepEqual(Object.keys(saved),[`${USER_A}:req-iso`],'运行记录按 userId:requestId 分键，不共享全局键');
-    assert.equal(saved[`${USER_A}:req-iso`].sessionId,'session-1');
-    const run=await agent.goalStatus(USER_A,'req-iso');
-    assert.equal(run.requestId,'req-iso','回执 requestId 仍是手机自己的编号，不带前缀');
-    await assert.rejects(()=>agent.goalStatus(USER_B,'req-iso'),/运行记录不存在/,'B 查 A 的 requestId 无记录');
-    await assert.rejects(()=>agent.taskStatus(USER_A,'req-iso'),/运行记录不存在/,'goal 与 task 的键也分开');
-    await assert.rejects(()=>agent.goalStatus(undefined,'req-iso'),/缺少用户身份/,'缺用户身份直接拒绝，不落到无前缀键');
-  } finally { rmSync(dir,{recursive:true,force:true}); }
-});
 
 test('通知登记按用户分文件互不覆盖；别人的事件记录推不到本机设备',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'along-iso-notes-'));
@@ -102,12 +53,6 @@ test('通知登记按用户分文件互不覆盖；别人的事件记录推不�
     await a.dispatch();
     assert.deepEqual(sent,[],'别人的事件记录不会成为 A 设备的推送');
   } finally { rmSync(dir,{recursive:true,force:true}); }
-});
-
-test('Kimi 运行记录接到 host 状态目录（跟随 ALONG_AGENT_STATE_DIR）',()=>{
-  const source=readFileSync(new URL('../host/agent-host.mjs',import.meta.url),'utf8');
-  assert.match(source,/statePath:join\(dir,'kimi-runs\.json'\)/,'kimi-runs.json 不再固定在 ~/.along/agent-host');
-  assert.doesNotMatch(source,/identity\s*=\s*null/,'模块级 identity 单例已移除');
 });
 
 // ---- 真实进程：HTTPS 全链路（两个用户各自配对后的隔离表现）---------------------------------------------------------
@@ -214,44 +159,15 @@ function issueCodeViaCli(dir,userId) {
 }
 
 // /goal/event 的最小健康输入：before 0 → after 20（目标 100）触发 replan，remaining=80。
-const goalEventInput=()=>({goal:{domain:'health',title:'本周运动目标',target:100},
-  before:{selectedTypes:['workout'],workoutMinutes:0},after:{selectedTypes:['workout'],workoutMinutes:20}});
-
-test('多用户隔离全链路：回环身份头、通知分文件、每日委托索引、/goal/event 各自锁',async t=>{
+test('多用户隔离全链路：回环身份头与通知分文件',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'along-multi-user-iso-'));
-  // 测试桩 codex：用开始/释放屏障确认请求确实在途，不靠 CPU 时序碰并发窗口。
-  writeFileSync(join(dir,'codex-stub.mjs'),`#!/usr/bin/env node
-import {writeFileSync, existsSync} from 'node:fs';
-import {dirname, join} from 'node:path';
-import {fileURLToPath} from 'node:url';
-const root=dirname(fileURLToPath(import.meta.url));
-let output=null;
-const argv=process.argv.slice(2);
-for (let i=0;i<argv.length;i++) if (argv[i]==='--output-last-message') output=argv[i+1];
-let raw='';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data',chunk=>raw+=chunk);
-process.stdin.on('end',()=>{
-  const remaining=Number(/"remaining":(\\d+)/.exec(raw)?.[1]??0);
-  writeFileSync(join(root,'codex-started-'+process.pid),'started');
-  const deadline=Date.now()+20_000;
-  const timer=setInterval(()=>{
-    if (!existsSync(join(root,'codex-release-'+process.pid)) && Date.now()<deadline) return;
-    clearInterval(timer);
-    writeFileSync(output,JSON.stringify({task:'按当前节奏继续',reason:'测试桩建议',remaining}));
-  },20);
-});
-`,{mode:0o600});
-  chmodSync(join(dir,'codex-stub.mjs'),0o700);
   writeFileSync(join(dir,'users.json'),JSON.stringify([{userId:USER_A,label:'A'},{userId:USER_B,label:'B'}]),{mode:0o600});
   writeFileSync(join(dir,'bridge-token'),BRIDGE_TOKEN,{mode:0o600});
   const agent=await stubAlongAgent();
   const host=await spawnHost(t,{dir,agentPort:agent.port});
   // 统一收尾：先停 host（回环连接排空），再关桩 Along Agent、删临时目录；
   // 少关任何一个监听都会让 node --test 进程挂着不退出。
-  const started=()=>readdirSync(dir).filter(name=>/^codex-started-\d+$/.test(name));
-  const release=()=>{for(const name of started())writeFileSync(join(dir,name.replace('started','release')),'release');};
-  t.after(async()=>{ release(); await host.stop(); await agent.close(); rmSync(dir,{recursive:true,force:true}); });
+  t.after(async()=>{await host.stop();await agent.close();rmSync(dir,{recursive:true,force:true});});
   const call=(token,path,body)=>phoneCall(host.port,path,{method:'POST',headers:{authorization:`Bearer ${token}`},body});
 
   // CLI 发码 → 两人各自配对，两个 token 同时有效。
@@ -291,29 +207,4 @@ process.stdin.on('end',()=>{
   const stored=user=>JSON.parse(readFileSync(join(dir,`notification-device.${user}.json`),'utf8'));
   assert.equal(stored(USER_A).token,'ab'.repeat(32));
   assert.equal(stored(USER_B).token,'cd'.repeat(32),'B 的登记写在自己的文件里');
-
-  // 每日委托索引：键含请求绑定自己的 pair 哈希——A 查不到 B 的委托授权。
-  const pairings=JSON.parse(readFileSync(join(dir,'pairings.json'),'utf8'));
-  const hashB=pairings.find(item=>item.user_id===USER_B).hash;
-  registerDailyGrant(dir,hashB,'daily-anchor',{goalKey:'health',id:'delegation',topics:['sleep'],requestId:'req-daily',ticketId:'ticket-1'});
-  assert.deepEqual((await call(tokenA,'/super-agent/daily-delegation',{goalKey:'health',anchors:['daily-anchor']})).json,{grant:null},
-    'A 的绑定查不到 B 的每日委托索引');
-  assert.equal((await call(tokenB,'/super-agent/daily-delegation',{goalKey:'health',anchors:['daily-anchor']})).json.grant.id,'delegation');
-
-  // /goal/event 每用户一把锁：A、B 并发都推进；同一用户并发第二条 429。
-  const a1=call(tokenA,'/goal/event',goalEventInput());
-  await waitFor(()=>started().length===1,'A 的第一条请求实际进入执行');
-  const b1=call(tokenB,'/goal/event',goalEventInput());
-  const a2=call(tokenA,'/goal/event',goalEventInput());
-  const a2r=await a2;
-  assert.equal(a2r.status,429,'同一用户并发第二条 429');
-  assert.match(a2r.json.error,/正在处理/);
-  await waitFor(()=>started().length===2,'A 尚未完成时，B 能独立进入执行');
-  release();
-  const [b1r,a1r]=await Promise.all([b1,a1]);
-  assert.equal(b1r.status,200,'B 不被 A 的在途请求阻塞');
-  assert.equal(b1r.json.suggestion.remaining,80);
-  assert.equal(a1r.status,200,'A 的第一条请求正常完成');
-  assert.equal(a1r.json.suggestion.remaining,80);
-  assert.equal(a1r.json.decision,'replan');
 });

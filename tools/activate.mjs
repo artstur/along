@@ -282,7 +282,7 @@ try {const s=store.settings();store.saveSettings({...s,sources:{...s.sources,alo
     },dsh,'Along Bridge',controller.signal);
     console.log('DSH 已就绪：http://127.0.0.1:3082\n启动手机连接服务，退出请按 Ctrl+C。');
     const host=processes.start(process.execPath,[join(root,'host/agent-host.mjs')],{
-      cwd:root,env:{...env,ALONG_EVENT_INGEST:'on',ALONG_AGENT_STATE_DIR:join(base,'host'),
+      cwd:root,env:{...env,ALONG_AGENT_STATE_DIR:join(base,'host'),
         ALONG_BRIDGE_TOKEN_FILE:paths.bridge,ALONG_SUPERAGENT_URL:'http://127.0.0.1:3082',ALONG_AGENT_PORT:'4176',ALONG_AGENT_HOST:lanHost},
       stdio:['ignore','inherit','inherit'],
     });

@@ -58,7 +58,7 @@ test('public IPv4 Compose ingress validates the IP SAN, renews and rolls back wi
     const command=(args,label)=>assertOK(compose(args),label??args.join(' '));
     const realDocker=execFileSync('which',['docker'],{encoding:'utf8'}).trim();
     const caDir=join(base,'ca'), caFile=join(caDir,'ca.crt');
-    const runner=join(base,'runner-token'), bridge=join(base,'bridge-token'), model=join(base,'model-credentials');
+    const bridge=join(base,'bridge-token'), model=join(base,'model-credentials');
     const marker=join(base,'reload-fault');
     environment.ALONG_EDGE_CA_FILE=caFile;
 
@@ -89,7 +89,7 @@ test('public IPv4 Compose ingress validates the IP SAN, renews and rolls back wi
     const fp1=deployLeaf(first);
     writeFileSync(join(edge,'webroot/.well-known/acme-challenge/probe'),'along-ip-http01');
     writeFileSync(join(host,'users.json'),JSON.stringify(USERS.map(userId=>({userId}))),{mode:0o600});
-    for (const file of [runner,bridge]) writeFileSync(file,randomBytes(32).toString('hex'),{mode:0o600});
+    writeFileSync(bridge,randomBytes(32).toString('hex'),{mode:0o600});
     writeFileSync(model,'sk-synthetic-public-ip-test',{mode:0o600});
     writeFileSync(overlay,`services:
   host:
@@ -98,7 +98,7 @@ test('public IPv4 Compose ingress validates the IP SAN, renews and rolls back wi
     build:
       tags: !override ["${project}:host"]
     volumes: ["${host}:/data"]
-    secrets: !override [runner-token, bridge-token]
+    secrets: !override [bridge-token]
   netns:
     container_name: ${project}-netns
   superagent:
@@ -108,7 +108,6 @@ test('public IPv4 Compose ingress validates the IP SAN, renews and rolls back wi
   edge:
     ports: !override ["127.0.0.1::80", "127.0.0.1::443"]
 secrets:
-  runner-token: {file: "${runner}"}
   bridge-token: {file: "${bridge}"}
   model-credentials: {file: "${model}"}
 `);

@@ -1,19 +1,7 @@
 # Along 云端 Super Agent 长驻镜像（docs/cloud-deploy-multi-user.md §3.5 Tier 2，验证项 V-1）。
 #
-# 与 Dockerfile.agent 的分工：agent 镜像跑一次性 headless runner（Tier 1 的目标聊天链路，
-# 每调用拉起一个 dsh 进程）；本镜像跑**长驻** DSH profile，承载新链路数据面
-# （/along-source/api/*、along.sqlite、投递泵）。两者共用同一个 @deepseek-ai/dsh 版本 pin，
-# 但互不替代：Tier 2 打开后 Host 的旧 DSH 分支返回 409「已切换新链路」，runner 仍在
-# compose 里待命，可作为显式回退目标（§6.4 回退步骤）。
-#
-# dsh 版本 pin 在 deploy/agent-dsh/package.json，传递依赖由同目录 package-lock.json 固定；
-# compose 的 ALONG_DSH_VERSION 只是记录用。升级 = 在 deploy/agent-dsh/ 内
-# `npm install --package-lock-only --ignore-scripts` 重新生成锁文件并同步版本
-#（docs/cloud-security-hardening.md §3.3-(3)、§6 步骤 6）。本镜像与 Dockerfile.agent
-# 装的是同一个锁文件，所以两个服务的 dsh 版本不会分叉。
-#
-# FROM 按 digest pin（G-8）；与 Dockerfile.agent 同一个 node:24 摘要：
-# sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54。
+# 常驻服务与 DSH 依赖由 deploy/agent-dsh 的锁文件固定。
+# 基础镜像按 digest 锁定。
 
 # ---- 阶段 1：在 Linux 上编译 along bundle ---------------------------------
 #

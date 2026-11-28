@@ -45,8 +45,7 @@ test('compose：superagent 与 host 共享网络命名空间且不发布端口�
   assert.equal(superagent.container_name,'along-superagent');
   assert.equal(superagent.restart,'unless-stopped','长驻服务必须由 compose 监督');
   assert.ok((superagent.depends_on??[]).includes('host'),'依赖 host（共享命名空间要求 host 先起）');
-  assert.deepEqual(superagent.profiles,['tier2'],
-    'superagent 必须挂在 tier2 profile 下：默认的 `docker compose up`（Tier 1）不受它影响');
+  assert.equal(superagent.profiles,undefined);
 });
 
 test('compose：superagent 状态落在仓库外层的持久卷，重建容器不丢业务库',()=>{
@@ -73,60 +72,18 @@ test('compose：superagent 的加固三件套与资源上限与另两个服务�
   assert.deepEqual(superagent.logging,{driver:'json-file',options:{'max-size':'10m','max-file':'3'}},'日志轮转（§3.7）');
 });
 
-test('compose：桥接凭证只经 secret 文件，两侧指向同一份宿主文件（§3.3/§3.7）',()=>{
-  // Tier 1 默认不启用：host 的 ALONG_BRIDGE_TOKEN_FILE 为空（未配置 → 新链路端点 503，属预期）。
-  assert.equal(services.host.environment.ALONG_BRIDGE_TOKEN_FILE??'','',
-    'Tier 1 不配置桥接凭证（未配置即未开启，不静默启用新链路）');
-  // compose 里两侧引用同一个宿主文件，容器内挂载点不同但内容同一份。
-  assert.ok(composeTier2.includes('../../secrets/bridge-token'),
-    '桥接凭证的宿主文件路径必须写明（§6.4 第 8 步）');
-  // ALONG_BRIDGE_TOKEN_FILE 只允许指向 secret 挂载点，不得内联凭证本体。
-  const bridgeFileValues=[...composeTier2.matchAll(/ALONG_BRIDGE_TOKEN_FILE:\s*(\S+)/g)].map(match=>match[1]);
-  assert.ok(bridgeFileValues.length>0,'必须写桥接凭证的文件路径');
-  for (const value of bridgeFileValues) {
-    assert.ok(value.startsWith('/run/secrets/'),`ALONG_BRIDGE_TOKEN_FILE 只允许指向 /run/secrets/*：${value}`);
-  }
-  // 凭证形态的字符串不得出现在 environment 值里。
-  const values=Object.values(superagent.environment).concat(Object.values(services.host.environment)).map(String);
-  for (const value of values) {
-    assert.ok(!/[0-9a-f]{32,}/i.test(value)&&!/BEGIN/i.test(value)&&!/PRIVATE KEY/i.test(value),
-      `environment 值不得携带凭证形态字符串（§3.3）：${value}`);
-  }
+test('the anchor overlay changes networking and keeps the same event services and bridge secret',()=>{
+  const {host,superagent:along,netns}=composeTier2Doc.services;
+  assert.deepEqual(host.ports,[]);
+  assert.deepEqual(netns.ports,['443:4176']);
+  assert.equal(host.network_mode,'service:netns');
+  assert.equal(along.network_mode,'service:netns');
+  assert.equal(host.environment,undefined);
+  assert.equal(host.secrets,undefined);
+  assert.equal(along.secrets,undefined);
+  assert.equal(services.host.environment.ALONG_BRIDGE_TOKEN_FILE,superagent.environment.ALONG_BRIDGE_TOKEN_FILE);
+  assert.ok(services.host.secrets.includes('bridge-token')&&superagent.secrets.includes('bridge-token'));
 });
-
-// ---- Tier 2 叠加文件：形态开关与桥接凭证 ------------------------------------------
-
-test('Tier 2 叠加文件：只开新链路与桥接凭证，host 与 superagent 读同一份 secret',()=>{
-  const tier2=composeTier2Doc;
-  assert.equal(tier2.services.host.environment.ALONG_EVENT_INGEST,'on',
-    'Tier 2 打开新链路（§3.5）');
-  assert.equal(tier2.services.host.environment.ALONG_BRIDGE_TOKEN_FILE,'/run/secrets/bridge-token',
-    'host 的桥接凭证走 secret 文件');
-  assert.equal(tier2.services.host.environment.ALONG_SUPERAGENT_URL,'http://127.0.0.1:3082',
-    '长驻 Super Agent 走共享命名空间的回环地址（不发布端口）');
-  // 两侧挂同一个 secret：内容同一份，token 才一致。
-  assert.ok(tier2.services.host.secrets.includes('bridge-token'),'host 挂 bridge-token');
-  assert.ok(tier2.services.superagent.secrets.includes('bridge-token'),'superagent 挂 bridge-token');
-  assert.equal(tier2.secrets['bridge-token'].file,'../../secrets/bridge-token',
-    'secret 源是仓库外层的宿主文件（§6.4 第 1/3 步布局）');
-  // superagent 侧指向的挂载点必须与 host 一致：profile 的 alongBridgeTokenFile 用同一个路径。
-  assert.equal(superagent.environment.ALONG_BRIDGE_TOKEN_FILE,'/run/secrets/bridge-token',
-    'superagent 的桥接凭证路径与 host 一致');
-});
-
-test('Tier 1 的默认形态不受 Tier 2 影响（叠加文件是唯一的形态开关）',()=>{
-  assert.equal(services.host.environment.ALONG_EVENT_INGEST,'off',
-    '默认形态仍是新链路关闭（云端 v1，§1）');
-  assert.equal(composeDoc.secrets['bridge-token'],undefined,
-    '主 compose 不声明桥接凭证 secret：宿主文件缺失会让 up 硬失败，Tier 1 部署没有它');
-  for (const service of Object.values(services)) {
-    assert.ok(!(service.secrets??[]).includes('bridge-token'),
-      '主 compose 的服务不挂 bridge-token secret（Tier 2 才挂）');
-  }
-  assert.ok(compose.includes('profiles: ["tier2"]'),'superagent 挂在 profile 下（默认 up 不起它）');
-});
-
-// ---- Dockerfile.superagent -------------------------------------------------------
 
 test('Dockerfile.superagent：node:24 digest pin、dsh 经锁文件安装、只取 bundle 编译产物',()=>{
   assert.match(dockerSuperagent,/FROM node:24-bookworm-slim@sha256:[0-9a-f]{64}$/m,'node:24 digest pin（G-8）');
@@ -152,11 +109,6 @@ test('Dockerfile.superagent：node:24 digest pin、dsh 经锁文件安装、只�
   // 源码不进镜像：镜像只需要运行期产物。
   assert.ok(!dockerSuperagent.split('\n').some(line=>line.startsWith('COPY --from=along src/')),
     'bundle 源码不进镜像（运行时只 import 编译产物）');
-  // 与 Dockerfile.agent 共用同一份 dsh 锁文件 → 两个服务的 dsh 版本不会分叉。
-  const agentDockerfile=readFileSync(join(DEPLOY_DIR,'Dockerfile.agent'),'utf8');
-  const pin=/FROM (node:24-bookworm-slim@sha256:[0-9a-f]{64})/;
-  assert.equal(dockerSuperagent.match(pin)?.[1],agentDockerfile.match(pin)?.[1],
-    '两个镜像用同一个 node:24 摘要（同一份 dsh 锁文件）');
 });
 
 // ---- 启动脚本与播种脚本 ------------------------------------------------------------
@@ -231,41 +183,6 @@ test('host：真实就绪探针走 along-status-probe 契约（200 + ready:true�
     '401/403 必须给出配置提示，不能当成「未就绪」静默处理');
 });
 
-test('host：云端 Runner 仍需 users.json，公网代理只通过 Unix socket 提供服务',()=>{
-  // 仓库纪律：不新增安全降级开关（docs/iphone-ca-profile-design.md §3.1、
-  // docs/cloud-security-hardening.md SD-H7、AGENTS.md §4）。users.json 的存在性
-  // 已经是云端形态的既定判据。
-  assert.ok(!hostSrc.includes('ALONG_CLOUD_DEPLOY'),'不得新增 ALONG_CLOUD_DEPLOY 开关');
-  // 判据是**云端 Runner 配置**（docs/iphone-ca-profile-design.md §3.1 原文：「以现有云端
-  // Runner 配置识别云端形态……不新增安全降级开关」）。Tier 2 打开后 runner 服务仍留在
-  // compose 里作为显式回退目标，所以这个判据在 Tier 2 下同样成立。
-  assert.ok(hostSrc.includes('const cloudTls=dshRunnerURL&&!proxySocket?loadCloudTlsMaterial'),
-    '云端直连加载 CA 材料，独立 nginx 入口才交由代理终止 TLS');
-  assert.ok(hostSrc.includes('if (proxySocket&&(!dshRunnerURL||!isAbsolute(proxySocket)))'),
-    'Unix socket 入口须配置云端 Runner 与绝对路径');
-  assert.ok(hostSrc.includes('if (dshRunnerURL&&!multiUser) throw Error'),
-    '配置了 runner 就必须有 users.json（多用户静态用户表）');
-  // Tier 2 的叠加文件**不能**清掉 runner URL——清掉会让 Host 静默退回现场自签（安全降级）。
-  assert.ok(!composeTier2.includes('ALONG_DSH_RUNNER_URL'),
-    'Tier 2 叠加文件不得改 runner URL（云端形态判据；改动会让 Host 静默退回自签）');
-});
-
-// ---- 文档与 env.example ----------------------------------------------------------
-
-test('env.example 与 deploy/README.md：写清 Tier 2 的开关、卷与回退路径',()=>{
-  assert.ok(envExample.includes('ALONG_BRIDGE_TOKEN_FILE'),'env.example 必须写桥接凭证路径');
-  assert.ok(envExample.includes('ALONG_SUPERAGENT_URL'),'env.example 必须写长驻服务地址');
-  assert.ok(deployReadme.includes('superagent'),'README 必须覆盖 Tier 2 的 superagent 服务');
-  assert.ok(deployReadme.includes('ALONG_EVENT_INGEST: "on"')||deployReadme.includes('ALONG_EVENT_INGEST=on'),
-    'README 必须写 Tier 2 的开启方式');
-  assert.ok(deployReadme.includes('docker-compose.tier2.yml'),'README 必须写 Tier 2 的叠加文件用法');
-  assert.ok(deployReadme.includes('ALONG_EVENT_INGEST=off')||deployReadme.includes('改回 off'),
-    'README 必须写回退方式（改回 off）');
-  // 就绪判定口径必须是真实的契约路径。
-  assert.ok(deployReadme.includes('along-status-probe'),'README 必须写真实就绪契约路径');
-  assert.ok(!deployReadme.includes('/along-source/api/ready'),'README 不得写不存在的 /ready 路径');
-});
-
 // ---- compose config 校验（可选门控） -------------------------------------------------
 
 test('compose config 通过（检测到 compose CLI 才跑）',{skip:!resolveComposeBin()&&'compose CLI 不可用'},()=>{
@@ -274,8 +191,8 @@ test('compose config 通过（检测到 compose CLI 才跑）',{skip:!resolveCom
     assert.equal(result.status,0,`${label} 失败：${result.stderr}`);
     return result;
   };
-  // 主 compose（Tier 1 形态）必须成立。
-  run(composeArgs(['-f',COMPOSE_FILE,'config','-q']),'Tier 1 compose config 校验');
+  // 基础编排。
+  run(composeArgs(['-f',COMPOSE_FILE,'config','-q']),'基础 Compose 校验');
   // 叠加后的 Tier 2 形态必须成立（两种形态各自可审计）。
   run(composeArgs(['-f',COMPOSE_FILE,'-f',COMPOSE_TIER2,'--profile','tier2','config','-q']),'Tier 2 compose config 校验');
 });

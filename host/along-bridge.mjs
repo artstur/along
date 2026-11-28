@@ -3,11 +3,10 @@
 // 凭证：ALONG_BRIDGE_TOKEN_FILE 指向 0600 的 32B hex 文件（Along Agent 首次启动生成），Host 启动读一次，
 // 之后只在两个 Mac 本机进程之间传递——不发 iPhone、不写日志与运行结果、不进 Worker 环境（AGENTS.md §5）。
 // 文件缺失、读不到或权限过宽（非 0600，statSync 口径对齐 host/apns.mjs）→ readBridgeToken 返回 null：
-// 权限过宽等同未配置凭证（fail-closed）——旧链路不带 token 照发（对旧版 Along Agent 兼容），
-// 新端点由 agent-host 先行 503「未配置桥接凭证」，云端 runner-token 过宽则在启动时拒绝。
+// 权限过宽等同未配置，事件接口返回 503。
 // 恢复/搬运 secret 后须统一 chmod 600（恢复链路尚未实现，docs/cloud-security-hardening.md §6 移交注记）。
 //
-// 语义沿用原 superAgentCall：上游故障一律 HostError 502，错误文案取上游 error 字段。
+// 语义沿用Host 代理：上游故障一律 HostError 502，错误文案取上游 error 字段。
 // /events 需要回执透传（200 accepted/duplicate、400 rejected、409 conflict），用 receipt() 拿原始
 // 状态码，不把回执错误答成 502。
 import {readFileSync, statSync} from 'node:fs';
@@ -26,17 +25,16 @@ export function readBridgeToken(file=process.env.ALONG_BRIDGE_TOKEN_FILE) {
 
 export function createBridge({url,token=null}) {
   const base=url.replace(/\/$/,'');
-  function headers({identity=null,contextToken=null}={}) {
+  function headers({identity=null}={}) {
     return {'x-along-bridge':'1',
       ...(token?{'x-along-bridge-token':token}:{}),
-      ...(contextToken?{'x-along-context-token':contextToken}:{}),
       // 身份只来自服务端绑定的配对会话（001 §4.2）：回环调用把绑定身份带在头上，Along Agent 不收请求体自称。
       ...(identity?{'x-along-user':identity.userId,'x-along-device':identity.deviceId}:{})};
   }
-  async function send(path,{method='POST',value,identity=null,contextToken=null,timeout=DEFAULT_TIMEOUT}) {
+  async function send(path,{method='POST',value,identity=null,timeout=DEFAULT_TIMEOUT}) {
     let response;
     try {
-      response=await fetch(`${base}${path}`,{method,headers:{...headers({identity,contextToken}),...(value===undefined?{}:{'content-type':'application/json'})},
+      response=await fetch(`${base}${path}`,{method,headers:{...headers({identity}),...(value===undefined?{}:{'content-type':'application/json'})},
         ...(value===undefined?{}:{body:JSON.stringify(value)}),signal:AbortSignal.timeout(timeout)});
     } catch(error) { throw new HostError(`Along 服务暂不可用：${error.message}`,502); }
     let result;
@@ -71,9 +69,9 @@ export function createBridge({url,token=null}) {
   // 404 现在归入未就绪（503）：宁可让连接检查说「还没准备好」，也不要给一个假的 ready。
   const READY_PATH='/along-source/api/goals/along-status-probe';
   return {
-    // 存量调用语义（原 superAgentCall）：任何非 2xx 都按上游故障答复。
-    async call(path,{method='POST',value,identity=null,contextToken=null,timeout=DEFAULT_TIMEOUT}={}) {
-      const {status,result}=await send(path,{method,value,identity,contextToken,timeout});
+    // 存量调用语义（Host 代理）：任何非 2xx 都按上游故障答复。
+    async call(path,{method='POST',value,identity=null,timeout=DEFAULT_TIMEOUT}={}) {
+      const {status,result}=await send(path,{method,value,identity,timeout});
       if (!status||status>=400) throw upstreamFailure(status,result);
       return result;
     },
@@ -82,15 +80,6 @@ export function createBridge({url,token=null}) {
       const {status,result}=await send(path,{method,value,identity,timeout});
       if (status!==200&&status!==400&&status!==409) throw upstreamFailure(status,result);
       return {status,result};
-    },
-    // 存量探测（原 superAgentReady）：旧版 Along Agent 没有该路由时容忍 404。
-    async ready(path=READY_PATH) {
-      let response;
-      try {
-        response=await fetch(`${base}${path}`,{method:'GET',headers:headers(),signal:AbortSignal.timeout(5_000)});
-      } catch(error) { throw new HostError(`DSH Super Agent 未运行：${error.message}`,503); }
-      if (response.status!==404 && !response.ok) throw new HostError(`DSH Along Source 未就绪（${response.status}）`,503);
-      return true;
     },
     /**
      * 真实就绪探测（Tier 2）：按上面的契约路径判定——200 且 body.ready === true 才算就绪。

@@ -279,7 +279,7 @@ enum PhoneSourceCoordinatorError: String, LocalizedError {
             try check(operation)
             if case let AgentBridgeError.receipt(receipt) = error { return receipt }
             if case let AgentBridgeError.server(message) = error,
-               ["目标或配对已变化，请重新连接。", "配对已变更", "配对已变化", "配对已变化，请重新打开连接", "请先配对这台 Mac", "请先配对 Along 服务", "这个目标当前无法连接 OKX，请同步目标后重试"].contains(message) {
+               ["目标或配对已变化，请重新连接。", "配对已变更", "配对已变化", "配对已变化，请重新打开连接", "请先配对 Along 服务", "这个目标当前无法连接 OKX，请同步目标后重试"].contains(message) {
                 throw PhoneSourceCoordinatorError.authorizationChanged
             }
             unavailableOperations.insert(operation.id)
