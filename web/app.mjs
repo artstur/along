@@ -1,6 +1,6 @@
 import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=114';
 import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=114';
-import {EXPERIMENT, startExperiment, routeHealthEvent, acceptAgentSuggestion, agentRequestPayload} from './loop.mjs?v=114';
+import {EXPERIMENT} from './loop.mjs?v=114';
 import {goalChangeText} from './goal-agent-core.mjs?v=114';
 import {createEventWorkspace, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=114';
 import {recommendationCard} from './recommendations.mjs?v=114';
@@ -53,14 +53,11 @@ if ('serviceWorker' in navigator) {
   catch { /* 注册失败不影响正常使用。 */ }
 }
 let state = loadState(localStorage.getItem(KEY));
-// 实验是个沙盒：App 重启后不该还停在演示数据上、把用户真实的健康摘要顶掉。
-// 实验室页的「返回目标」退出实验时也是这么做的，这里是重启时的同一件事。
-// 备份本身也可能被写坏：形状不对就用初始状态，别让整个 App 起不来。
+// 升级时恢复旧实验写进本机存储的健康备份。
 const restoringExperiment=state.loop?.experiment===EXPERIMENT;
 if (restoringExperiment) {
   const backup=state.loop.previousState;
-  const restored=backup && typeof backup==='object' && Array.isArray(backup.goals) ? backup : loadState(null);
-  state = restored;
+  state=Array.isArray(backup?.goals)&&backup.loop?.experiment!==EXPERIMENT?backup:loadState(null);
 }
 let finance = loadFinance(localStorage.getItem(FINANCE_KEY));
 const storedActiveGoal=localStorage.getItem(ACTIVE_GOAL_KEY);
@@ -75,7 +72,6 @@ let nicknameDraft = null;
 let nicknameDraftScope = null;
 let previousGoalBeforeDraft = null;
 let selectedTaskId = null;
-let running = false;
 let agentBusy = false;
 // 忙碌状态有主人：只有发起这条请求的那一次能释放它。旧 Host 的迟到结果不得解除新请求的
 // 忙碌保护（docs/bugfix-goal-prompt.md §7：异步回写前要确认「我这条还是当前的那一条」）。
@@ -314,7 +310,7 @@ function activateAgentConfig(config,{rebind=false,runtime=agentRuntime}={}) {
 function currentBackgroundTemplate() {
   if (eventWorkspace) return null;
   if (document.visibilityState==='hidden'||!nativeObservationSeen||!nativeConnectionRestored||!canGiveTaskInstruction(activeGoal)||agentRuntime!==DSH_RUNTIME||
-      state.loop?.experiment===EXPERIMENT||state.snapshot.backgroundReviewAllowed!==true||state.snapshot.backgroundReviewGoalKey!==activeGoal) return null;
+      state.snapshot.backgroundReviewAllowed!==true||state.snapshot.backgroundReviewGoalKey!==activeGoal) return null;
   try { return reviewFor(activeGoal).backgroundTemplate(); }
   catch { return undefined; } // local storage unavailable: scope cannot be verified
 }
@@ -475,7 +471,7 @@ function localCalendarDay(now=new Date()) {
 }
 const currentZone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone;
 function dailyPhoneScope(goalKey) {
-  if (!hasHealthSource(goalKey)||state.source!=='healthkit'||state.loop?.experiment===EXPERIMENT||agentRuntime!==DSH_RUNTIME) return null;
+  if (!hasHealthSource(goalKey)||state.source!=='healthkit'||agentRuntime!==DSH_RUNTIME) return null;
   const health=scopedSnapshot(goalKey);
   return health.contextReviewAllowed?health:null;
 }
@@ -700,12 +696,10 @@ function persistHealthState(next) {
   localStorage.setItem(KEY,JSON.stringify(state));
 }
 function saveHealth(next) {
-  const source=state.loop?.experiment===EXPERIMENT?state.loop.previousState:state;
-  const previous=source?.source==='healthkit'?source.snapshot:null;
+  const previous=state.source==='healthkit'?state.snapshot:null;
   const before=agentHealthSnapshot(previous),after=agentHealthSnapshot(next.source==='healthkit'?next.snapshot:null);
-  const inExperiment=next.loop?.experiment===EXPERIMENT&&next.loop.previousState?.source==='healthkit';
   const historyReduced=before.comparisonHistoryAllowed===true&&after.comparisonHistoryAllowed!==true;
-  if (!inExperiment&&(historyReduced||(before.contextReviewAllowed&&!after.contextReviewAllowed)||before.selectedTypes.some(t=>!after.selectedTypes.includes(t)))) {
+  if (historyReduced||(before.contextReviewAllowed&&!after.contextReviewAllowed)||before.selectedTypes.some(t=>!after.selectedTypes.includes(t))) {
     for (const key of healthGoalKeys()) {
       const allowed=goalCustom[key]?.healthTypes;
       if (!allowed||historyReduced&&goalCustom[key]?.comparisonHistoryAllowed||before.contextReviewAllowed&&!after.contextReviewAllowed||
@@ -1279,14 +1273,12 @@ function home() {
   return `<div class="app-shell">${topbar()}
     <main class="content ${layout?'adaptive-space':''}">
       <div class="goal-switch"><label for="goal-select">当前目标</label><div class="goal-switch-actions"><div class="select-wrap"><select id="goal-select" aria-label="切换目标"><option value="health" ${activeGoal === 'health' ? 'selected' : ''}>健康 · ${goalLayouts.health?'个性化计划':'每周运动'}</option><option value="finance" ${activeGoal === 'finance' ? 'selected' : ''}>理财 · ${goalLayouts.finance?'个性化计划':'应急储备'}</option>${customOptions}<option value="new-custom">＋ 新建目标</option></select><span aria-hidden="true">⌄</span></div><button class="goal-add-button" data-action="new-goal">新建</button></div></div>
-      <div class="runtime-switch home-runtime-switch" role="group" aria-label="选择 Agent 运行时"><button type="button" data-action="select-runtime" data-runtime="${DSH_RUNTIME}" class="${agentRuntime===DSH_RUNTIME?'active':''}" aria-pressed="${agentRuntime===DSH_RUNTIME}">DSH Agents</button><button type="button" data-action="select-runtime" data-runtime="${KIMI_RUNTIME}" class="${agentRuntime===KIMI_RUNTIME?'active':''}" aria-pressed="${agentRuntime===KIMI_RUNTIME}">Kimi Swarm</button></div>
       ${goalContent}
       ${taskContent}
 
       ${linked&&readStored(scopedKey(REMINDER_SYNC_KEY,activeGoal),null)?.error?'<p class="connection-footnote">计划已保存，系统提醒待同步。<button class="minor-action" data-action="retry-health-reminders">重试提醒</button></p>':''}
       ${connectionContent}
       ${recommendedConnectionContent}
-      ${activeGoal === 'health' ? '<button class="lab-entry" data-action="open-lab">查看目标变化实验 <span aria-hidden="true">↗</span></button>' : ''}
     </main><footer>Along · 一起，慢慢向前</footer></div>`;
 }
 
@@ -1538,7 +1530,6 @@ function goalAgentPage() {
     agentConnection.status==='error'?['连接需处理',agentConnection.error,'需处理']:['正在检查连接',`正在验证 Along 服务与 ${meta.full}`,'检查中'];
   const pending=agentPendingRequest?.goalKey===goalKey?agentPending(agentPendingRequest.id):'';
   return `<div class="app-shell agent-shell">${topbar()}<main class="content agent-page"><div class="agent-scroll">${backButton('agent-back','返回目标')}<div class="agent-title"><span class="eyebrow">${label} · ${esc(meta.full)}</span><h1>${esc(goal.title)}</h1><p>当前目标：${targetText}。${esc(meta.description)}</p></div>
-  <div class="runtime-switch" role="group" aria-label="选择 Agent 运行时"><button type="button" data-action="select-runtime" data-runtime="${DSH_RUNTIME}" class="${agentRuntime===DSH_RUNTIME?'active':''}" aria-pressed="${agentRuntime===DSH_RUNTIME}">DSH Agents</button><button type="button" data-action="select-runtime" data-runtime="${KIMI_RUNTIME}" class="${agentRuntime===KIMI_RUNTIME?'active':''}" aria-pressed="${agentRuntime===KIMI_RUNTIME}">Kimi Swarm</button></div>
   ${agentConfig.token ? `<div class="agent-status ${agentConnection.status}"><strong>${esc(connectionText[0])}</strong><span>${esc(connectionText[1])}</span><em>${esc(connectionText[2])}</em></div>${connectionSetup(agentConnection.error)}` : `<div class="agent-setup"><h2>首次连接 Along</h2>${pairForm()}</div>`}
   <div class="agent-messages" role="log" aria-live="polite">${history.length?history.map(item=>agentMessage(item,goal,domain)).join(''):pending?'':'<p class="agent-empty">说说你希望达成什么、期限、约束和偏好。</p>'}${pending}</div>
   ${goalOrchestrationPanel(goalRun)}
@@ -1594,15 +1585,6 @@ function adoptPendingInitialCustomGoal() {
   } catch { return false; }
 }
 
-function experimentPanel() {
-  const loop = state.loop?.experiment === EXPERIMENT ? state.loop : null;
-  const latest = loop?.changes?.find(item => item.decision === 'replan');
-  const quiet = loop?.changes?.filter(item => item.decision === 'quiet').length ?? 0;
-  return `<section class="lab-card">${loop ? `<div class="lab-head"><div><strong>本周健身 120 分钟</strong><p>从 75 分钟开始，观察任务何时改变。</p></div><button class="minor-action" data-action="experiment-reset">重新开始</button></div><div class="lab-actions"><button class="button" data-action="event-workout-35" ${running ? 'disabled' : ''}>新增 35 分钟</button><button class="button secondary" data-action="event-workout-1" ${running ? 'disabled' : ''}>仅新增 1 分钟</button><button class="button secondary" data-action="event-steps" ${running ? 'disabled' : ''}>仅步数变化</button></div>${latest ? `<div class="change-card"><span class="eyebrow">${latest.status === 'pending' ? '正在请求 Along…' : latest.status === 'error' ? '建议暂不可用' : latest.source === 'live-along' ? 'Along 实时建议' : 'Along 建议回放'}</span><div class="change-flow"><div><span>原任务</span><strong>${esc(latest.beforeTask)}</strong></div><span class="flow-arrow">→</span><div><span>新任务</span><strong>${esc(latest.suggestion?.task ?? (latest.status === 'error' ? '尚未生成' : '生成中…'))}</strong></div></div><p>${latest.remainingBefore} → ${latest.remainingAfter} 分钟待完成。${esc(latest.reason)} ${esc(latest.suggestion?.reason ?? '')}</p>${latest.status === 'error' ? `<p>${esc(latest.error)}</p>` : ''}${latest.source === 'recorded-along' ? '<p>公网版显示已录制的 Along 运行结果。</p>' : ''}</div>` : '<p class="lab-hint">轻微或无关变化会安静处理；显著变化才请求新任务。</p>'}${quiet ? `<p class="lab-hint">${quiet} 条变化已安静处理，没有调用 Along。</p>` : ''}` : `<div class="lab-head"><div><strong>看一次目标驱动的调整</strong><p>预设本周 120 分钟、已完成 75 分钟。</p></div></div><button class="button lab-start" data-action="experiment-start">开始实验</button>`}</section>`;
-}
-function lab() {
-  return `<div class="app-shell">${topbar('目标变化实验')}<main class="content lab-content">${backButton('back-home','返回目标')}<h1>当进度变化，下一步会怎样变？</h1><p class="lab-intro">这是与真实健康数据隔离的模拟实验。Along 计算进度，再判断是否需要更新建议。</p>${experimentPanel()}</main></div>`;
-}
 function eventDataSources(goal) {
   if (!goal) return '';
   const sources=goal.dataSources.length?goal.dataSources:goal.domain==='health'
@@ -1921,7 +1903,7 @@ function render() {
   // 也不能因此把焦点从输入框里拽走。
   const nicknameInput=app.querySelector('#nickname-form [name="nickname"]');
   const nicknameFocused=nicknameInput===focused;
-  app.innerHTML = screen === 'settings' ? settingsPage() : eventWorkspace ? eventWorkspacePage() : screen === 'lab' ? lab() : screen === 'agent' ? goalAgentPage() : screen === 'task' ? taskDetailPage() : home();
+  app.innerHTML = screen === 'settings' ? settingsPage() : eventWorkspace ? eventWorkspacePage() : screen === 'agent' ? goalAgentPage() : screen === 'task' ? taskDetailPage() : home();
   const nextPanel=fields?.length?app.querySelector('[data-agent-connection]'):null;
   if (nextPanel) {
     nextPanel.open=true;
@@ -1987,8 +1969,7 @@ async function connectHealth(goalKey=activeGoal) {
   } catch (error) { notice(error?.message || '连接未完成，请检查健康权限'); }
 }
 
-// 本机是否还留着一份真实健康摘要：界面上这份，或目标变化实验开始前存下的那份备份。
-function hasRealHealthData() { return state.source === 'healthkit' || state.loop?.previousState?.source === 'healthkit'; }
+function hasRealHealthData() { return state.source === 'healthkit'; }
 
 // 清掉本机保存的健康摘要；真实来源还要让原生侧停掉读取，否则下一轮刷新会把它读回来。
 async function clearHealthData() {
@@ -2003,7 +1984,6 @@ async function clearHealthData() {
     replaceHealthReminders(newId('clear'),key,true);
   }
   const cleared = {...state, source:null, snapshot:null};
-  if (state.loop) cleared.loop = {...state.loop, previousState: state.loop.previousState ? {...state.loop.previousState, source:null, snapshot:null} : undefined};
   nativeHealthStatus=window.AlongHealthBridge?.refresh?'unlinked':'available';
   nativeObservationSeen=false;
   saveHealth(cleared);
@@ -2011,52 +1991,6 @@ async function clearHealthData() {
   saveGoalCustom();
   if (screen==='home') render();
   notice(real ? (stopped ? '已清除本机健康摘要，并停止读取 Apple Health' : '已清除本机健康摘要；请到系统设置里撤销 Apple Health 权限') : '已退出健康演示数据');
-}
-
-async function loadReplay() {
-  return fetch('./agent-replay.json').then(response => response.json());
-}
-async function injectEvent(event) {
-  if (running) return;
-  const localAgent = ['localhost', '127.0.0.1'].includes(location.hostname);
-  let before = state;
-  // 公网版回放的是一段录好的 Along 运行，它固定从回放文件声明的起点开始。
-  // 用户先点过一次安静的变化，起点就偏了，主场景再也点不出来——README 承诺
-  // 两个按钮都是文档化的用法。先把实验拨回那个起点，主场景就始终可用
-  // （已经发生过的变化记录保留，安静处理的那几条还要看得见）。
-  if (!localAgent && event.type==='workout' && event.amount===35) {
-    const replay=await loadReplay();
-    if (replay?.beforeMinutes!=null && before.snapshot?.workoutMinutes!==replay.beforeMinutes) {
-      const restarted=startExperiment(before);
-      before={...restarted,loop:{...restarted.loop,changes:before.loop?.changes ?? []}};
-      saveHealth(before);
-    }
-  }
-  let route;
-  try { route = routeHealthEvent(before, event); } catch (error) { notice(error.message); return; }
-  const id = newId('change');
-  const entry = {id, type:event.type, amount:event.amount, decision:route.decision, reason:route.reason, remainingBefore:route.remainingBefore, remainingAfter:route.remainingAfter, beforeTask:before.loop.currentTask, status:route.decision === 'quiet' ? 'quiet' : 'pending'};
-  if (route.decision === 'replan') running = true;
-  saveHealth({...route.after, loop:{...before.loop, changes:[entry, ...before.loop.changes]}});
-  if (route.decision === 'quiet') return;
-  try {
-    let result;
-    if (!localAgent && event.type === 'workout' && event.amount === 35) {
-      const replay = await loadReplay();
-      if (replay.experiment !== EXPERIMENT || replay.beforeMinutes !== 75 || replay.eventMinutes !== 35) throw Error('回放场景不匹配');
-      result = {decision:'replan', source:'recorded-along', suggestion:replay.suggestion};
-    } else if (localAgent) {
-      const response = await fetch('./api/health-event', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(agentRequestPayload(before, event))});
-      result = await response.json();
-      if (!response.ok) throw Error(result.error || 'Along 请求失败');
-    } else throw Error('公网演示仅提供 75＋35 分钟场景的 Along 回放');
-    if (result.decision !== 'replan') throw Error('服务端没有确认重排');
-    const suggestion = acceptAgentSuggestion(JSON.stringify(result.suggestion), route.remainingAfter);
-    if (state.loop?.changes?.[0]?.id !== id) return;
-    saveHealth({...state, loop:{...state.loop, currentTask:suggestion.task, changes:[{...entry, status:'done', suggestion, source:result.source}, ...state.loop.changes.slice(1)]}});
-  } catch (error) {
-    if (state.loop?.changes?.[0]?.id === id) saveHealth({...state, loop:{...state.loop, changes:[{...entry, status:'error', error:error.message}, ...state.loop.changes.slice(1)]}});
-  } finally { running = false; render(); }
 }
 
 function beginNewGoal() {
@@ -2174,17 +2108,6 @@ app.addEventListener('click', event => {
     return;
   }
   if (action === 'new-goal') { beginNewGoal();return; }
-  if (action === 'select-runtime') {
-    if (agentBusy||connectionBusy) return;
-    const next=safeAgentRuntime(actionTarget.dataset.runtime);
-    if (next===agentRuntime) return;
-    agentRuntime=next;
-    localStorage.setItem(AGENT_RUNTIME_KEY,agentRuntime);
-    agentConnection={status:agentConfig.token?'checking':'unconfigured',error:'',httpStatus:null};
-    renderAgentUpdate();
-    if (agentConfig.token) void refreshAgentConnection();
-    return;
-  }
   if (action === 'open-task') {
     selectedTaskId=actionTarget.dataset.taskId || null;
     if (!selectedTaskId) return;
@@ -2262,16 +2185,6 @@ app.addEventListener('click', event => {
   if (action === 'connect-finance') { saveFinance(connectFinanceDemo()); notice('已打开理财演示连接'); }
   if (action === 'finance-event') { saveFinance(addFinanceDemoRecord(finance)); notice('已记录一笔 +¥800 演示结余'); }
   if (action === 'clear-health-data') void clearHealthData();
-  if (action === 'open-lab') { screen = 'lab'; render(); }
-  if (action === 'back-home') {
-    screen = 'home';
-    if (state.loop?.experiment === EXPERIMENT) saveHealth(state.loop.previousState ?? loadState(null));
-    else render();
-  }
-  if (action === 'experiment-start' || action === 'experiment-reset') { if (!running) saveHealth(startExperiment(state)); }
-  if (action === 'event-workout-35') injectEvent({type:'workout', amount:35});
-  if (action === 'event-workout-1') injectEvent({type:'workout', amount:1});
-  if (action === 'event-steps') injectEvent({type:'steps', amount:100});
 });
 app.addEventListener('submit', async event => {
   if (!['pair-form','agent-form','health-review-answer','nickname-form'].includes(event.target.id)) return;
@@ -2376,7 +2289,7 @@ app.addEventListener('submit', async event => {
     // （docs/bugfix-goal-prompt.md §7：不要造一条假的「正在连接」）。
     if (agentPendingRequest?.id===pendingId) agentPendingRequest=null;
     // 忙碌状态也只由持有它的那一次释放：旧 Host 的迟到结果不得解除新请求的忙碌保护，
-    // 否则运行时切换保护会在新请求还在途中时被解除（独立复核第 2 条回归）。
+    // 否则旧请求结束时会提前解开发送按钮。
     if (agentBusyOwner===pendingId) {agentBusy=false;agentBusyOwner=null;}
     if (screen==='agent' && activeGoal===goalKey) renderAgentUpdate({follow:true});
     else render();
@@ -2668,7 +2581,7 @@ function createHealthReview(goalKey) {
   function dailyDelegation() {
     const grant=cleanDailyDelegation(healthSharing.dailyDelegation);
     if (!grant||grant.goalKey!==goalKey||!hasHealthSource(goalKey)||!agentConfig.token||agentRuntime!==DSH_RUNTIME||
-        !healthSharing.dailyRecipient||healthSharing.dailyRecipient!==bindingKeyOf(agentConfig)||state.loop?.experiment===EXPERIMENT||
+        !healthSharing.dailyRecipient||healthSharing.dailyRecipient!==bindingKeyOf(agentConfig)||
         nativeHealthStatus==='unlinked'||state.source!=='healthkit'||state.snapshot?.contextReviewAllowed!==true) return null;
     // Display can use the last approved local category list while a locked
     // phone cannot read new observations. Submission and claiming still need
@@ -2718,7 +2631,7 @@ function createHealthReview(goalKey) {
   }
   function claimDailyDelegation(value,raw) {
     const grant=cleanDailyDelegation(value),run=safeGoalSuperAgentRun(raw);
-    if (!nativeObservationSeen||!canGiveTaskInstruction(goalKey)||agentRuntime!==DSH_RUNTIME||state.loop?.experiment===EXPERIMENT||
+    if (!nativeObservationSeen||!canGiveTaskInstruction(goalKey)||agentRuntime!==DSH_RUNTIME||
         !grant||grant.goalKey!==goalKey||value.requestId!==run?.requestId||value.ticketId!==run?.ticket?.id||
         healthSharing.dailyDelegation&&dailyDelegation()?.id!==grant.id) return false;
     const receipt=dailyReceipt(run,grant);
@@ -2943,7 +2856,7 @@ function createHealthReview(goalKey) {
   async function reviewHealthContext(cause='observation',before=null) {
     const config=agentConfig;
     if (eventWorkspace||eventConnection()) return;
-    if (document.visibilityState==='hidden'||nativeHealthStatus!=='available'||!hasHealthSource(goalKey)||state.source!=='healthkit'||!state.snapshot?.contextReviewAllowed||state.loop?.experiment===EXPERIMENT||!agentConfig.token) return;
+    if (document.visibilityState==='hidden'||nativeHealthStatus!=='available'||!hasHealthSource(goalKey)||state.source!=='healthkit'||!state.snapshot?.contextReviewAllowed||!agentConfig.token) return;
     if (window.AlongHealthBridge?.backgroundReview&&goalKey===activeGoal&&state.snapshot.backgroundReviewAllowed&&state.snapshot.backgroundReviewGoalKey===goalKey&&agentRuntime===DSH_RUNTIME) {
       // A native submission may have left the phone while this WebView was suspended.
       // Take ownership before creating any foreground request for the same observation.
@@ -3158,7 +3071,7 @@ function createHealthReview(goalKey) {
     localHealthPlan,shareableHealthTask,accessOptions,workoutTarget,latestDecision,setAccess,dailyDelegation,todayActions,claimDailyDelegation,revokeDaily,migrateDailyRecipient,canRecoverConnection,backgroundTemplate,retireNative,claimBackground,reviewHealthContext,refreshHealthReview,accept,dismiss,answer,instruct,clear,retireConnection,restrict,goalUpdated};
 }
 window.addEventListener('along-health-update', async event => {
-  if (document.visibilityState==='hidden'||state.loop?.experiment === EXPERIMENT) return;
+  if (document.visibilityState==='hidden') return;
   const previous=state.source==='healthkit'?state.snapshot:null;
   let next;
   try { next=setSnapshot(state,event.detail,'healthkit'); }
