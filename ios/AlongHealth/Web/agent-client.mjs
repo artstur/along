@@ -1,4 +1,4 @@
-import {assembleEnvelope} from './event-envelope.mjs?v=114';
+import {assembleEnvelope} from './event-envelope.mjs?v=116';
 
 export const AGENT_KEY = 'along.agent.v1';
 export const GOALS_KEY = 'along.goal-custom.v1';
