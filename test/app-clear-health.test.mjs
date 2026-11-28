@@ -69,25 +69,6 @@ test('the demo data can still be left without touching the native bridge',async(
   assert.equal(JSON.parse(dom.storage.get(HEALTH_KEY)).source,null);
 });
 
-// 实验开着的时候（真实摘要在实验备份里），清除要连备份里的真实摘要一起清掉，
-// 也要让原生侧停读——否则下一轮刷新会把它读回来。
-test('clearing during an experiment also removes the real summary kept in the experiment backup',async()=>{
-  const dom=installDomStub({storage:{[HEALTH_KEY]:JSON.stringify(healthkitState)}});
-  let cleared=0;
-  globalThis.window.AlongHealthBridge={clear:()=>{cleared++;return Promise.resolve();}};
-  await import('../web/app.mjs?clear-health-backup');
-  await dom.click({action:'open-lab'});
-  await dom.click({action:'experiment-start'});
-  assert.equal(JSON.parse(dom.storage.get(HEALTH_KEY)).loop.experiment,'weekly-workout-120-v1','实验要先开着，真实摘要才会进备份');
-  await dom.click({action:'clear-health-data'});
-  assert.equal(cleared,1,'实验里存着真实摘要时，必须让原生侧停读');
-  const saved=JSON.parse(dom.storage.get(HEALTH_KEY));
-  assert.equal(saved.source,null);
-  assert.equal(saved.snapshot,null);
-  assert.equal(saved.loop.previousState.source,null,'实验备份里的真实摘要也要清掉');
-  assert.equal(saved.loop.previousState.snapshot,null);
-});
-
 test('clearing removes the pending proposal that carries real minutes',async()=>{
   const ticket={id:'ticket-1',source:'healthkit',trigger:{from:45,to:75},eval:'replan',
     mandate:'仅提出任务，用户确认后才采用',reason:'本周新增 30 分钟，距目标从 75 分钟变为 45 分钟',status:'assigned'};

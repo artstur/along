@@ -43,6 +43,28 @@ function done(request,{target=request.goal?.domain==='custom'?null:180,auto=true
   };
 }
 
+test('the runtime picker is absent while the app opens and negotiates the cloud workspace',async()=>{
+  let finishStatus;
+  const dom=start(EVENT_HOST,{request:async ({path})=>{
+    if (path==='/connection/status') return new Promise(resolve=>{finishStatus=resolve;});
+    if (path==='/sync') return {items:[]};
+    throw Error(path);
+  }});
+  await import('../web/app.mjs?cloud-without-runtime-picker');
+  const hasPicker=()=>/data-action="select-runtime"|选择 Agent 运行时/.test(dom.app.innerHTML);
+  assert.match(dom.app.innerHTML,/当前目标/);
+  const homePicker=hasPicker();
+  await dom.click({action:'edit-goal'});
+  assert.match(dom.app.innerHTML,/正在检查连接/);
+  const pendingPicker=hasPicker();
+  assert.ok(finishStatus);
+  finishStatus(eventStatus);
+  await settle();
+  assert.match(dom.app.innerHTML,/说说你想做什么/);
+  assert.deepEqual({home:homePicker,pendingChat:pendingPicker,eventChat:hasPicker()},
+    {home:false,pendingChat:false,eventChat:false});
+});
+
 test('a paired event workspace can change Hosts and keeps serving the original Host after a failed pair or Keychain write',async()=>{
   let native=EVENT_HOST, rejectPair=true,rejectSave=true;
   let finishOldSync;let holdOldSync=false;

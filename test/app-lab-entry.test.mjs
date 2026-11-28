@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installDomStub} from './dom-stub.mjs';
 
-test('the documented goal-change experiment is reachable from the health goal page',async()=>{
+test('the health goal page no longer opens the retired experiment',async()=>{
   const dom=installDomStub({});
   await import('../web/app.mjs');
-  assert.match(dom.app.innerHTML,/data-action="open-lab"/,'健康目标页应该保留「目标变化实验」入口');
+  assert.doesNotMatch(dom.app.innerHTML,/data-action="open-lab"|查看目标变化实验/);
+  const home=dom.app.innerHTML;
   await dom.click({action:'open-lab'});
-  assert.match(dom.app.innerHTML,/当进度变化，下一步会怎样变？/);
+  assert.equal(dom.app.innerHTML,home);
 });
