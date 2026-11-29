@@ -17,7 +17,8 @@
 | Along Host 云端部署实测（三容器栈、两层证书、命名空间锚点、MiniMax 接线） | [Host 云端部署经验](host-cloud-deploy.md) | 实测事实与踩过的坑；编排见 `deploy/docker-compose.cloud.yml` |
 | iPhone 根证书描述文件、系统信任与旧叶指纹迁移 | [CA 描述文件与 TLS 迁移](iphone-ca-profile-design.md) | 私有 CA 路径；公共 CA 的公网 IP 入口见部署文档，不要求安装私有根 |
 | iPhone 安装、桥接、HealthKit 与签名 | [iPhone README](../ios/README.md) | 系统和设备要求以当前工具链为准 |
-| App 内设置页：昵称、数据源与服务端连接 | [用户设置页](user-settings.md) | 昵称只在本机保存；改昵称不动 UID 与配对关系 |
+| 设置、账号与工作区重置 | [用户设置页](user-settings.md) | 昵称离线保存、配对就绪后同步。重置前可查清除范围及保留的长期偏好 |
+| 目标卡与动态任务 | [目标重要进展](goal-agent-flow.md#目标重要进展)、[动态任务](dynamic-task-design.md)、[任务详情](task-detail-layout.md) | 查询进展的证据规则、任务期次、跟进状态和执行记录 |
 | Agent 运行时、派工及长期记忆 | [Along Agent 本机运行图](https://github.com/artstur/along-superagent/blob/main/docs/along/009-current-runtime.md) | 2026-11-16 的 Mac 快照，不能作为现行云拓扑或数据库版本依据 |
 
 ## 设计与验收依据
@@ -29,7 +30,7 @@
 
 ## 兼容与历史参考
 
-- [技术链路与旧 Host 参考](goal-agent-flow.md)：开头列现行事件入口，第 1–8 节是旧双运行时及采用流程，不作为新协议规范。
+- [旧 Host 实现记录](goal-agent-flow.md#1-旧-host-实现记录)：原双运行时与手动采用流程。
 - [健康评估离线恢复草案](offline-health-review-plan.md)：旧 Host 的历史方案；现行补传以阶段 A/B/C 为准。
 - [新目标返回修复](bugfix-new-goal-back.md)：PR #16 的行为与验收标准；后续归档问题见本轮质量记录。
 - [左上角图标连点缩放修复](bugfix-brand-double-tap-zoom.md)：Bug#4 的正确行为、局部 `touch-action` 方案与模拟器手势实测；真机复测待做。
