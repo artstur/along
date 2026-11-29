@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=133';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=133';
-import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=133';
-import {recommendationCard} from './recommendations.mjs?v=133';
-import {dataSourceProvider} from './data-sources.mjs?v=133';
-import {taskResultBodyRelevant} from './task-results.mjs?v=133';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=133';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=133';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=133';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=135';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=135';
+import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=135';
+import {recommendationCard} from './recommendations.mjs?v=135';
+import {dataSourceProvider} from './data-sources.mjs?v=135';
+import {taskResultBodyRelevant} from './task-results.mjs?v=135';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=135';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=135';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=135';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -177,7 +177,7 @@ function syncAgentViewportHeight() {
 }
 // 软键盘弹出时 iOS 会滚动文档去露出输入框。原生壳的页面主体是 position:fixed 的，
 // 这一滚会把整个界面（含底部输入区）顶到可视区上方，发送键就落在可视区外点不到。
-// 输入区本来就在按可视区收缩后的界面底部，把文档滚回顶部就能让它留在屏内。
+// 只在视口尺寸变化时复位；若监听每次 scroll 回顶，就会和聚焦输入框后的滑动手势竞争。
 // 只在原生壳里复位：网页端的文档滚动就是正常浏览，拦掉会让人没法往下看。
 function resetDocumentScroll() {
   if (nativePage && window.scrollY) window.scrollTo(0,0);
@@ -185,7 +185,6 @@ function resetDocumentScroll() {
 syncAgentViewportHeight();
 window.visualViewport?.addEventListener('resize',syncAgentViewportHeight);
 window.addEventListener('resize',syncAgentViewportHeight);
-if (nativePage) window.addEventListener('scroll',resetDocumentScroll,{passive:true});
 if (!eventConnection()||restoringExperiment) persistHealthState(state);
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
