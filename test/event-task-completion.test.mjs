@@ -45,6 +45,51 @@ test('completing a task queues one task.completed fact and leaves the local stat
   assert.equal(calls.some(call=>call.path==='/events'),false);
 });
 
+test('completion waits for a synced activation, including an event reminder already sent and rearmed',async()=>{
+  const item=taskItem();
+  const dependent=item.payload.snapshot.tasks[0];
+  const trigger={version:1,kind:'event',actor:'user',capability:'reminder',state:'waiting',label:'等待前置任务完成',
+    conditions:[{kind:'task_completed',task_id:'t_prerequisite'}],notifyBefore:true};
+  dependent.trigger=trigger;
+  const {workspace}=setup(input=>input.path==='/sync'?{items:[item]}:{acked:0});
+  await workspace.sync();
+  await assert.rejects(workspace.completeTask(dependent.id),/等待前置任务完成/);
+  assert.equal(pendingEvents(config).length,0);
+  item.seq++;
+  dependent.currentRevision++;
+  dependent.trigger={...trigger,label:'前置任务完成后执行'};
+  dependent.scheduledAt='2026-11-29T17:12:13.491Z';
+  await workspace.sync();
+  const eventId=await workspace.completeTask(dependent.id);
+  assert.equal(pendingEvents(config)[0].envelope.event_id,eventId);
+});
+
+test('scheduled reminders with unfinished prerequisites cannot be completed before evaluation',async()=>{
+  const item=taskItem();
+  const tasks=item.payload.snapshot.tasks;
+  const dependent=tasks[0];
+  dependent.scheduledAt='2099-01-01T12:00:00Z';
+  dependent.trigger={version:1,kind:'time',actor:'user',capability:'reminder',state:'scheduled',label:'按计划时间执行',
+    conditions:[{kind:'task_completed',task_id:'t_prerequisite'}],notifyBefore:true};
+  const prerequisite={id:'t_prerequisite',goalId:GOAL,content:'先定好睡觉时间',status:'open',currentRevision:1};
+  tasks.push(prerequisite);
+  const {workspace}=setup(input=>input.path==='/sync'?{items:[item]}:{acked:0});
+  await workspace.sync();
+  await assert.rejects(workspace.completeTask(dependent.id),/等待前置任务完成/);
+  assert.equal(pendingEvents(config).length,0);
+  item.seq++;
+  prerequisite.status='done';
+  prerequisite.currentRevision++;
+  await workspace.sync();
+  await assert.rejects(workspace.completeTask(dependent.id),/等待前置任务完成/);
+  assert.equal(pendingEvents(config).length,0);
+  item.seq++;
+  prerequisite.completedFeedbackEventId='prerequisite_completed';
+  await workspace.sync();
+  const eventId=await workspace.completeTask(dependent.id);
+  assert.equal(pendingEvents(config)[0].envelope.event_id,eventId);
+});
+
 test('a late history page never overwrites the cache of the goal now shown',async()=>{
   const secondGoal='g_second';
   const snapshotOf=(id,title)=>({goal:{id,domain:'custom',status:'active',currentRevision:1},
