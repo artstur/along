@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=130';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=130';
-import {validateGoalReply} from './goal-agent-core.mjs?v=130';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=130';
-import {safeRecommendation} from './recommendations.mjs?v=130';
-import {safeDataSources} from './data-sources.mjs?v=130';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=130';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=130';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=131';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=131';
+import {validateGoalReply} from './goal-agent-core.mjs?v=131';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=131';
+import {safeRecommendation} from './recommendations.mjs?v=131';
+import {safeDataSources} from './data-sources.mjs?v=131';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=131';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=131';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -94,7 +94,7 @@ export function anchoredScrollTop(scroller,anchor) {
   const max=Math.max(0,(scroller.scrollHeight||0)-(scroller.clientHeight||0));
   return Math.min(Math.max(0,top),max);
 }
-const empty = userId => ({version:1,dynamicTasksVersion:1,recommendationsVersion:1,conversationVersion:1,dataSourcesVersion:1,executionVersion:2,taskCapabilityVersion:1,resultPresentationVersion:1,userId,cursor:0,goals:{},messages:{},drafts:{},activeGoalId:null,conversationId:null,returnGoalId:null});
+const empty = userId => ({version:1,dynamicTasksVersion:1,recommendationsVersion:1,conversationVersion:1,dataSourcesVersion:1,executionVersion:2,taskCapabilityVersion:1,resultPresentationVersion:1,goalProgressVersion:1,userId,cursor:0,goals:{},messages:{},drafts:{},activeGoalId:null,conversationId:null,returnGoalId:null});
 
 // 带时区的绝对时间。日历上不存在的日期（2 月 30 日）会被 Date.parse 进位成下个月，这里挡掉。
 function absoluteTime(value) {
@@ -325,6 +325,10 @@ export function safeWorkspaceGoal(snapshot) {
   const summaries=context.filter(item=>record(item)&&item.kind==='goal_summary');
   const summary=summaries.length===1&&summaries[0].until===undefined&&text(summaries[0].text,120)&&!/[\r\n]/.test(summaries[0].text)
     ?summaries[0].text.trim():'';
+  const progress=snapshot.latestProgress;
+  const latestProgress=record(progress)&&text(progress.text,120)&&!/[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u.test(progress.text)&&absoluteTime(progress.occurredAt)&&
+    (progress.validUntil===undefined||absoluteTime(progress.validUntil)&&Date.parse(progress.validUntil)>Date.parse(progress.occurredAt))
+    ?{text:progress.text.trim(),occurredAt:progress.occurredAt,...(progress.validUntil?{validUntil:progress.validUntil}:{})}:undefined;
   const seen=new Set();
   const cleanTasks=tasks.map(task=>cleanGoalTask(task,goal.id,seen));
   validateGoalReply({reply:'目标已同步',proposal:{title:revision.title,target:metric?.target??null,
@@ -337,7 +341,8 @@ export function safeWorkspaceGoal(snapshot) {
   if (!Array.isArray(linkedProgress)||linkedProgress.some(line=>!text(line,300))||!Array.isArray(decisionIssues)||
       decisionIssues.some(issue=>!id(issue?.occurrenceId)||!text(issue.text,100))) throw Error('关联安排格式不正确');
   return {linkedProgress:[...linkedProgress],decisionIssues:decisionIssues.map(({occurrenceId,text})=>({occurrenceId,text})),id:goal.id,domain:goal.domain,status:goal.status,revision:goal.currentRevision,title:revision.title,
-    metric:metric??null,context,suggestions:cleanSuggestions(snapshot.suggestions),...(summary?{summary}:{}),tasks:cleanTasks,hasAutomaticTasks:snapshot.hasAutomaticTasks===true,layout,dataSources:safeDataSources(snapshot.dataSources)};
+    metric:metric??null,context,suggestions:cleanSuggestions(snapshot.suggestions),...(summary?{summary}:{}),...(latestProgress?{latestProgress}:{}),
+    tasks:cleanTasks,hasAutomaticTasks:snapshot.hasAutomaticTasks===true,layout,dataSources:safeDataSources(snapshot.dataSources)};
 }
 
 function safeMessage(message,item) {
@@ -495,7 +500,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
         if (!record(goal)||key!==goal.id) throw Error('bad cache');
         saved.goals[key]=safeWorkspaceGoal({goal:{...goal,currentRevision:goal.revision},
           revision:{goalId:goal.id,revision:goal.revision,title:goal.title,status:goal.status,metric:goal.metric,context:goal.context},
-          linkedProgress:goal.linkedProgress,decisionIssues:goal.decisionIssues,suggestions:goal.suggestions,hasAutomaticTasks:goal.hasAutomaticTasks,tasks:goal.tasks.map(task=>({...task,currentRevision:task.revision})),dataSources:goal.dataSources});
+          latestProgress:goal.latestProgress,linkedProgress:goal.linkedProgress,decisionIssues:goal.decisionIssues,suggestions:goal.suggestions,
+          hasAutomaticTasks:goal.hasAutomaticTasks,tasks:goal.tasks.map(task=>({...task,currentRevision:task.revision})),dataSources:goal.dataSources});
       }
       let migratedReceipt=false;
       for (const [key,message] of Object.entries(saved.messages)) {
@@ -549,6 +555,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       if (saved.conversationVersion!==1&&(!version(saved.conversationReplayAfter)||saved.conversationReplayAfter>saved.cursor)) saved.conversationReplayAfter=0;
       if (saved.taskCapabilityVersion!==1&&(!version(saved.taskCapabilityReplayAfter)||saved.taskCapabilityReplayAfter>saved.cursor)) saved.taskCapabilityReplayAfter=0;
       if (saved.resultPresentationVersion!==1&&(!version(saved.resultPresentationReplayAfter)||saved.resultPresentationReplayAfter>saved.cursor)) saved.resultPresentationReplayAfter=0;
+      if (saved.goalProgressVersion!==1&&(!version(saved.goalProgressReplayAfter)||saved.goalProgressReplayAfter>saved.cursor)) saved.goalProgressReplayAfter=0;
       if (saved.executionVersion!==2) {
         if(saved.executionReplayVersion!==2||!version(saved.executionReplayAfter)||saved.executionReplayAfter>saved.cursor)saved.executionReplayAfter=0;
         saved.executionReplayVersion=2;
@@ -1111,14 +1118,15 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       const replayConversation=state.conversationVersion!==1;
       const replaySources=state.dataSourcesVersion!==1;
       const replayResults=state.resultPresentationVersion!==1;
+      const replayProgress=state.goalProgressVersion!==1;
       // 旧缓存里的完成条目没有结果：回放一次同步，把服务端当前的目标快照拿回来再收敛。
       const replayCompletions=hasUnresolvedCompletions();
       const replayDynamic=state.dynamicTasksVersion!==1;
-      const replay=replayDynamic||state.recommendationsVersion!==1||replayConversation||replaySources||state.executionVersion!==2||state.taskCapabilityVersion!==1||replayResults||replayCompletions;
+      const replay=replayDynamic||state.recommendationsVersion!==1||replayConversation||replaySources||state.executionVersion!==2||state.taskCapabilityVersion!==1||replayResults||replayProgress||replayCompletions;
       // An older migration may already be part-way through. A newly added projection
       // still needs its earlier pages, so all pending migrations share the earliest cursor.
       const replayCursors=[...(replayDynamic?[state.dynamicReplayAfter??0]:[]),...(state.recommendationsVersion!==1?[state.recommendationReplayAfter??0]:[]),
-        ...(replayConversation?[state.conversationReplayAfter??0]:[]),...(replaySources?[state.dataSourcesReplayAfter??0]:[]),...(state.executionVersion!==2?[state.executionReplayAfter??0]:[]),...(state.taskCapabilityVersion!==1?[state.taskCapabilityReplayAfter??0]:[]),...(replayResults?[state.resultPresentationReplayAfter??0]:[]),...(replayCompletions?[0]:[])];
+        ...(replayConversation?[state.conversationReplayAfter??0]:[]),...(replaySources?[state.dataSourcesReplayAfter??0]:[]),...(state.executionVersion!==2?[state.executionReplayAfter??0]:[]),...(state.taskCapabilityVersion!==1?[state.taskCapabilityReplayAfter??0]:[]),...(replayResults?[state.resultPresentationReplayAfter??0]:[]),...(replayProgress?[state.goalProgressReplayAfter??0]:[]),...(replayCompletions?[0]:[])];
       // 回放从最早的游标起步；后续页沿用上一页的 nextCursor。
       let after=pageCursor??(replay?Math.min(...replayCursors):state.cursor);
       const page=await agentCall(config,'/sync',{after_seq:after,limit:50,dynamic_tasks:1,conversation_version:1,...protocol(),
@@ -1149,6 +1157,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       }
       after=Math.max(after,state.workspaceAfterSeq??0);
       const next=recoverPending(),seqs=[];
+      if (replayProgress && page.nextCursor===undefined) {
+        next.goalProgressVersion=1;
+        delete next.goalProgressReplayAfter;
+      }
       const fallbacks=onNotifications?page.notificationFallback??[]:[];
       if (!Array.isArray(fallbacks)||fallbacks.length>50||fallbacks.some(r=>!validResult(r)||r.userId!==config.userId)) throw Error('通知补投格式不正确');
       if (fallbacks.length) {
@@ -1236,6 +1248,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
         if (page.nextCursor===undefined) {next.dynamicTasksVersion=1;delete next.dynamicReplayAfter;next.recommendationsVersion=1;next.conversationVersion=1;next.dataSourcesVersion=1;next.executionVersion=2;next.taskCapabilityVersion=1;next.resultPresentationVersion=1;delete next.resultPresentationReplayAfter;delete next.taskCapabilityReplayAfter;delete next.recommendationReplayAfter;delete next.conversationReplayAfter;delete next.dataSourcesReplayAfter;delete next.executionReplayAfter;delete next.executionReplayVersion;}
         else {if(replayDynamic) next.dynamicReplayAfter=previous;next.recommendationReplayAfter=previous;if(replayConversation)next.conversationReplayAfter=previous;if(replaySources)next.dataSourcesReplayAfter=previous;if(state.executionVersion!==2)next.executionReplayAfter=previous;if(state.taskCapabilityVersion!==1)next.taskCapabilityReplayAfter=previous;if(replayResults)next.resultPresentationReplayAfter=previous;}
       }
+      if (replayProgress && page.nextCursor!==undefined) next.goalProgressReplayAfter=previous;
       save(next);onChange();
       // Cache commit precedes ack. A failed ack is retried before pulling further, without replaying data.
       if (!canRequest()) return;
