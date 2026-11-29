@@ -15,6 +15,7 @@ test('a nickname is cleaned, trimmed and capped',()=>{
   assert.equal(cleanNickname('小\n明'),'小明');
   assert.equal(cleanNickname('x'.repeat(50)),'x'.repeat(NICKNAME_MAX));
   assert.equal(cleanNickname(''),'');
+  assert.equal(cleanNickname('x'.repeat(NICKNAME_MAX-1)+'🙂'),'x'.repeat(NICKNAME_MAX-1));
   assert.equal(cleanNickname(null),'');
   assert.equal(cleanNickname(42),'');
 });

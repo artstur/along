@@ -1,4 +1,4 @@
-import {numberLikeTarget} from './goal-agent-core.mjs?v=128';
+import {numberLikeTarget} from './goal-agent-core.mjs?v=129';
 
 const MODULE_KINDS = new Set(['summary', 'fact_list', 'chips', 'metric']);
 const TASK_STATES = new Set(['temporary', 'planned', 'deferred']);

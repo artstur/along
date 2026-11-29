@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=128';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=128';
-import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=128';
-import {recommendationCard} from './recommendations.mjs?v=128';
-import {dataSourceProvider} from './data-sources.mjs?v=128';
-import {taskResultBodyRelevant} from './task-results.mjs?v=128';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=128';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=128';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=128';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=129';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=129';
+import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=129';
+import {recommendationCard} from './recommendations.mjs?v=129';
+import {dataSourceProvider} from './data-sources.mjs?v=129';
+import {taskResultBodyRelevant} from './task-results.mjs?v=129';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=129';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=129';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=129';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -234,6 +234,7 @@ async function refreshAgentConnection() {
     agentConnection={status:'ready',error:'',httpStatus:null,workspaceReset:status.workspaceReset};
     render();
     void eventWorkspace.sync();
+    void syncNickname();
     void Promise.resolve(window.AlongHealthBridge?.healthEvents?.()).catch(()=>{});
   } catch(error) {
     if (agentConfig!==config||seq!==agentProbeSeq) return;
@@ -289,6 +290,70 @@ function adoptProfile(userId) {
   const profile=storedProfile();
   const next=adoptProfileFor(profile,scopeKey(host,userId));
   if (next!==profile) localStorage.setItem(PROFILE_KEY,writeProfile(next));
+}
+function nicknameEditKey(scope) { return `along.nickname-edit.v1:${scope}`; }
+function nicknameRevisionKey(scope) { return `along.nickname-revision.v1:${scope}`; }
+
+async function syncNickname(retryOnly=false) {
+  const binding=eventWorkspaceBinding,config=agentConfig;
+  if (!binding||agentConnection.status!=='ready'||binding.syncingNickname) return;
+  const scope=currentProfileScope();
+  if (scope===DEVICE_SCOPE) return;
+  const key=nicknameEditKey(scope);
+  let raw=localStorage.getItem(key);
+  if (retryOnly&&((raw===null&&!binding.retryNickname)||Date.now()<binding.nicknameRetryAt)) return;
+  const active=()=>eventWorkspaceBinding===binding&&agentConfig===config&&currentProfileScope()===scope;
+  const call=body=>agentCall(config,'/profile',body);
+  binding.syncingNickname=true;
+  binding.nicknameRetryAt=Date.now()+15_000;
+  try {
+    const pending=readStored(key,null);
+    let profile=pending?.revision===undefined?await call({}):null;
+    if (!active()||localStorage.getItem(key)!==raw) return;
+    if (profile&&!Number.isSafeInteger(profile.revision)) return;
+
+    // An existing local nickname initializes an empty account once. Explicit edits
+    // keep their original revision across retries, including after an App restart.
+    const nickname=pending?.nickname??(profile?.nickname===null?profileNickname()||undefined:undefined);
+    let edit;
+    if (nickname!==undefined) {
+      edit={nickname,revision:pending?.revision??profile.revision};
+      if (pending&&pending.revision===undefined) {
+        raw=JSON.stringify(edit);
+        localStorage.setItem(key,raw);
+      }
+      profile=await call(edit);
+    }
+    if (!active()||!Number.isSafeInteger(profile?.revision)) return;
+    binding.retryNickname=false;
+    const newer=localStorage.getItem(key);
+    if (newer!==raw) {
+      // If a local edit was saved while this write was in flight, advance its
+      // revision only when our write made the immediately preceding change.
+      if (newer!==null&&edit&&profile.nickname===edit.nickname&&profile.revision===edit.revision+1) {
+        const later=readStored(key,null);
+        if (later&&(later.revision===undefined||later.revision===edit.revision)) {
+          localStorage.setItem(key,JSON.stringify({...later,revision:profile.revision}));
+        }
+      }
+      return;
+    }
+    const displayName=profile.nickname??'';
+    if (displayName!==profileNickname()) {
+      saveProfile(displayName,scope);
+      renderEventUpdate();
+    }
+    localStorage.setItem(nicknameRevisionKey(scope),JSON.stringify(profile.revision));
+    if (pending) {
+      localStorage.removeItem(key);
+      if (profile.nickname!==pending.nickname) notice('服务端昵称已更新，如需修改请重新保存');
+    }
+  } catch {
+    binding.retryNickname=true;
+  } finally {
+    binding.syncingNickname=false;
+    if (active()&&localStorage.getItem(key)!==null&&localStorage.getItem(key)!==raw) void syncNickname();
+  }
 }
 // 顶部栏的个人入口：设置过昵称就显示昵称，否则显示身份标识，都没有就写「设置」。
 function profileChip() {
@@ -1055,9 +1120,14 @@ app.addEventListener('submit', async event => {
     if (connectionBusy) {notice('Along 连接正在切换，请等它完成后再保存昵称');return;}
     const value=String(new FormData(event.target).get('nickname')||'');
     const clean=cleanNickname(value);
-    // 昵称只是显示名：写它不动 UID，也不动配对关系与凭据。
-    // 作用域取表单自己的：表单是哪一对身份渲染的，就写回哪一对。
-    saveProfile(clean,event.target.dataset?.scope||currentProfileScope());
+    const scope=event.target.dataset?.scope||currentProfileScope();
+    if (scope!==currentProfileScope()) return;
+    if (scope!==DEVICE_SCOPE) {
+      const revision=readStored(nicknameRevisionKey(scope),undefined);
+      localStorage.setItem(nicknameEditKey(scope),JSON.stringify({nickname:clean,revision}));
+    }
+    saveProfile(clean,scope);
+    void syncNickname();
     nicknameDraft=null;
     nicknameDraftScope=null;
     notice(clean?'昵称已保存':'已清除昵称');
@@ -1192,9 +1262,12 @@ async function refreshFromNative(force=false) {
   } finally { readingNative=false; }
 }
 void refreshFromNative();
-function syncVisibleWorkspace() {
+function syncVisibleWorkspace(retryOnly=false) {
   if (eventWorkspace) refreshRecommendationValidity();
-  if (agentConnection.status==='ready') void eventWorkspace?.sync();
+  if (agentConnection.status==='ready') {
+    void eventWorkspace?.sync();
+    void syncNickname(retryOnly);
+  }
   else if (agentConnection.status==='error'&&!agentConnection.incompatible&&![401,403].includes(agentConnection.httpStatus)) {
     void refreshAgentConnection();
   }
@@ -1208,5 +1281,5 @@ window.addEventListener('pageshow',resumeNativeHealth);
 window.addEventListener('focus', () => void refreshFromNative());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumeNativeHealth(); });
 setInterval(()=>{
-  if (document.visibilityState!=='hidden') syncVisibleWorkspace();
+  if (document.visibilityState!=='hidden') syncVisibleWorkspace(true);
 },3000);
