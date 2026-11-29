@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=123';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=123';
-import {validateGoalReply} from './goal-agent-core.mjs?v=123';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=123';
-import {safeRecommendation} from './recommendations.mjs?v=123';
-import {safeDataSources} from './data-sources.mjs?v=123';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=123';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=123';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=124';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=124';
+import {validateGoalReply} from './goal-agent-core.mjs?v=124';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=124';
+import {safeRecommendation} from './recommendations.mjs?v=124';
+import {safeDataSources} from './data-sources.mjs?v=124';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=124';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=124';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -13,8 +13,7 @@ const text = (value,max) => typeof value==='string' && value.trim().length>0 && 
 const version = value => Number.isSafeInteger(value) && value>=0;
 const time = value => typeof value==='string' && Number.isFinite(Date.parse(value));
 
-// 相邻两条消息间隔达到 30 分钟，或落到设备本地时区的另一个日历日，就断一段。
-export const CHAT_TIME_GAP = 30*60*1000;
+export const CHAT_TIME_GAP = 60*60*1000;
 
 // 时间只用于显示：缺失、空串、非字符串或非法日期（如 2 月 30 日）都按「这条没有时间」处理。
 function chatTimeValue(value) {
@@ -22,7 +21,7 @@ function chatTimeValue(value) {
   const at=Date.parse(value);
   return Number.isFinite(at)?at:null;
 }
-// 设备本地时区的日历日。跨日判断和「当天」的文案都用它，不用 UTC。
+// 时间文案按设备本地日期判断「当天」。
 function chatDayKey(value) {
   const date=new Date(value);
   return `${date.getFullYear()}-${date.getMonth()+1}-${date.getDate()}`;
@@ -36,8 +35,7 @@ function chatTimeLabel(value, now) {
 
 /**
  * 按可见消息的顺序，算出每条消息前要不要显示时间分割线。
- * 只跟上一条「有时间的消息」比较：缺时间或时间无效的消息保留气泡，但不参与门槛，
- * 下一条有时间的消息仍跟更早那条有效消息比。两个条件同时成立也只显示一次。
+ * 首条有时间的消息只作为比较起点。缺失或无效时间的消息保留气泡，下一条仍和上一条有效时间比较。
  */
 export function chatTimeline(messages, now = Date.now()) {
   const dividers=new Array(messages.length).fill(null);
@@ -45,7 +43,7 @@ export function chatTimeline(messages, now = Date.now()) {
   messages.forEach((message,index)=>{
     const at=chatTimeValue(message?.sentAt);
     if (at===null) return;
-    if (previous===null||at-previous>=CHAT_TIME_GAP||chatDayKey(at)!==chatDayKey(previous)) {
+    if (previous!==null&&at-previous>=CHAT_TIME_GAP) {
       dividers[index]={at,label:chatTimeLabel(at,now)};
     }
     previous=at;
