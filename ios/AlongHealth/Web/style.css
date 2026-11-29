@@ -445,7 +445,7 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 
 /* FIG 任务流：三个分类共享目标卡，以文字页签切换；列表不再增加一层返回导航。 */
 .task-tabs { display:flex; align-items:center; gap:24px; margin-top:16px; }
-.task-tabs button { min-width:44px; min-height:44px; padding:10px 1px; border:0; background:transparent; color:#a0a09d; font-size:var(--text-caption); font-weight:450; line-height:1.5; white-space:nowrap; }
+.task-tabs button { min-width:44px; min-height:44px; padding:10px 1px; border:0; background:transparent; color:#a0a09d; font-size:var(--text-caption); font-weight:450; line-height:1.5; white-space:nowrap; -webkit-tap-highlight-color:transparent; }
 .task-tabs button[aria-current="page"] { color:#202020; font-weight:650; }
 .task-tabs button:hover { color:#555; }
 .task-tabs button:focus-visible { border-radius:4px; outline-offset:1px; }
