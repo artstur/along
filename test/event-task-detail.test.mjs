@@ -1,8 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {installDomStub} from './dom-stub.mjs';
 import {recommendation} from './recommendation-fixture.mjs';
 const config={baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
+test('home task tabs suppress the default dark touch highlight',()=>{
+  const css=readFileSync(new URL('../web/style.css',import.meta.url),'utf8');
+  const buttons=css.match(/\.task-tabs button\s*\{([^}]*)\}/)?.[1]??'';
+  assert.match(buttons,/-webkit-tap-highlight-color:\s*transparent\s*;/);
+});
 let instance=0;
 async function fixture({records=true,typed=false,extraTasks=[]}={}) {
   const goal={id:'goal_detail',domain:'custom',status:'active',revision:1,title:'周末安排',metric:null,context:[],
