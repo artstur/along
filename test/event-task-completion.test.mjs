@@ -693,3 +693,91 @@ test('a paged history card opens its own detail and returns to the same history 
   await dom.click({action:'event-task-back'});
   assert.match(dom.app.innerHTML,/历史任务/);
 });
+
+test('a one-off occurrence retries its original revision and event after a lost receipt',async()=>{
+  const occurrence={id:'occ_one',taskId:'t_open',revision:2,result:'pending',timezone:'Asia/Shanghai',
+    arrangement:{title:'去徒步',detail:'走 A 线',prepare_at:'2026-01-01T00:00:00Z',scheduled_at:'2026-01-01T01:00:00Z',action_at:'2026-01-01T01:00:00Z'}};
+  const trigger={version:1,actor:'user',kind:'immediate',capability:'reminder',state:'pending',label:'立即执行',notifyBefore:true,conditions:[]};
+  const attempts=[];let seeded=false;
+  const {workspace}=setup(input=>{
+    if (input.path==='/events') {
+      attempts.push(input.body);
+      if (attempts.length===1) throw Error('断网');
+      return {status:'duplicate',event_id:input.body.event_id};
+    }
+    if (input.path!=='/sync') return {};
+    if (seeded&&attempts.length<2) return {items:[]};
+    const item=taskItem(attempts.length?'cancelled':'open',attempts.length?2:1);
+    Object.assign(item.payload.snapshot.tasks[0],{trigger,occurrence:{...occurrence,...(attempts.length?{revision:3,result:'ignored'}:{})}});
+    seeded=true;
+    return {items:[item]};
+  });
+  await workspace.sync();
+  await assert.rejects(workspace.completeTask('t_open'));
+  await assert.rejects(workspace.actOnOccurrence('t_open','occ_one',1,'completed'));
+  const eventId=await workspace.actOnOccurrence('t_open','occ_one',2,'ignored');
+  await workspace.sync();
+  assert.equal(workspace.pendingOccurrence(occurrence),true);
+  await assert.rejects(workspace.actOnOccurrence('t_open','occ_one',2,'completed'));
+  await workspace.sync();
+  assert.equal(attempts.length,2);
+  assert.deepEqual(attempts[0],attempts[1]);
+  assert.equal(attempts[1].event_id,eventId);
+  assert.equal(attempts[1].payload.expected_revision,2);
+  assert.equal(workspace.historyTasks()[0].occurrence.result,'ignored');
+  assert.equal(workspace.pendingOccurrence(workspace.historyTasks()[0].occurrence),false);
+});
+
+test('weekly history, details and pending feedback distinguish two weeks of the same task',async()=>{
+  const window={title:'周末徒步',detail:'周六九点出发',prepare_at:'2026-01-01T00:00:00Z',scheduled_at:'2026-01-02T01:00:00Z',action_at:'2026-01-02T01:00:00Z'};
+  const occurrence=(id,result,revision=1)=>({id,taskId:'t_open',revision,timezone:'Asia/Shanghai',weekly:true,result,arrangement:window});
+  const trigger={version:1,actor:'user',kind:'waiting',capability:'reminder',state:'waiting',label:'等待确认',notifyBefore:true,conditions:[]};
+  const task={...wire().tasks[0],trigger};
+  const past={...task,occurrence:occurrence('last_week','unconfirmed',2)};
+  const current={...task,occurrence:occurrence('this_week','pending'),additionalOccurrences:[occurrence('moved_week','pending')]};
+  const page={...taskItem(),payload:{snapshot:{...wire(),occurrenceContract:1,tasks:[current]}}};
+  let event;
+  const {workspace}=setup(({path,body})=>{
+    if(path==='/events'){event=body;return {status:'accepted',event_id:body.event_id};}
+    if(path!=='/sync') return {};
+    if(body.tasks_page)return {items:[],tasks_page:{items:[past,{...past,occurrence:occurrence('older_week','skipped',2)}]}};
+    if(!body.after_seq)return {items:[page]};
+    if(event&&body.after_seq===1)return {items:[{...page,seq:2,payload:{...page.payload,occurrence_id:'last_week',
+      changed_task:{...past,occurrence:occurrence('last_week','completed',3)}}}]};
+    return {items:[]};
+  });
+  await workspace.sync();
+  await workspace.loadHistoryPage();
+  assert.deepEqual(workspace.historyTasks().map(t=>t.occurrence.id),['last_week','older_week']);
+  assert.equal(workspace.taskById(GOAL,'t_open','moved_week').occurrence.id,'moved_week');
+  await workspace.actOnOccurrence('t_open','last_week',2,'completed');
+  assert.equal(workspace.pendingOccurrence(current.occurrence),false);
+  await workspace.sync();
+  assert.equal(event.payload.occurrence_id,'last_week');
+  assert.equal(workspace.taskById(GOAL,'t_open','last_week').occurrence.result,'completed');
+  assert.equal(workspace.taskById(GOAL,'t_open','this_week').occurrence.result,'pending');
+  const reopened=createEventWorkspace({config});
+  assert.equal(reopened.taskById(GOAL,'t_open','moved_week').occurrence.id,'moved_week');
+  assert.equal(reopened.taskById(GOAL,'t_open','last_week').occurrence.result,'completed');
+});
+
+test('the weekly detail button opens the exact moved card and keeps its detail out of the list',async()=>{
+  const seed=await pageFixture();
+  const storage=reloadedStorage(seed.dom),key='along.event-workspace.v1:'+config.userId;
+  const saved=JSON.parse(storage[key]);
+  const window={title:'本周徒步',detail:'本周走 A 线',prepare_at:'2026-01-01T00:00:00Z',scheduled_at:'2026-01-02T01:00:00Z',action_at:'2026-01-02T01:00:00Z'};
+  const first={weekly:true,taskId:'t_open',id:'this_week',revision:1,timezone:'Asia/Shanghai',result:'pending',arrangement:window};
+  Object.assign(saved.goals[GOAL].tasks[0],{occurrence:first,additionalOccurrences:[{...first,id:'moved_week',revision:2,
+    arrangement:{...window,title:'改期的徒步',detail:'这一次走 B 线'}}],
+    trigger:{version:1,actor:'user',kind:'waiting',capability:'reminder',state:'waiting',label:'等待确认',notifyBefore:true,conditions:[]}});
+  storage[key]=JSON.stringify(saved);
+  const {dom}=await pageFixture({storage});
+  assert.match(dom.app.innerHTML,/本周徒步/);
+  assert.match(dom.app.innerHTML,/改期的徒步/);
+  assert.doesNotMatch(dom.app.innerHTML,/这一次走 B 线/);
+  await dom.click({action:'event-task-detail',taskId:'t_open',occurrenceId:'moved_week'});
+  assert.match(dom.app.innerHTML,/这一次走 B 线/);
+  assert.doesNotMatch(dom.app.innerHTML,/本周走 A 线|查看详情/);
+  await dom.click({action:'event-task-back'});
+  assert.match(dom.app.innerHTML,/本周徒步/);
+});

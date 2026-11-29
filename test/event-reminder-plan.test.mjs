@@ -107,3 +107,30 @@ test('an original civil clock may shift only through the matching timezone DST g
   const normal={...plan,wallTime:'2020-01-01T17:30:00.000Z'};
   assert.deepEqual(safeWorkspaceGoal(snapshot(normal)).tasks[0].reminderPlan,normal);
 });
+
+test('only a complete owned inventory reconciles reminders beyond the goal page and preserves coincident occurrences',async()=>{
+  installDomStub();
+  const tasks=Array.from({length:201},(_,i)=>({...snapshot().tasks[0],id:'t_'+i}));
+  const clock='2099-01-01T17:30:00.000Z';
+  const occurrence={id:'occ_1',taskId:'t_200',revision:2,result:'pending',weekly:true,timezone:'UTC',
+    arrangement:{title:'徒步',detail:'活动详情',scheduled_at:clock,prepare_at:clock,action_at:clock,remind_at:clock}};
+  tasks[200]={...tasks[200],occurrence,additionalOccurrences:[{...occurrence,id:'occ_2'}]};
+  const goal={...snapshot(),occurrenceContract:1,tasks:tasks.slice(0,200)};
+  const item={seq:1,userId:config.userId,kind:'task_updated',goalId:'g_plan',payload:{snapshot:goal}};
+  const batches=[];
+  let plan;
+  window.AlongAgentBridge={request:async ({path,body})=>{
+    if (path!=='/sync') return {acked:1};
+    assert.equal(body.notification_plan,1);
+    return {items:body.after_seq?[]:[item],notificationPlan:plan};
+  }};
+  const ws=createEventWorkspace({config,onNotifications:batch=>batches.push(batch)});
+  await ws.sync();assert.equal(batches.length,0);
+  plan={complete:true,userId:'another_user',tasks};
+  await ws.sync();assert.equal(batches.length,0);
+  plan.userId=config.userId;
+  await ws.sync();
+  assert.equal(ws.view().error,'');
+  assert.deepEqual(batches.at(-1).reminders.filter(row=>row.taskId==='t_200').map(row=>row.occurrenceId),['occ_1','occ_2']);
+  assert.equal(batches.at(-1).activeTasks.length,202);
+});

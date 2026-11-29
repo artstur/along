@@ -415,3 +415,15 @@ test('finished Agent results notify only for the exact current result evidence a
  f.pages.push(good,research,missing,old,wrong,cancelled);await service.dispatch();
  assert.deepEqual(f.sent.map(r=>r.eventId),['event:1','event:2']);
 });
+
+test('a device receipt for another occurrence at the same time cannot suppress the bound reminder',async t=>{
+  const f=fixture(t),service=taskNotifications(f.options);
+  service.register(f.who,f.input);
+  const due=f.item(1,'reminder_due'),at=new Date(f.options.now()).toISOString();
+  Object.assign(due.payload.notification,{scheduled_at:at,occurrence_id:'occ_today'});
+  Object.assign(due.payload.snapshot.tasks[0],{scheduledAt:at,occurrence:{id:'occ_today',result:'pending'}});
+  service.scheduled(f.who,{...f.input,reminders:[{goalId:due.goalId,taskId:due.taskId,revision:2,scheduledAt:at,occurrenceId:'occ_previous'}]});
+  f.pages.push(due);
+  await service.dispatch();
+  assert.equal(f.sent[0]?.occurrenceId,'occ_today');
+});

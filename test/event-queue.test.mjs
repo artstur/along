@@ -88,7 +88,7 @@ test('SD-1/SG-1：向量两端同判，范围常量与 Along Agent 一致', () =
   }
   assert.equal(EVENT_SCHEMA_VERSION, '1');
   assert.deepEqual(EVENT_TYPES, ['along.user_message', 'along.health_summary_updated', 'along.message']);
-  assert.deepEqual(MESSAGE_KINDS, ['task.completed', 'task.feedback', 'authorization.changed']);
+  assert.deepEqual(MESSAGE_KINDS, ['task.completed', 'task.ignored', 'suggestion.accepted', 'suggestion.ignored', 'task.feedback', 'authorization.changed']);
   assert.deepEqual(HEALTH_SUMMARY_TYPES,
     ['steps', 'workout', 'active_energy', 'weight', 'resting_heart_rate', 'wrist_temperature', 'sleep']);
 });
@@ -260,4 +260,10 @@ test('retired Mac ACK cannot delete cloud authority queue; new cloud duplicate r
   const {pendingEvents}=await import('../web/agent-client.mjs');assert.equal(pendingEvents(next).length,1);
   bridge(input=>({status:'duplicate',event_id:input.body.event_id}));await flushEventQueue(next);assert.equal(pendingEvents(next).length,0);
   retireEventAuthority(next);
+});
+
+test('本次操作与 Agent 使用同一组有效及无效信封',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const cases=JSON.parse(await readFile(new URL('./fixtures/occurrence-actions.json',import.meta.url),'utf8'));
+  for (const {event,valid} of cases) assert.equal(assembleEnvelope(event).ok,valid);
 });
