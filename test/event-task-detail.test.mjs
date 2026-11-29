@@ -219,12 +219,14 @@ test('task pages recover completed Agent history after upgrade and apply follow-
   const oldUserTask={id:'old_user',goalId:task.goalId,status:'done',content:'旧版已查看的事项',revision:1};
   const oldAgentTask={id:'old_agent',goalId:task.goalId,status:'done',content:'较早的一次性研究',currentRevision:2,
     trigger:{...trigger,kind:'immediate',state:'settled'}};
+  const previouslyDone={...oldAgentTask,id:'reopened_agent',content:'已完成的旧研究'};
+  const reopened={...task,id:previouslyDone.id,currentRevision:3};
   const staleAgentTask={...task,id:oldAgentTask.id,content:'研究的旧排程',revision:1};
   const {dom,calls}=await fixture({history:{goalId:task.goalId,tasks:[oldUserTask],cursor:'old-cursor',exhausted:true},
-    automaticPage:{goalId:task.goalId,tasks:[staleAgentTask]},
+    automaticPage:{goalId:task.goalId,tasks:[staleAgentTask,{...previouslyDone,revision:2}]},
     pages:page=>page.actor?{items:[{...task,id:'paged_recurring'},
-      {...task,id:'paged_once',reminderPlan:{...task.reminderPlan,repeat:'once'}},oldAgentTask]}
-      :{items:[oldAgentTask,{...oldUserTask,currentRevision:1}]}});
+      {...task,id:'paged_once',reminderPlan:{...task.reminderPlan,repeat:'once'}},oldAgentTask,reopened]}
+      :{items:[oldAgentTask,previouslyDone,{...oldUserTask,currentRevision:1}]}});
   await dom.click({action:'event-task-history'});
   await new Promise(resolve=>setTimeout(resolve,30));
   const historyRequest=calls.find(call=>call.body?.tasks_page?.history)?.body.tasks_page;
@@ -232,13 +234,16 @@ test('task pages recover completed Agent history after upgrade and apply follow-
   assert.equal(historyRequest.cursor,undefined);
   assert.match(dom.app.innerHTML,/event-task-old_user/);
   assert.match(dom.app.innerHTML,/event-task-old_agent/);
+  assert.match(dom.app.innerHTML,/event-task-reopened_agent/);
   await dom.click({action:'event-task-detail',taskId:'old_agent'});
   assert.match(dom.app.innerHTML,/<h1>较早的一次性研究<\/h1>/);
   await dom.click({action:'event-task-back'});
   await dom.click({action:'event-automatic-tasks'});
   await new Promise(resolve=>setTimeout(resolve,30));
   assert.equal(calls.find(call=>call.body?.tasks_page?.actor)?.body.tasks_page.status,'open');
-  assert.deepEqual([...dom.app.innerHTML.matchAll(/id="event-task-([^"]+)"/g)].map(match=>match[1]),['paged_recurring']);
+  assert.deepEqual([...dom.app.innerHTML.matchAll(/id="event-task-([^"]+)"/g)].map(match=>match[1]),['reopened_agent','paged_recurring']);
+  await dom.click({action:'event-task-history'});
+  assert.doesNotMatch(dom.app.innerHTML,/event-task-reopened_agent/);
 });
 
 
