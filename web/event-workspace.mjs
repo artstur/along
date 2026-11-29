@@ -231,7 +231,14 @@ function historyOf(value) {
 function cleanOccurrence(task) {
   const o=task.occurrence;
   if (o===undefined) return {};
-  const a=o?.arrangement,steps=o?.steps;
+  const a=o?.arrangement,steps=o?.steps,sleep=o?.sleep;
+  if (sleep!==undefined&&(!record(sleep)||steps||o.weekly||o.rolloverAt||
+      typeof sleep.before!=='string'||!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(sleep.before)||!absoluteTime(sleep.endAt)||
+      Date.parse(sleep.endAt)<=Date.parse(a?.scheduled_at)||
+      (sleep.observedAt!==undefined&&(!absoluteTime(sleep.observedAt)||Date.parse(sleep.observedAt)<Date.parse(a?.prepare_at)||
+        Date.parse(sleep.observedAt)>=Date.parse(sleep.endAt)))||
+      !['pending','completed','unconfirmed'].includes(o.result)||(o.result!=='pending'&&!sleep.observedAt)))
+    throw Error('睡眠期次格式不正确');
   if (steps!==undefined && (!record(steps)||o.weekly||o.rolloverAt||!Number.isSafeInteger(steps.target)||steps.target<=0||
       (steps.value!==undefined&&(!Number.isSafeInteger(steps.value)||steps.value<0))||
       !absoluteTime(steps.endAt)||Date.parse(steps.endAt)<=Date.parse(a?.prepare_at))) throw Error('步数期次格式不正确');
@@ -244,12 +251,12 @@ function cleanOccurrence(task) {
       Date.parse(a.action_until)<=Date.parse(a.action_at)||Date.parse(a.confirm_until)<=Date.parse(a.action_at)||
       Date.parse(a.action_until)>Date.parse(a.confirm_until)) throw Error('本次安排格式不正确');
   new Intl.DateTimeFormat('zh-CN',{timeZone:o.timezone});
-  return {occurrence:{...(steps?{steps:{target:steps.target,value:steps.value,endAt:steps.endAt}}:{}),...(o.weekly?{weekly:true}:{}),...(o.rolloverAt?{rolloverAt:o.rolloverAt}:{}),id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
+  return {occurrence:{...(sleep?{sleep:{before:sleep.before,endAt:sleep.endAt,observedAt:sleep.observedAt}}:{}),...(steps?{steps:{target:steps.target,value:steps.value,endAt:steps.endAt}}:{}),...(o.weekly?{weekly:true}:{}),...(o.rolloverAt?{rolloverAt:o.rolloverAt}:{}),id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
     arrangement:{title:a.title,detail:a.detail,...(a.route?{route:a.route}:{}),prepare_at:a.prepare_at,action_at:a.action_at,scheduled_at:a.scheduled_at,
       action_until:a.action_until,confirm_until:a.confirm_until,...(a.remind_at?{remind_at:a.remind_at}:{})}}};
 }
 export function occurrenceActions(o,now=Date.now()) {
-  if (o.steps) return [];
+  if (o.steps||o.sleep) return [];
   if (o.result==='unconfirmed') return ['completed'];
   const a=o.arrangement;
   if (o.result!=='pending'||Date.parse(o.rolloverAt)<=now||Date.parse(a.prepare_at)>now||Date.parse(a.confirm_until)<=now) return [];
@@ -257,7 +264,8 @@ export function occurrenceActions(o,now=Date.now()) {
   return ['ignored'];
 }
 export function historicalTask(task,now=Date.now()) {
-  if (task.occurrence?.steps) return Date.parse(task.occurrence.steps.endAt)<=now;
+  const data=task.occurrence?.steps??task.occurrence?.sleep;
+  if (data) return Date.parse(data.endAt)<=now;
   return task.status==='done'||['completed','ignored','skipped'].includes(task.occurrence?.result)||task.status==='open'&&task.occurrence?.result==='unconfirmed';
 }
 function taskKey(task) {

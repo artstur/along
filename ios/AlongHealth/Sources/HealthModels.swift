@@ -142,6 +142,12 @@ struct SleepObservationWindow {
         start = calendar.date(byAdding: .day, value: -7, to: averageThrough)!
     }
 
+    func mostRecentClosedSummary(_ records: [DateInterval], stages: [SleepStageObservation]) -> [String: Any]? {
+        guard latestEnd < latestBoundary else { return nil }
+        return SleepObservationWindow(now: averageThrough, calendar: calendar)
+            .summarize(records, includeHistory: false, stages: stages).summary
+    }
+
     func summarize(_ records: [DateInterval], includeHistory: Bool, stages: [SleepStageObservation] = []) -> (latestMinutes: Int?, summary: [String: Any]?, history: [String: Any]?) {
         let windows = HealthHistoryWindows(endingAt: averageThrough, calendar: calendar)
         let lowerBound = includeHistory ? windows.start : start
@@ -185,8 +191,8 @@ struct SleepObservationWindow {
             "averageMinutes": average as Any? ?? NSNull(), "latestNightMinutes": latestMinutes as Any? ?? NSNull(),
             "previousNightMinutes": asleepMinutes(from: beforePrevious, through: previousBoundary) as Any? ?? NSNull(),
             "latestSleepStartAt": firstStart as Any? ?? NSNull(), "latestWakeAt": lastEnd as Any? ?? NSNull()]
+        if latestMinutes != nil { summary["latestAsleepSegmentCount"] = min(latest.count, 10000) }
         if latestMinutes != nil && !stages.isEmpty {
-            summary["latestAsleepSegmentCount"] = min(latest.count, 10000)
             let longest = latest.map { max(0, min($0.end, latestEnd).timeIntervalSince(max($0.start, previousBoundary))) }.max() ?? 0
             summary["latestLongestAsleepMinutes"] = (longest / 60 * 100).rounded(.down) / 100
             let aggregate = sleepStageAggregate(stages, lower: previousBoundary, upper: latestEnd)
@@ -232,6 +238,7 @@ struct HealthSummary {
     let capturedAt: Date
     var previousStepDay: DateInterval?
     var previousSteps: Int?
+    var closedSleep: [String: Any]?
     var steps: Int?
     var workoutMinutes: Int?
     var workoutCount: Int?
@@ -302,12 +309,12 @@ struct HealthSummary {
     }
 
     // Forward only the selected, already-authorized aggregate context. Raw HealthKit samples stay on device.
-    private func eventContext(for metric: HealthMetric) -> [String: Any]? {
+    private func eventContext(for metric: HealthMetric, sleepContext: [String: Any]? = nil) -> [String: Any]? {
         let source: [String: Any]?
         let fields: Set<String>
         switch metric {
         case .sleep:
-            source = sleepSummary
+            source = sleepContext ?? sleepSummary
             fields = ["windowDays", "daysWithData", "averageThroughAt", "latestWindowOpen", "averageMinutes",
                       "latestNightMinutes", "previousNightMinutes", "latestSleepStartAt", "latestWakeAt",
                       "latestAsleepSegmentCount", "latestLongestAsleepMinutes", "latestStageOverlap"]
@@ -347,6 +354,20 @@ struct HealthSummary {
         return ["type": "steps", "unit": "count", "statistic": "sum", "availability": previousSteps == nil ? "unavailable" : "ok",
                 "value": previousSteps as Any? ?? NSNull(), "window": ["start": iso.string(from: day.start), "end": iso.string(from: day.end)],
                 "metric_version": iso.string(from: capturedAt), "timezone": calendar.timeZone.identifier, "summarizer_version": "along-health-v1"]
+    }
+
+    func closedSleepSummary(calendar: Calendar = .current) -> [String: Any]? {
+        let window = SleepObservationWindow(now: capturedAt, calendar: calendar)
+        guard selected.contains(.sleep), window.latestEnd < window.latestBoundary,
+              let closedSleep, let minutes = closedSleep["latestNightMinutes"] as? Int,
+              let context = eventContext(for: .sleep, sleepContext: closedSleep) else { return nil }
+        let end = window.averageThrough
+        let start = calendar.date(byAdding: .day, value: -1, to: end)!
+        let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return ["type": "sleep", "unit": "min", "statistic": "night_sum", "availability": "ok", "value": minutes,
+                "window": ["start": iso.string(from: start), "end": iso.string(from: end)],
+                "timezone": calendar.timeZone.identifier, "metric_version": iso.string(from: capturedAt),
+                "summarizer_version": "along-health-v1", "context": context]
     }
 
     // The read revision, observation window and actual observed sleep times retain distinct meanings.
