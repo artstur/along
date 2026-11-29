@@ -1,6 +1,6 @@
 import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=137';
 import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=137';
-import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=137';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=137';
 import {recommendationCard} from './recommendations.mjs?v=137';
 import {dataSourceProvider} from './data-sources.mjs?v=137';
 import {taskResultBodyRelevant} from './task-results.mjs?v=137';
@@ -727,27 +727,33 @@ function taskRequirements(task,title) {
 function occurrenceCard(task,{detail=false,showTimeLabel=true}={}) {
   const o=task.occurrence,a=o.arrangement,pending=eventWorkspace.pendingOccurrence(o);
   const title=taskHeading(task);
-  const actions=task.status==='open'&&task.trigger?.actor==='user'?occurrenceActions(o,eventWorkspace.taskNow()):[];
+  const goal=eventWorkspace.view().goals[task.goalId];
+  const blocked=waitingTaskPrerequisites(task,goal.tasks).length>0;
+  const actions=task.status==='open'&&task.trigger?.actor==='user'&&!blocked?occurrenceActions(o,eventWorkspace.taskNow()):[];
   const stepProgress=o.steps?.value===undefined?'':`已有 ${o.steps.value.toLocaleString('zh-CN')} 步，目标 ${o.steps.target.toLocaleString('zh-CN')} 步`;
   const sleepProgress=o.sleep?.observedAt?`入睡 · ${eventTaskStamp(o.sleep.observedAt,o.timezone)}`:'';
   const status=o.sleep?(o.result==='completed'?'已完成':o.result==='unconfirmed'?'未完成':'待自动更新'):o.steps?(o.result==='completed'?'已完成':o.result==='missed'?'未完成':!stepProgress||Date.parse(o.steps.endAt)<=eventWorkspace.taskNow()?'待自动更新':'进行中'):{completed:'已完成',ignored:'已忽略',skipped:'已跳过',unconfirmed:'未确认',pending:Date.parse(a.action_until)<=eventWorkspace.taskNow()?'动作已截止':actions.includes('completed')?'待完成':'待执行'}[o.result];
   const buttons=pending?'提交中':actions.map(action=>`<button class="task-detail-link" data-action="event-occurrence-action" data-choice="${action}" data-task-id="${esc(task.id)}" data-occurrence-id="${esc(o.id)}" data-revision="${o.revision}">${action==='completed'?'完成':'忽略'}</button>`).join('');
   const deadlines=occurrenceDeadlines(o);
-  const view=eventWorkspace.view(),issues=view.goals[task.goalId]?.decisionIssues??[];
+  const issues=goal.decisionIssues??[];
   const warnings=issues.filter(issue=>issue.occurrenceId===o.id).map(issue=>`<p>${esc(issue.text)}</p>`).join('');
   const detailLink=detail?'':`<button class="task-detail-link" data-action="event-task-detail" data-occurrence-id="${esc(o.id)}" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button>`;
-  return `<article class="task-row event-task-card" id="event-task-${esc(o.id)}"><div><strong>${esc(title)}</strong>${a.route?`<p>路线 · ${esc(a.route)}</p>`:''}${warnings}${suggestionChoices(o.id)}${stepProgress||sleepProgress?`<p>${esc(stepProgress||sleepProgress)}</p>`:''}${detail?taskRequirements(task,title):''}<p>${showTimeLabel?'安排时间 · ':''}${esc(eventTaskStamp(a.scheduled_at,o.timezone))}</p>${deadlines}</div><div class="event-task-meta"><span class="task-row-status">${status}</span><div class="event-task-links">${buttons}${detailLink}</div></div></article>`;
+  return `<article class="task-row event-task-card" id="event-task-${esc(o.id)}"><div><strong>${esc(title)}</strong>${a.route?`<p>路线 · ${esc(a.route)}</p>`:''}${warnings}${suggestionChoices(o.id)}${stepProgress||sleepProgress?`<p>${esc(stepProgress||sleepProgress)}</p>`:''}${detail?taskRequirements(task,title):''}<p>${showTimeLabel?'安排时间 · ':''}${esc(eventTaskStamp(a.scheduled_at,o.timezone))}</p>${deadlines}</div><div class="event-task-meta"><span class="task-row-status">${blocked&&o.result==='pending'?'等待条件':status}</span><div class="event-task-links">${buttons}${detailLink}</div></div></article>`;
 }
 function occurrenceDeadlines(o) {
   return [['动作截止',o.arrangement.action_until],['确认截止',o.arrangement.confirm_until]].filter(([,at])=>at)
     .map(([label,at])=>`<p>${label} · ${esc(eventTaskStamp(at,o.timezone))}</p>`).join('');
 }
-function eventTaskCard(task,pending,{showTimeLabel=true}={}) {
+function eventTaskCard(task,pending,{showTimeLabel=true,goalTasks=[]}={}) {
   if (task.occurrence) return occurrenceCard(task,{showTimeLabel});
-  // 完成键只出现在 open 任务上；已入队待发的完成反馈期间不再重复提供（服务端按事件号幂等）。
-  const complete=task.status==='open'&&task.trigger?.actor!=='agent'&&!pending.has(task.id)
+  const prerequisites=waitingTaskPrerequisites(task,goalTasks);
+  const titles=prerequisites.map(id=>goalTasks.find(item=>item.id===id)).filter(Boolean).map(taskHeading);
+  const summary=titles.length&&titles.length===prerequisites.length&&/^等待前置(?:周期)?任务/.test(task.trigger.label)
+    ?'前置任务 · '+titles.join('、'):eventTaskTime(task);
+  const complete=task.status==='open'&&task.trigger?.actor!=='agent'&&!prerequisites.length&&!pending.has(task.id)
     ?`<button class="task-detail-link" data-action="event-task-complete" data-task-id="${esc(task.id)}">完成</button>`:'';
-  return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(taskHeading(task))}</strong><p>${showTimeLabel?'执行时间 · ':''}${esc(eventTaskTime(task))}</p></div><div class="event-task-meta"><span class="task-row-status">${task.status==='done'?'已完成':pending.has(task.id)?'提交中':'待完成'}</span><div class="event-task-links">${complete}<button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></div></article>`;
+  const status=task.status==='done'?'已完成':pending.has(task.id)?'提交中':prerequisites.length?'等待条件':'待完成';
+  return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(taskHeading(task))}</strong><p>${showTimeLabel?'执行时间 · ':''}${esc(summary)}</p></div><div class="event-task-meta"><span class="task-row-status">${status}</span><div class="event-task-links">${complete}<button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></div></article>`;
 }
 function taskTabs(current) {
   const tab=(screenName,action,label)=>`<button type="button" data-action="${action}" ${current===screenName?'aria-current="page"':''}>${label}</button>`;
@@ -786,8 +792,9 @@ async function loadMoreHistory() {
 function openEventTaskCompleteConfirm(taskId) {
   if (!eventWorkspace||!taskId) return;
   const view=eventWorkspace.view();
-  const task=view.goals[view.activeGoalId]?.tasks.find(item=>item.id===taskId&&item.status==='open');
-  if (!task||task.trigger?.actor==='agent') return;
+  const goal=view.goals[view.activeGoalId];
+  const task=goal?.tasks.find(item=>item.id===taskId&&item.status==='open');
+  if (!task||task.trigger?.actor==='agent'||waitingTaskPrerequisites(task,goal.tasks).length) return;
   const copy=recurringPlan(task)
     ?'确认后完成本次安排，任务会继续按原计划续排，仍在动态任务里。'
     :'确认后任务会移入历史任务。';
@@ -878,8 +885,9 @@ function eventWorkspacePage() {
   // 服务端已受理的完成事实：这一项已经不是「待完成」，不再留在当前列表里
   // （服务端补发快照后它在快照里就是 done，两处口径一致）。
   const acceptedCompletions=eventWorkspace.acceptedTaskCompletions();
+  const goalTasks=goal?.tasks??[];
   const now=eventWorkspace.taskNow();
-  const openTasks=scheduledTasks(goal?.tasks??[]).filter(task=>{
+  const openTasks=scheduledTasks(goalTasks).filter(task=>{
     if (task.status!=='open'||task.trigger?.actor==='agent') return false;
     const o=task.occurrence;
     if (!o) return !acceptedCompletions.has(task.id);
@@ -900,7 +908,7 @@ function eventWorkspacePage() {
   const goalCard=goal?`<section class="goal-card"><h1>${esc(goal.title)}</h1>${goal.summary?`<p class="event-goal-summary">${esc(goal.summary)}</p>`:''}${goalProgress?`<p class="event-goal-summary event-goal-progress">${esc(goalProgress)}</p>`:''}${goal.metric?`<p class="goal-note">${esc(goal.metric.target)} ${esc(goal.metric.unit)} · ${esc(goal.metric.period)}</p>`:''}<div class="card-actions"><button class="agent-action" data-action="event-chat">聊聊这个目标</button></div></section>`:'';
   const taskPanel=screen==='automatic'?automaticTasksPage(automatic,!eventWorkspace.historyExhausted(true))
     :screen==='history'?eventTaskHistory(goal,pendingCompletions)
-    :`<section class="task-section task-category-panel" aria-label="待完成">${(goal?.linkedProgress??[]).map(line=>`<p class="goal-note">${esc(line)}</p>`).join('')}<div class="task-list">${openTasks.map(task=>eventTaskCard(task,pendingCompletions,{showTimeLabel:false})).join('')||'<p class="agent-empty">通过聊天安排下一步。</p>'}</div>${suggestionChoices()}</section>`;
+    :`<section class="task-section task-category-panel" aria-label="待完成">${(goal?.linkedProgress??[]).map(line=>`<p class="goal-note">${esc(line)}</p>`).join('')}<div class="task-list">${sortPendingTasks(openTasks,goalTasks).map(task=>eventTaskCard(task,pendingCompletions,{showTimeLabel:false,goalTasks})).join('')||'<p class="agent-empty">通过聊天安排下一步。</p>'}</div>${suggestionChoices()}</section>`;
   const content=chat?`${backButton('agent-back','返回目标')}${emptyNewGoal?'<div class="new-goal-empty"><h1>说说你想做什么</h1><p>说说你的想法，Along 会和你一起理清下一步。</p></div>':conversation}`
     :goal&&screen==='task'?eventTaskDetail(goal,scopedMessages)
     :goal?`${goalCard}${taskTabs(screen)}${taskPanel}${screen==='home'?eventDataSources(goal):''}`:'';

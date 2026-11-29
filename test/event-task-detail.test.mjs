@@ -60,6 +60,55 @@ test('the three home modules keep sources last and put plans only inside the bou
   assert.match(dom.app.innerHTML,/任务分类/);assert.doesNotMatch(dom.app.innerHTML,/recommendation-card/);
   assert.equal(calls.some(r=>r.path==='/events'),false,'read-only details never send a user event');
 });
+
+const userTask=(id,content,scheduledAt)=>({id,goalId:'goal_detail',status:'open',content,revision:1,scheduledAt});
+const waitingTask=(task,prerequisiteId)=>({...task,trigger:{version:1,kind:'event',actor:'user',capability:'reminder',
+  state:'waiting',label:'等待前置任务完成',conditions:[{kind:'task_completed',task_id:prerequisiteId}],notifyBefore:true}});
+
+test('pending tasks show actionable tasks first and order later tasks by prerequisites, then by time',async()=>{
+  const {dom}=await fixture({extraTasks:[
+    waitingTask(userTask('exam_two','考科目二','2099-01-01T01:00:00Z'),'exam_one'),
+    waitingTask(userTask('exam_one','考科目一','2099-01-03T09:00:00Z'),'enroll'),
+    userTask('appointment','准备学车材料','2099-01-02T09:00:00Z'),
+    waitingTask(userTask('check_status','核对报名状态','2099-01-03T08:00:00Z'),'enroll'),
+    userTask('enroll','报名驾校','2099-01-01T09:00:00Z')
+  ]});
+  const cards=[...dom.app.innerHTML.matchAll(/id="event-task-([a-z_]+)"/g)].map(match=>match[1]);
+  assert.deepEqual(cards,['enroll','appointment','research_task','dated_task','outing_task','check_status','exam_one','exam_two']);
+});
+
+test('a task waiting for its prerequisite opens details without a completion action',async()=>{
+  const task=waitingTask(userTask('exam_one','考科目一'),'enroll');
+  const {dom}=await fixture({extraTasks:[task,userTask('enroll','报名驾校')]});
+  const row=dom.app.innerHTML.split('id="event-task-exam_one"')[1].split('</article>')[0];
+  assert.match(row,/前置任务 · 报名驾校/);
+  assert.doesNotMatch(row,/data-action="event-task-complete"/);
+  await dom.click({action:'event-task-detail',taskId:task.id});
+  assert.match(dom.app.innerHTML,/<h1>考科目一<\/h1>/);
+});
+
+test('stale completion controls cannot open confirmation or send a fact for a waiting task',async()=>{
+  const task=waitingTask(userTask('exam_one','考科目一'),'enroll');
+  const {dom,calls}=await fixture({extraTasks:[task,userTask('enroll','报名驾校')]});
+  const sheet=document.querySelector('#sheet');
+  await dom.click({action:'event-task-complete',taskId:task.id});
+  const confirmation=sheet.innerHTML;
+  await sheet.dispatch('click',{target:{closest:()=>({dataset:{action:'event-task-complete-confirm',taskId:task.id}})}});
+  await new Promise(resolve=>setTimeout(resolve,30));
+  assert.doesNotMatch(confirmation,/确认完成/);
+  assert.equal(calls.some(call=>call.path==='/events'),false);
+});
+
+test('a prerequisite-triggered task can be completed when the server marks it running',async()=>{
+  const task=waitingTask(userTask('exam_one','考科目一'),'enroll');
+  const {dom}=await fixture({extraTasks:[{...task,trigger:{...task.trigger,state:'running',label:'前置任务完成后执行'}},
+    {...userTask('enroll','报名驾校'),status:'done'}]});
+  const row=dom.app.innerHTML.split('id="event-task-exam_one"')[1].split('</article>')[0];
+  assert.match(row,/data-action="event-task-complete"/);
+  await dom.click({action:'event-task-complete',taskId:task.id});
+  assert.match(document.querySelector('#sheet').innerHTML,/确认完成/);
+});
+
 test('user reminders keep their clock and completion action while scheduled Agent details keep the tag',async()=>{
   const schedule={goalId:'goal_detail',status:'open',revision:1,scheduledAt:'2099-01-02T11:00:00Z',
     reminderPlan:{state:'scheduled',source:'user',repeat:'weekly',weekday:5,timezone:'Asia/Shanghai',explanation:'周五晚提醒'}};
