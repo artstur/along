@@ -421,26 +421,32 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .day-detail small { display: block; margin-top: 12px; overflow-wrap: anywhere; color: #666; }
 
 /* Recommendations use the same type, spacing and borders as existing goal cards. */
-.recommendation-card { background:#fff; border:1px solid #e7e7e6; border-radius:20px; padding:22px 20px; overflow-wrap:anywhere; }
-.recommendation-heading { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px 14px; }
-.recommendation-heading h2 { font-size:19px; line-height:1.4; flex:1; margin:0; }
-.recommendation-heading > span, .recommendation-option summary > span { color:#777; font-size: var(--text-caption); white-space:nowrap; }
+.recommendation-card { background:#fff; border:1px solid #e5e5e3; border-radius:20px; padding:24px 22px; overflow-wrap:anywhere; box-shadow:0 8px 24px #00000004; }
+.recommendation-heading { display:flex; flex-direction:column; align-items:flex-start; gap:8px; }
+.recommendation-heading h2 { font-size:19px; line-height:1.45; letter-spacing:-.2px; margin:0; }
+.recommendation-heading > span { display:inline-flex; align-items:center; min-height:24px; padding:3px 9px; border-radius:999px; background:#f2f2f0; color:#707070; font-size:12px; line-height:1.5; white-space:nowrap; }
+.recommendation-option summary > span { color:#888; font-size:12px; font-weight:400; white-space:normal; }
+.recommendation-heading + .goal-note { margin-top:10px; line-height:1.7; }
 .recommendation-card p, .recommendation-card li, .recommendation-card dl { font-size: var(--text-body); line-height:1.75; }
 .recommendation-card p { margin:12px 0; white-space:pre-wrap; }
 .recommendation-card ul, .recommendation-card ol { margin:6px 0 14px; padding-left:20px; }
 .recommendation-card a { color:#246459; text-decoration:underline; text-underline-offset:3px; }
-.recommendation-option { border-top:1px solid #ececeb; padding:14px 0; }
+.recommendation-option { border-top:1px solid #ececeb; padding:16px 0; }
 .recommendation-option summary { cursor:pointer; font-size: var(--text-body-large); line-height:1.6; }
-.recommendation-option summary > span { margin-left:10px; }
+.recommendation-option summary::marker { color:#9a9a97; }
+.recommendation-option summary strong { font-weight:600; }
+.recommendation-option summary > span { display:inline-block; margin-left:6px; }
+.recommendation-option[open] > summary { margin-bottom:8px; }
 .recommendation-option dl > div { display:flex; gap:12px; padding:4px 0; }
 .recommendation-option dt { color:#777; min-width:4em; }
 .recommendation-option dd { margin:0; }
 .recommendation-label, .recommendation-check strong { font-weight:600; }
 .recommendation-card .risk, .recommendation-stale { color:#8b503b; }
-.recommendation-sources { border-top:1px solid #ececeb; padding-top:14px; font-size: var(--text-caption); color:#777; }
-.recommendation-sources summary { cursor:pointer; line-height:1.6; }
+.recommendation-sources { border-top:1px solid #ececeb; padding:4px 0; font-size: var(--text-caption); color:#777; }
+.recommendation-sources summary { cursor:pointer; padding:10px 0; line-height:1.6; }
 .recommendation-sources li > span { display:block; font-size: var(--text-caption); }
 .recommendation-next { color:#666; }
+.recommendation-card > .agent-action { width:100%; margin-top:16px; border-radius:12px; }
 .agent-message:has(.recommendation-card) { max-width:100%; width:100%; padding:0; border:0; margin-right:0; }
 
 /* FIG 任务流：三个分类共享目标卡，以文字页签切换；列表不再增加一层返回导航。 */
@@ -539,11 +545,11 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .task-result-table table { width:100%; border-collapse:collapse; text-align:left; }
 .task-result-table th, .task-result-table td { min-width:5em; padding:8px; border-bottom:1px solid #eee; vertical-align:top; }
 .task-result-table th { color:#777; font-size: var(--text-caption); font-weight:600; }
-.recommendation-context { border-top:1px solid #ececeb; padding:12px 0; }
-.recommendation-context > summary { font-size: var(--text-caption); color:#777; line-height:1.7; cursor:pointer; }
-.recommendation-context[open] > summary { margin-bottom:10px; }
-.recommendation-card .recommendation-next { margin:14px 0; padding:12px; border-radius:10px; background:#f6f6f5; color:#333; }
-.recommendation-next > strong { font-size: var(--text-caption); color:#888; }
-.recommendation-intro { min-width:0; }
+.recommendation-context { border-top:1px solid #ececeb; padding:4px 0; }
+.recommendation-context > summary { padding:10px 0; font-size: var(--text-caption); color:#777; line-height:1.6; cursor:pointer; }
+.recommendation-context[open] > summary { margin-bottom:4px; }
+.recommendation-card .recommendation-next { margin:18px 0 16px; padding:14px; border-radius:12px; background:#f5f5f3; color:#333; }
+.recommendation-next > strong { display:inline-block; margin-bottom:5px; font-size:12px; font-weight:600; color:#777; }
+.recommendation-intro { min-width:0; color:#616161; }
 .recommendation-option dl > div { display:grid; grid-template-columns:minmax(4em,.35fr) minmax(0,1fr); }
 .recommendation-option dd { min-width:0; }
