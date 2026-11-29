@@ -15,6 +15,39 @@ function setup(handler) {
   return {dom,calls,workspace:createEventWorkspace({config})};
 }
 
+test('a late sync page cannot restore the old workspace after reset',async()=>{
+  installDomStub();
+  const calls=[];
+  let finishOldPage;
+  let waiting=false;
+  window.AlongAgentBridge={request:async input=>{
+    calls.push(input);
+    if (input.path==='/sync/ack') return {acked:input.body.seqs.length};
+    if (input.path==='/workspace/reset') return {request_id:input.body.request_id,workspace:{version:1,afterSeq:3}};
+    if (input.path==='/events') return {status:'accepted',event_id:input.body.event_id};
+    if (waiting) return new Promise(resolve=>{finishOldPage=resolve;});
+    return {workspace:{version:0,afterSeq:0},items:[change(1,'旧目标')]};
+  }};
+  const workspace=createEventWorkspace({config,canReset:()=>true});
+  await workspace.sync();
+  workspace.setDraft('旧草稿');
+  waiting=true;
+  const oldSync=workspace.sync();
+  while (!finishOldPage) await Promise.resolve();
+  await workspace.submit('旧消息');
+  assert.equal(pendingEvents(config).length,1);
+  await workspace.resetWorkspace(0);
+  finishOldPage({workspace:{version:0,afterSeq:0},items:[change(2,'迟到的旧目标',2)]});
+  await oldSync;
+  assert.equal(workspace.workspaceVersion(),1);
+  assert.deepEqual(workspace.view().goals,{});
+  assert.equal(workspace.draft(),'');
+  assert.deepEqual(pendingEvents(config),[]);
+  await workspace.submit('新消息');
+  assert.equal(pendingEvents(config)[0].envelope.workspace_version,1);
+  assert.equal(calls.filter(call=>call.path==='/workspace/reset').length,1);
+});
+
 test('invalid task reminder plans never invent or schedule a time and preserve the rest of the goal',()=>{
   const when='2099-03-01T12:15:00+08:00',valid={state:'scheduled',source:'agent',repeat:'weekly',weekday:1,explanation:'提前准备'};
   const clean=(plan,scheduledAt)=>{

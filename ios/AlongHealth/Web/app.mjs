@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=118';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=118';
-import {createEventWorkspace, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=118';
-import {recommendationCard} from './recommendations.mjs?v=118';
-import {dataSourceProvider} from './data-sources.mjs?v=118';
-import {taskResultBodyRelevant} from './task-results.mjs?v=118';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=118';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=118';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=118';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=119';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=119';
+import {createEventWorkspace, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=119';
+import {recommendationCard} from './recommendations.mjs?v=119';
+import {dataSourceProvider} from './data-sources.mjs?v=119';
+import {taskResultBodyRelevant} from './task-results.mjs?v=119';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=119';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=119';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=119';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -66,6 +66,7 @@ let connectionBusy = false;
 let agentConfig=validConfig(readStored(AGENT_KEY,{}))??{};
 let agentConnection = {status:agentConfig.token?'checking':'unconfigured',error:''};
 let eventWorkspace=null,eventWorkspaceBinding=null;
+let resetConfirmation=null,resetSubmitting=null;
 const okxStates=new Map();
 const okxPending=new Map();
 // 待回读的 OKX 目标：设置页重开时标记一次，原生状态回读后就清掉。
@@ -109,6 +110,8 @@ function disconnectEventWorkspace() {
   okxStates.clear();okxPending.clear();okxStale.clear();
   focusedEventRecommendation=null;selectedEventTaskId=null;pendingRecommendationOpen=null;eventTaskDetailOrigin='home';
   waitingForSavedGoal=false;
+  if (resetConfirmation) sheet.close();
+  resetConfirmation=null;resetSubmitting=null;
   lastNotificationProjection='';lastNotificationCheck=0;
 }
 function connectEventWorkspace(userId) {
@@ -123,7 +126,20 @@ function connectEventWorkspace(userId) {
     disconnectEventWorkspace();
     const binding={key:bindingKey};
     const workspace=createEventWorkspace({config:{...agentConfig,userId,storageScope},
-      canSync:()=>agentConnection.status==='ready',onChange:()=>{
+      canSync:()=>agentConnection.status==='ready',canReset:()=>agentConnection.workspaceReset===1,
+      onWorkspaceReset:()=>{
+        if (eventWorkspace!==workspace) return;
+        selectedEventTaskId=null;focusedEventRecommendation=null;pendingRecommendationOpen=null;
+        okxStates.clear();okxPending.clear();okxStale.clear();
+        agentBusy=false;agentBusyOwner=null;waitingForSavedGoal=false;eventTaskDetailOrigin='home';
+        notificationGeneration++;lastNotificationProjection='';
+        if (resetConfirmation) {resetConfirmation=null;sheet.close();}
+        settingsFrom='home';
+        if (screen!=='settings') screen='home';
+      },onResetConfirmed:()=>{
+        if (eventWorkspace!==workspace) return;
+        screen='home';settingsFrom='home';notice('已重置');
+      },onChange:()=>{
         if (eventWorkspace===workspace) renderEventUpdate();
       },
       onNotifications:window.AlongAgentBridge?.notification?value=>syncEventNotifications(value,binding):undefined});
@@ -133,7 +149,7 @@ function connectEventWorkspace(userId) {
     if (health!==state) persistHealthState(health);
     const view=eventWorkspace.view();
     waitingForSavedGoal=!view.activeGoalId&&!view.composing;
-    screen=screen==='settings'?'settings':view.activeGoalId?'home':'agent';
+    screen=screen==='settings'?'settings':view.activeGoalId||workspace.workspaceVersion()&&!view.composing?'home':'agent';
   }
 }
 let nativeHealthStatus=window.AlongHealthBridge?.refresh?'checking':'available';
@@ -215,7 +231,7 @@ async function refreshAgentConnection() {
     if (status.along!==true||status.ready!==true||!validUserId(status.userId))
       throw Error('Along 服务尚未就绪');
     connectEventWorkspace(status.userId);
-    agentConnection={status:'ready',error:'',httpStatus:null};
+    agentConnection={status:'ready',error:'',httpStatus:null,workspaceReset:status.workspaceReset};
     render();
     void eventWorkspace.sync();
     void Promise.resolve(window.AlongHealthBridge?.healthEvents?.()).catch(()=>{});
@@ -366,7 +382,7 @@ function serverStatusView() {
   if (agentConnection.status==='error') {
     const code=agentConnection.httpStatus;
     const reason=agentConnection.error||'连接检查失败';
-    if (agentConnection.incompatible) return {label:'已配对',kind:'none',detail:reason};
+    if (agentConnection.incompatible||code===426) return {label:'已配对',kind:'none',detail:reason};
     if (code===401||code===403) return {label:'已配对',kind:'none',detail:`凭据已失效，需要重新配对：${reason}`};
     if (typeof code==='number'&&code>=500) return {label:'已配对',kind:'none',detail:`服务暂不可用（Agent 未就绪）：${reason}`};
     // 拿不到状态码：请求多半没到 Host（网络不通、地址不对、服务没起）。
@@ -429,6 +445,9 @@ function settingsPage() {
       ${agentConfig.token?`<details class="agent-setup" data-agent-connection open><summary>重新配对</summary>${pairForm()}</details>`
         :`<details class="agent-setup" data-agent-connection open><summary>连接 Along</summary>${pairForm()}</details>`}
     </section>
+    ${eventWorkspace&&agentConnection.workspaceReset===1?`<section class="settings-section" aria-label="重置目标和任务">
+      <button class="section-link destructive" data-action="workspace-reset" ${resetSubmitting||connectionBusy?'disabled':''}>${resetSubmitting?'重置中…':eventWorkspace.pendingReset()?'正在确认重置结果 · 重试':'重置目标和任务'}</button>
+    </section>`:''}
   </main></div>`;
 }
 function connectionPage() {
@@ -503,14 +522,27 @@ async function syncEventNotifications(value,binding) {
 async function openEventNotification(route,synced=false) {
   if (!eventWorkspace||route?.userId!==eventWorkspace.view().userId||
     !['reminder','reminder_due','recommendation_ready','task_result'].includes(route.kind)) return;
+  if (!synced&&(nativePage||agentConnection.workspaceReset===1||eventWorkspace.workspaceVersion())) {
+    if (agentConnection.status==='checking') await initialConnectionCheck;
+    const workspace=eventWorkspace;
+    if (!workspace||route.userId!==workspace.view().userId||agentConnection.status!=='ready') return;
+    await workspace.sync();
+    if (eventWorkspace!==workspace||workspace.view().error) return;
+  }
+  const goal=eventWorkspace.view().goals[route.goalId];
+  if (!goal||goal.status!=='active') {
+    if (eventWorkspace.workspaceVersion()) {pendingRecommendationOpen=null;screen='home';render();}
+    else if (!synced&&['recommendation_ready','task_result'].includes(route.kind)) {
+      pendingRecommendationOpen={route,binding:eventWorkspaceBinding};void eventWorkspace.sync();
+    }
+    return;
+  }
   const recommendationMessage=eventWorkspace.view().messages.find(m=>m.goalId===route.goalId&&m.notificationEventId===route.eventId);
   if (['recommendation_ready','task_result'].includes(route.kind)&&!recommendationMessage) {
     pendingRecommendationOpen={route,binding:eventWorkspaceBinding};
     if (!synced) void eventWorkspace.sync();
     return;
   }
-  const goal=eventWorkspace.view().goals[route.goalId];
-  if (!goal) return;
   if (!synced&&route.taskId&&!goal.tasks.some(t=>t.id===route.taskId)) {
     void eventWorkspace.sync();return;
   }
@@ -611,6 +643,28 @@ function openEventTaskCompleteConfirm(taskId) {
     ?'确认后完成本次安排，任务会继续按原计划续排，仍在动态任务里。'
     :'确认后任务会移入历史任务。';
   show(`<div class="sheet-head"><h2>确认完成</h2><button class="icon-button" data-action="close" aria-label="关闭">×</button></div><p class="sheet-copy">确认「${esc(task.content)}」已完成？${copy}</p><div class="sheet-actions"><button class="button sheet-main-button" data-action="event-task-complete-confirm" data-task-id="${esc(task.id)}">确认完成</button><button class="button secondary" data-action="event-task-complete-cancel">取消</button></div>`);
+}
+function openWorkspaceReset() {
+  if (!eventWorkspace||agentConnection.workspaceReset!==1||connectionBusy||resetSubmitting) return;
+  if (eventWorkspace.pendingReset()) {void confirmWorkspaceReset(eventWorkspace);return;}
+  resetConfirmation={workspace:eventWorkspace,version:eventWorkspace.workspaceVersion()};
+  show('<div class="sheet-head"><h2>重置目标和任务？</h2></div><p class="sheet-copy">这会清空你当前的目标、任务和相关对话，停止任务提醒，适用于此账号的所有设备。Along 会保留已记住的长期偏好。重置后无法在 App 中恢复。</p><div class="sheet-actions"><button class="button secondary" data-action="workspace-reset-cancel" autofocus>取消</button><button class="button secondary destructive" data-action="workspace-reset-confirm">重置</button></div>');
+}
+async function confirmWorkspaceReset(workspace,expectedVersion) {
+  if (workspace!==eventWorkspace||connectionBusy||resetSubmitting) return;
+  resetSubmitting=workspace;
+  render();
+  try {
+    await workspace.resetWorkspace(expectedVersion);
+  } catch(error) {
+    if (eventWorkspace!==workspace) return;
+    notice(workspace.pendingReset()?'正在确认重置结果':error?.message||'重置未完成');
+  } finally {
+    if (resetSubmitting===workspace) {resetSubmitting=null;render();}
+  }
+  if (eventWorkspace===workspace&&!workspace.pendingReset()) {
+    await workspace.sync({afterCurrent:true});
+  }
 }
 async function completeEventTask(taskId) {
   if (!eventWorkspace||!taskId) return;
@@ -824,6 +878,7 @@ app.addEventListener('click', event => {
     return;
   }
   if (action==='settings-back') {screen=settingsFrom||'home';render();return;}
+  if (action==='workspace-reset') {openWorkspaceReset();return;}
   if (action==='settings-retry-connection') {void refreshAgentConnection().then(()=>render());return;}
   if (action==='settings-retry-health') {void refreshFromNative(true).then(()=>render());return;}
   if (action==='new-goal') {beginNewGoal();return;}
@@ -948,6 +1003,11 @@ window.addEventListener('along-notification-open',event=>{
 sheet.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
   if (action === 'close') sheet.close();
+  if (action==='workspace-reset-cancel'||action==='workspace-reset-confirm') {
+    const confirmation=resetConfirmation;
+    resetConfirmation=null;sheet.close();
+    if (action==='workspace-reset-confirm'&&confirmation) void confirmWorkspaceReset(confirmation.workspace,confirmation.version);
+  }
   if (action === 'event-task-complete-cancel') sheet.close();
   if (action === 'event-task-complete-confirm') {
     const taskId = event.target.closest('[data-action]')?.dataset.taskId;
@@ -979,7 +1039,7 @@ async function restoreAlongConnection() {
   }
 }
 const connectionRestoration=restoreAlongConnection();
-void connectionRestoration.then(async()=>{
+const initialConnectionCheck=connectionRestoration.then(async()=>{
   const config=agentConfig;
   if (config.token) {
     if (eventConnection()) {

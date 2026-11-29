@@ -53,6 +53,7 @@ enum PhoneSourceCoordinatorError: String, LocalizedError {
     private var unavailableOperations = Set<UUID>()
     private var verifiedUsers: [UUID: String] = [:]
     private var blockedScopes = Set<String>()
+    private var reconciledWorkspace: (binding: String, version: Int)?
     private var collections: [String: (UUID, Task<OKXDeviceObservation, Error>)] = [:]
 
     init(client: OKXDeviceClient = OKXDeviceClient(), transport: Transport? = nil,
@@ -204,6 +205,13 @@ enum PhoneSourceCoordinatorError: String, LocalizedError {
         try await recoverRevocation(&state, operation)
         try await retryDelivery(&state, operation)
         return try snapshot(state, operation)
+    }
+
+    func reconcileWorkspace(version: Int) {
+        guard version > 0, protectedDataAvailable(), let pair = connection(), let binding = try? Self.binding(pair) else { return }
+        if let previous = reconciledWorkspace, previous.binding == binding, previous.version >= version { return }
+        reconciledWorkspace = (binding, version)
+        resumeForeground()
     }
 
     func resumeForeground() {
