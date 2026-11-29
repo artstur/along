@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=119';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=119';
-import {validateGoalReply} from './goal-agent-core.mjs?v=119';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=119';
-import {safeRecommendation} from './recommendations.mjs?v=119';
-import {safeDataSources} from './data-sources.mjs?v=119';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=119';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=119';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=120';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=120';
+import {validateGoalReply} from './goal-agent-core.mjs?v=120';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=120';
+import {safeRecommendation} from './recommendations.mjs?v=120';
+import {safeDataSources} from './data-sources.mjs?v=120';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=120';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=120';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -195,7 +195,7 @@ function cleanTaskTrigger(t) {
   const conditions=[];
   for(const c of t.conditions) {
     if(!record(c))return {};
-    if(['source_ready','source_updated'].includes(c.kind)&&c.provider==='okx'&&c.capability==='trading_account_summary')conditions.push({kind:c.kind,provider:c.provider,capability:c.capability});
+    if(['source_ready','source_updated'].includes(c.kind)&&c.provider==='okx'&&['trading_account_summary','trading_history'].includes(c.capability))conditions.push({kind:c.kind,provider:c.provider,capability:c.capability});
     else if(c.kind==='task_completed'&&id(c.task_id))conditions.push({kind:c.kind,task_id:c.task_id});
     else if(c.kind==='health_available'&&['steps','workout','active_energy','weight','resting_heart_rate','wrist_temperature','sleep'].includes(c.type))conditions.push({kind:c.kind,type:c.type});
     else return {};
@@ -228,13 +228,40 @@ function historyOf(value) {
   return {goalId:value.goalId,tasks,cursor:typeof value.cursor==='string'&&value.cursor.length>0?value.cursor:undefined,exhausted:value.exhausted===true};
 }
 
+function cleanOccurrence(task) {
+  const o=task.occurrence;
+  if (o===undefined) return {};
+  const a=o?.arrangement;
+  if (!record(o)||!id(o.id)||o.taskId!==task.id||!version(o.revision)||o.revision<1||
+      !['pending','completed','ignored','unconfirmed'].includes(o.result)||!record(a)||
+      !text(a.title,60)||!text(a.detail,1200)||!text(o.timezone,100)||
+      ![a.prepare_at,a.action_at,a.scheduled_at].every(absoluteTime)||
+      [a.action_until,a.confirm_until].some(at=>at!==undefined&&!absoluteTime(at))||
+      Date.parse(a.prepare_at)>Math.min(Date.parse(a.action_at),Date.parse(a.scheduled_at))||
+      Date.parse(a.action_until)<=Date.parse(a.action_at)||Date.parse(a.confirm_until)<=Date.parse(a.action_at)||
+      Date.parse(a.action_until)>Date.parse(a.confirm_until)) throw Error('本次安排格式不正确');
+  new Intl.DateTimeFormat('zh-CN',{timeZone:o.timezone});
+  return {occurrence:{id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
+    arrangement:{title:a.title,detail:a.detail,prepare_at:a.prepare_at,action_at:a.action_at,scheduled_at:a.scheduled_at,
+      action_until:a.action_until,confirm_until:a.confirm_until}}};
+}
+export function occurrenceActions(o,now=Date.now()) {
+  if (o.result==='unconfirmed') return ['completed'];
+  const a=o.arrangement;
+  if (o.result!=='pending'||Date.parse(a.prepare_at)>now||Date.parse(a.confirm_until)<=now) return [];
+  if (Date.parse(a.action_at)<=now&&!(Date.parse(a.action_until)<=now)) return ['completed','ignored'];
+  return ['ignored'];
+}
+export function historicalTask(task) {
+  return task.status==='done'||task.occurrence?.result==='ignored'||task.status==='open'&&task.occurrence?.result==='unconfirmed';
+}
 // One task of a goal, cleaned by the same rules the goal snapshot uses.
 function cleanGoalTask(task,goalId,seen) {
   if (!record(task)||!id(task.id)||(seen!==undefined&&seen.has(task.id))||task.goalId!==goalId||!text(task.content,120)||!version(task.currentRevision)||
       !['open','done','cancelled'].includes(task.status)) throw Error('任务同步格式不正确');
   seen?.add(task.id);
   return {id:task.id,goalId:goalId,content:task.content,status:task.status,revision:task.currentRevision,
-    ...cleanTaskReminder(task),...cleanTaskExecution(task.execution),...cleanTaskTrigger(task.trigger)};
+    ...cleanOccurrence(task),...cleanTaskReminder(task),...cleanTaskExecution(task.execution),...cleanTaskTrigger(task.trigger)};
 }
 // One page of a goal's tasks (history): same task rules, same goal identity as the snapshot.
 function safeTaskPage(items,goal) {
@@ -267,7 +294,7 @@ export function safeWorkspaceGoal(snapshot) {
       title:'下一步',detail:task.content,state:'planned'})),questions:[],connections:[]},goal.domain);
   if (!layout) throw Error('目标页面校验失败');
   return {id:goal.id,domain:goal.domain,status:goal.status,revision:goal.currentRevision,title:revision.title,
-    metric:metric??null,context,...(summary?{summary}:{}),tasks:cleanTasks,layout,dataSources:safeDataSources(snapshot.dataSources)};
+    metric:metric??null,context,...(summary?{summary}:{}),tasks:cleanTasks,hasAutomaticTasks:snapshot.hasAutomaticTasks===true,layout,dataSources:safeDataSources(snapshot.dataSources)};
 }
 
 function safeMessage(message,item) {
@@ -424,7 +451,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
         if (!record(goal)||key!==goal.id) throw Error('bad cache');
         saved.goals[key]=safeWorkspaceGoal({goal:{...goal,currentRevision:goal.revision},
           revision:{goalId:goal.id,revision:goal.revision,title:goal.title,status:goal.status,metric:goal.metric,context:goal.context},
-          tasks:goal.tasks.map(task=>({...task,currentRevision:task.revision})),dataSources:goal.dataSources});
+          hasAutomaticTasks:goal.hasAutomaticTasks,tasks:goal.tasks.map(task=>({...task,currentRevision:task.revision})),dataSources:goal.dataSources});
       }
       let migratedReceipt=false;
       for (const [key,message] of Object.entries(saved.messages)) {
@@ -461,7 +488,16 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       saved.returnGoalId=saved.returnGoalId??null;
       // 完成事实台账与历史任务分页缓存：坏条目丢弃，不让整份缓存作废。
       saved.completions=completionsOf(saved.completions);
-      saved.history=historyOf(saved.history);
+      for (const key of ['history','automaticPage']) {
+        const page=historyOf(saved[key]);
+        if (!page) {delete saved[key];continue;}
+        try {
+          page.tasks=page.tasks.map(task=>cleanGoalTask({...task,currentRevision:task.revision},page.goalId));
+          saved[key]=page;
+        } catch { delete saved[key]; }
+      }
+      saved.occurrenceReceipts=Object.fromEntries(Object.entries(record(saved.occurrenceReceipts)?saved.occurrenceReceipts:{})
+        .filter(([key,revision])=>id(key)&&version(revision)&&revision>0));
       if (saved.recommendationsVersion!==1&&(!version(saved.recommendationReplayAfter)||saved.recommendationReplayAfter>saved.cursor)) saved.recommendationReplayAfter=0;
       if (saved.conversationVersion!==1&&(!version(saved.conversationReplayAfter)||saved.conversationReplayAfter>saved.cursor)) saved.conversationReplayAfter=0;
       if (saved.taskCapabilityVersion!==1&&(!version(saved.taskCapabilityReplayAfter)||saved.taskCapabilityReplayAfter>saved.cursor)) saved.taskCapabilityReplayAfter=0;
@@ -636,7 +672,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const ids=new Set();
     const queued=new Set(pendingEvents(config).map(item=>item.event_id));
     for (const {envelope} of pendingEvents(config)) {
-      if (envelope?.kind==='task.completed'&&typeof envelope.task_id==='string') ids.add(envelope.task_id);
+      if (envelope?.kind==='task.completed'&&!envelope.payload?.occurrence_id&&typeof envelope.task_id==='string') ids.add(envelope.task_id);
     }
     for (const [taskId,entry] of Object.entries(completionsOf(state.completions))) {
       if (entry.outcome==='failed'||entry.outcome==='unknown') continue;
@@ -663,6 +699,29 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     }
     return ids;
   }
+  function pendingOccurrence(o) {
+    return pendingEvents(config).some(row=>row.envelope?.payload?.occurrence_id===o.id)||
+      state.occurrenceReceipts?.[o.id]===o.revision;
+  }
+  function occurrenceFailure(eventId) {
+    const failure=readEventFailures(config).find(row=>row.event_id===eventId);
+    if (!failure) return '';
+    return ({occurrence_scope_changed:'安排归属已更新',occurrence_changed:'本次安排已更新，请重新选择',
+      occurrence_action_closed:'本次操作窗口已关闭',workspace_version_changed:'工作区已更新'})[failure.reason]??'本次操作未受理';
+  }
+  async function actOnOccurrence(taskId,occurrenceId,revision,action) {
+    const goalId=state.activeGoalId, task=taskById(goalId,taskId), o=task?.occurrence;
+    if (!o||o.id!==occurrenceId||o.revision!==revision||task.status!=='open'||task.trigger?.actor!=='user'||
+        !occurrenceActions(o).includes(action)) throw Error('本次安排已更新，请重新选择');
+    if (pendingOccurrence(o)) throw Error('本次操作正在提交');
+    const kind='task.'+action;
+    const receipt=await queueEvent(config,{event_type:'along.message',kind,goal_id:goalId,task_id:taskId,
+      occurred_at:new Date().toISOString(),timezone:o.timezone,workspace_version:workspaceVersion()||undefined,
+      payload:{event_type:'along.message',kind,task_id:taskId,occurrence_id:o.id,expected_revision:revision}},{send:false});
+    if (!receipt.ok) throw Error(receipt.reason);
+    onChange();
+    return receipt.event_id;
+  }
   /**
    * 提交一次完成事实：组装既有 `task.completed` 信封并入队（发送由随后的 sync 完成）。
    * 状态只来自服务端快照——这里不改任何任务状态，任务是否完成由服务端回执后的同步结果决定。
@@ -671,7 +730,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const generation=workspaceVersion();
     const goalId=state.activeGoalId, goal=goalId?state.goals[goalId]:undefined;
     const task=goal?.tasks.find(item=>item.id===taskId);
-    if (!goal||!task||task.status!=='open') throw Error('该任务当前不可完成');
+    if (!goal||!task||task.occurrence||task.status!=='open'||task.trigger?.actor==='agent') throw Error('该任务当前不可完成');
     if (pendingTaskCompletions().has(taskId)) throw Error('完成反馈已提交');
     const completedAt=new Date().toISOString();
     const assembled=assembleEnvelope({event_type:'along.message',kind:'task.completed',occurred_at:completedAt,
@@ -728,23 +787,25 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
    * 历史任务按需翻页：目标快照只带最近 200 条任务，更早的按页取回，不放大每次同步的快照。
    * 返回本次新增的任务数与是否已到尽头。
    */
-  async function loadHistoryPage() {
+  async function loadHistoryPage(automatic=false) {
+    const useAutomatic=automatic && state.occurrenceContract===1;
+    const cacheKey=useAutomatic?'automaticPage':'history';
     const goalId=state.activeGoalId, goal=goalId?state.goals[goalId]:undefined;
     if (!goalId||!goal) throw Error('没有选中目标');
-    const history=historyOf(state.history);
+    const history=historyOf(state[cacheKey]);
     const current=history&&history.goalId===goalId?history:{tasks:[],cursor:undefined,exhausted:false};
     if (current.exhausted) return {added:0,exhausted:true};
     if (!canRequest()) throw Error('Along 服务尚未确认可用');
     // 记住发起请求时的那一批（游标）、序号与会话：响应只能写回同一目标、同一批次、同一会话。
     const batch=current.cursor, seq=++historySeq, session=historySession;
     const page=await agentCall(config,'/sync',{after_seq:state.cursor,limit:1,conversation_version:1,...protocol(),
-      tasks_page:{goal_id:goalId,status:'done',limit:50,...(current.cursor?{cursor:current.cursor}:{})}});
+      tasks_page:{goal_id:goalId,...(useAutomatic?{actor:'agent'}:{status:'done',...(state.occurrenceContract===1?{history:true}:{})}),limit:50,...(current.cursor?{cursor:current.cursor}:{})}});
     // 迟到的响应（换了目标导致会话作废、期间换了目标、同目标已翻到别的批次，或已有更新的批次落地）直接丢弃：
     // 它不得改写当前目标的卡片、游标与「加载更早的任务」收口状态。
     if (!canRequest()||session!==historySession) return {added:0,exhausted:true};
     if (state.activeGoalId!==goalId) return {added:0,exhausted:true};
     if (seq<=appliedHistorySeq) return {added:0,exhausted:true};
-    const latest=historyOf(state.history);
+    const latest=historyOf(state[cacheKey]);
     const entry=latest&&latest.goalId===goalId?latest:undefined;
     if ((entry?.cursor??undefined)!==batch) return {added:0,exhausted:true};
     appliedHistorySeq=seq;
@@ -754,12 +815,12 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const pageTasks=safeTaskPage(tasksPage.items,goal);
     const cursor=typeof tasksPage.nextCursor==='string'&&tasksPage.nextCursor.length>0?tasksPage.nextCursor:undefined;
     // 已经看得见的（快照里的已完成任务 + 已翻过的页）不算新增：翻页要一直翻到出现新的历史任务为止。
-    const visible=new Set([...goal.tasks.filter(task=>task.status==='done').map(task=>task.id),
+    const visible=new Set([...goal.tasks.filter(task=>useAutomatic?task.trigger?.actor==='agent':historicalTask(task)).map(task=>task.id),
       ...current.tasks.map(task=>task.id)]);
     const fresh=pageTasks.filter(task=>!visible.has(task.id));
     const known=new Set(current.tasks.map(task=>task.id));
     const tasks=[...current.tasks,...fresh.filter(task=>!known.has(task.id))];
-    const next={...state,history:{goalId,tasks,cursor,exhausted:cursor===undefined}};
+    const next={...state,[cacheKey]:{goalId,tasks,cursor,exhausted:cursor===undefined}};
     try { save(next); } catch { state=next; }
     onChange();
     return {added:fresh.length,exhausted:cursor===undefined};
@@ -768,17 +829,17 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
   function historyTasks() {
     const goal=state.activeGoalId?state.goals[state.activeGoalId]:undefined;
     if (!goal) return [];
-    const base=goal.tasks.filter(task=>task.status==='done');
+    const base=goal.tasks.filter(historicalTask);
     const history=historyOf(state.history);
     if (!history||history.goalId!==goal.id) return base;
-    const seen=new Set(base.map(task=>task.id));
+    const seen=new Set(goal.tasks.map(task=>task.id));
     return [...base,...history.tasks.filter(task=>!seen.has(task.id))];
   }
   /** 历史任务是否已翻到尽头（没翻过时保守当作还有更早的，翻页确认后才收口）。 */
-  function historyExhausted() {
+  function historyExhausted(automatic=false) {
     const goal=state.activeGoalId?state.goals[state.activeGoalId]:undefined;
     if (!goal) return true;
-    const history=historyOf(state.history);
+    const history=historyOf(automatic && state.occurrenceContract===1?state.automaticPage:state.history);
     if (!history||history.goalId!==goal.id) return false;
     return history.exhausted;
   }
@@ -786,11 +847,24 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
    * 某个目标的某个任务：先看目标快照，再看按需翻页取回的那部分。
    * 分页加载出来的历史卡片因此也能打开自己的详情。
    */
+  function automaticTasks() {
+    const goal=state.goals[state.activeGoalId];
+    if (!goal) return [];
+    const cached=historyOf(state.automaticPage);
+    const base=goal.tasks;
+    const seen=new Set(base.map(t=>t.id));
+    const other=state.occurrenceContract===1?(cached?.goalId===goal.id?cached.tasks:[]):historyTasks();
+    return [...base,...other.filter(task=>!seen.has(task.id))]
+      .filter(task=>task.goalId===goal.id && task.trigger?.actor==='agent' && task.status!=='cancelled');
+  }
   function taskById(goalId,taskId) {
     const goal=goalId?state.goals[goalId]:undefined;
     if (!goal||!id(taskId)) return undefined;
     const found=goal.tasks.find(task=>task.id===taskId);
     if (found) return found;
+    const automatic=historyOf(state.automaticPage);
+    const paged=automatic?.goalId===goalId&&automatic.tasks.find(task=>task.id===taskId&&task.goalId===goalId);
+    if (paged) return paged;
     const history=historyOf(state.history);
     if (!history||history.goalId!==goal.id) return undefined;
     return history.tasks.find(task=>task.id===taskId);
@@ -822,7 +896,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
    */
   function deferredCompletion(item) {
     const envelope=item?.envelope;
-    if (envelope?.kind!=='task.completed'||typeof envelope.task_id!=='string') return false;
+    if (envelope?.payload?.occurrence_id||envelope?.kind!=='task.completed'||typeof envelope.task_id!=='string') return false;
     if (!unconfirmedTasks().has(envelope.task_id)) return false;
     const entry=completionsOf(state.completions)[envelope.task_id];
     return entry?.eventId!==envelope.event_id;
@@ -934,10 +1008,18 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     }
     const pendingBefore=JSON.stringify([pendingEvents(config),readEventFailures(config)]);
     // 还没确认状态的那条完成事实先不送达：等核对结果，别让服务端记成第二次完成。
+    const actions=new Map(pendingEvents(config).filter(row=>row.envelope?.payload?.occurrence_id)
+      .map(row=>[row.event_id,row.envelope.payload]));
     const flushed=await flushEventQueue(config,{defer:item=>!canRequest()||generation!==workspaceVersion()||deferredCompletion(item)});
     if (!canRequest()||generation!==workspaceVersion()) return;
     // 投递的终态回执先记到各自的完成事实上：受理了就不再是「待完成」，终态拒收就回到可重试。
     // 这一步与同步成败无关，也不依赖本地失败台账（那份台账有上限，会被别的任务挤掉）。
+    for (const outcome of flushed?.outcomes??[]) {
+      const action=actions.get(outcome.event_id);
+      if (!action) continue;
+      if (outcome.status==='accepted'||outcome.status==='duplicate')
+        save({...state,occurrenceReceipts:{...state.occurrenceReceipts,[action.occurrence_id]:action.expected_revision}});
+    }
     recordDeliveryOutcomes(flushed?.outcomes);
     if (JSON.stringify([pendingEvents(config),readEventFailures(config)])!==pendingBefore) onChange();
     // 分页游标：回放与普通同步都要按服务端给的 nextCursor 接着取页，不能跳回旧游标——
@@ -998,6 +1080,11 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
         previous=item.seq;seqs.push(item.seq);
         if (item.goalId!==undefined) {
           const goal=safeWorkspaceGoal(item.payload.snapshot);
+          if (item.payload.snapshot.occurrenceContract===1) next.occurrenceContract=1;
+          for (const task of goal.tasks) {
+            const o=task.occurrence;
+            if (o && next.occurrenceReceipts?.[o.id]<o.revision) delete next.occurrenceReceipts[o.id];
+          }
           if (goal.id!==item.goalId) throw Error('目标同步关联不正确');
           if (!next.goals[goal.id]||goal.revision>=next.goals[goal.id].revision) next.goals[goal.id]=goal;
         }
@@ -1049,13 +1136,13 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     if (onNotifications&&canRequest()) {
       // Reconcile only a complete sync. A torn page, stale connection or offline cache must never withdraw other tasks.
       const active=Object.values(state.goals).filter(g=>g.status==='active');
-      const reminders=active.flatMap(g=>g.tasks.filter(t=>t.status==='open'&&(!t.trigger||t.trigger.actor==='user'||t.trigger.notifyBefore===true)&&
+      const reminders=active.flatMap(g=>g.tasks.filter(t=>t.status==='open'&&(!t.occurrence||t.occurrence.result==='pending'&&!(Date.parse(t.occurrence.arrangement.confirm_until)<=Date.now()))&&(!t.trigger||t.trigger.actor==='user'||t.trigger.notifyBefore===true)&&
         (Date.parse(t.scheduledAt)>Date.now()||recurringPlan(t)))
-        .map(t=>({goalId:g.id,taskId:t.id,revision:t.revision,scheduledAt:new Date(t.scheduledAt).toISOString(),body:t.content,
+        .map(t=>({goalId:g.id,taskId:t.id,revision:t.revision,scheduledAt:new Date(t.scheduledAt).toISOString(),body:t.occurrence?.arrangement.title??t.content,...(t.occurrence?{occurrenceId:t.occurrence.id}:{}),
           ...(recurringPlan(t)?{repeat:t.reminderPlan.repeat,timezone:t.reminderPlan.timezone,
             ...(t.reminderPlan.wallTime?{wallTime:t.reminderPlan.wallTime}:{}),
             ...(t.reminderPlan.repeat==='weekly'?{weekday:t.reminderPlan.weekday}:{})}:{})})));
-      const activeTasks=active.flatMap(g=>g.tasks.filter(t=>t.status==='open').map(t=>({goalId:g.id,taskId:t.id,revision:t.revision})));
+      const activeTasks=active.flatMap(g=>g.tasks.filter(t=>t.status==='open'&&(!t.occurrence||t.occurrence.result==='pending')).map(t=>({goalId:g.id,taskId:t.id,revision:t.revision,...(t.occurrence?{occurrenceId:t.occurrence.id}:{})})));
       const queued=state.notificationResults??[];
       const results=queued.filter(r=>applicableResult(r,state.goals));
       // 归属标识用 bindingScopeId，不再用叶指纹：换叶证书不会被当成新用户
@@ -1078,6 +1165,6 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       .finally(()=>{flight=null;if(!disposed&&lastError!==beforeError) onChange();});
     return flight;
   }
-  return {view,draft,setDraft,select,leaveConversation,prepareRecommendationFeedback,completeTask,pendingTaskCompletions,acceptedTaskCompletions,loadHistoryPage,historyTasks,historyExhausted,taskById,submit,sync,workspaceVersion,pendingReset,resetWorkspace,
+  return {view,draft,setDraft,select,leaveConversation,prepareRecommendationFeedback,actOnOccurrence,pendingOccurrence,automaticTasks,occurrenceFailure,completeTask,pendingTaskCompletions,acceptedTaskCompletions,loadHistoryPage,historyTasks,historyExhausted,taskById,submit,sync,workspaceVersion,pendingReset,resetWorkspace,
     dispose:()=>{disposed=true;retireEventAuthority(config);}};
 }

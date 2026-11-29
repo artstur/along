@@ -9,7 +9,7 @@ const id=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test
 const eventId=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9:_.-]{0,179}$/.test(value);
 const same=(a,b)=>a?.userId===b?.userId&&a?.deviceId===b?.deviceId;
 const systemSecond=value=>Math.floor(Date.parse(value)/1000)*1000;
-const sameOccurrence=(a,b)=>a.goalId===b.goalId&&a.taskId===b.taskId&&systemSecond(a.scheduledAt)===systemSecond(b.scheduledAt);
+const sameOccurrence=(a,b)=>a.goalId===b.goalId&&a.taskId===b.taskId&&a.occurrenceId===b.occurrenceId&&systemSecond(a.scheduledAt)===systemSecond(b.scheduledAt);
 function civil(at,timezone) {
   const fields=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:timezone,hourCycle:'h23',
     year:'numeric',month:'2-digit',day:'2-digit',weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date(at)).map(p=>[p.type,p.value]));
@@ -38,7 +38,7 @@ function validRecurrence(row) {
 }
 function coversOccurrence(receipt,route) {
   if (sameOccurrence(receipt,route)) return true;
-  if (!receipt.repeat||receipt.goalId!==route.goalId||receipt.taskId!==route.taskId||
+  if (route.occurrenceId||!receipt.repeat||receipt.goalId!==route.goalId||receipt.taskId!==route.taskId||
       Date.parse(route.scheduledAt)<Date.parse(receipt.scheduledAt)) return false;
   return recurringInstant(route.scheduledAt,receipt)===systemSecond(route.scheduledAt);
 }
@@ -47,7 +47,8 @@ function relevant(route,detail) {
   if (detail?.goal?.id!==route.goalId||detail.goal.status!=='active') return false;
   const task=route.taskId&&detail.tasks?.find(t=>t.id===route.taskId&&t.goalId===route.goalId);
   if (route.taskId&&(!task||task.status==='cancelled')) return false;
-  if (route.kind==='reminder_due') return task?.status==='open'&&
+  if (route.kind==='reminder_due') return task?.status==='open'&&task.occurrence?.id===route.occurrenceId&&
+    (!task.occurrence||task.occurrence.result==='pending')&&
     [task.scheduledAt,task.previousDailyOccurrence].some(at=>Date.parse(at)===Date.parse(route.scheduledAt));
   return taskResultRelevant(route,detail.goal,task);
 }
@@ -58,11 +59,11 @@ function notification(item,who) {
       (item.taskId!==undefined&&!id(item.taskId))) return null;
   let scheduledAt;
   if (n.kind==='reminder_due') {
-    if (!item.taskId||!Number.isFinite(Date.parse(n.scheduled_at))) return null;
+    if (!item.taskId||n.occurrence_id!==undefined&&!id(n.occurrence_id)||!Number.isFinite(Date.parse(n.scheduled_at))) return null;
     scheduledAt=n.scheduled_at;
   }
   const route={userId:who.userId,goalId:item.goalId,...(item.taskId?{taskId:item.taskId}:{}),
-    eventId:n.event_id,revision:n.revision,kind:n.kind,...(scheduledAt?{scheduledAt}:{}),
+    eventId:n.event_id,revision:n.revision,kind:n.kind,...(scheduledAt?{scheduledAt,...(n.occurrence_id?{occurrenceId:n.occurrence_id}:{})}:{}),
     ...(resultEvidence(item.payload)?{evidence:resultEvidence(item.payload)}:{})};
   return relevant(route,item.payload.snapshot)?route:null;
 }
@@ -115,14 +116,14 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
   function scheduled(who,input) {
     checkBinding(who,input);
     if (!Array.isArray(input.reminders)||input.reminders.length>64||input.reminders.some(r=>!r||!id(r.goalId)||
-      !id(r.taskId)||!Number.isSafeInteger(r.revision)||r.revision<0||!Number.isFinite(Date.parse(r.scheduledAt))||!validRecurrence(r)))
+      !id(r.taskId)||r.occurrenceId!==undefined&&(!id(r.occurrenceId)||r.repeat!==undefined)||!Number.isSafeInteger(r.revision)||r.revision<0||!Number.isFinite(Date.parse(r.scheduledAt))||!validRecurrence(r)))
       throw new HostError('系统排程回执格式不正确',400);
     const previous=ownsState(who)&&input.notificationScope===state.notificationScope?state:start(who,input.notificationScope);
     // A request disappears from pending when it fires. Retain that occurrence through the remote retry window.
     const justFired=previous.scheduled.filter(r=>Date.parse(r.scheduledAt)<=now()&&Date.parse(r.scheduledAt)+lifetime>now())
-      .map(({goalId,taskId,revision,scheduledAt})=>({goalId,taskId,revision,scheduledAt}));
-    const rows=input.reminders.map(({goalId,taskId,revision,scheduledAt,repeat,timezone,weekday,firstScheduledAt,wallTime})=>
-      ({goalId,taskId,revision,scheduledAt,...(repeat?{repeat,timezone,firstScheduledAt,...(weekday?{weekday}:{}),...(wallTime?{wallTime}:{})}:{})}));
+      .map(({goalId,taskId,revision,scheduledAt,occurrenceId})=>({goalId,taskId,revision,scheduledAt,...(occurrenceId?{occurrenceId}:{})}));
+    const rows=input.reminders.map(({goalId,taskId,revision,scheduledAt,occurrenceId,repeat,timezone,weekday,firstScheduledAt,wallTime})=>
+      ({goalId,taskId,revision,scheduledAt,...(occurrenceId?{occurrenceId}:{}),...(repeat?{repeat,timezone,firstScheduledAt,...(weekday?{weekday}:{}),...(wallTime?{wallTime}:{})}:{})}));
     const next=[...justFired.filter(r=>!rows.some(n=>sameOccurrence(r,n))),...rows];
     if (JSON.stringify(next)!==JSON.stringify(previous.scheduled)) save({...previous,scheduled:next});
     return {userId:who.userId,accepted:rows.length};

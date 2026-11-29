@@ -11,7 +11,7 @@
 
 export const EVENT_SCHEMA_VERSION = '1';
 export const EVENT_TYPES = ['along.user_message', 'along.health_summary_updated', 'along.message'];
-export const MESSAGE_KINDS = ['task.completed', 'task.feedback', 'authorization.changed'];
+export const MESSAGE_KINDS = ['task.completed', 'task.ignored', 'task.feedback', 'authorization.changed'];
 // D5 七类健康类型（ios/AlongHealth/Sources/HealthKitReader.swift 的 sampleType）：adapter 由服务端按
 // 这份清单派生，客户端无 adapter 字段；未知类型保存为待适配、不进模型上下文（§2.2.4）。
 export const HEALTH_SUMMARY_TYPES = ['steps', 'workout', 'active_energy', 'weight', 'resting_heart_rate', 'wrist_temperature', 'sleep'];
@@ -175,11 +175,17 @@ function payloadReason(envelope) {
   }
   // along.message：kind 必填且与顶层一致（信封顶层也必须带同值 kind，与 Along Agent Schema 一致）；
   // task.completed/feedback 必须带 task_id；authorization.changed 无业务载荷（D15：接受并记录、不投递）。
-  const messageAllowed = ['kind', 'task_id', 'completed_at', 'note', 'reply_to_message_id'];
+  const messageAllowed = ['kind', 'task_id', 'occurrence_id','expected_revision', 'completed_at', 'note', 'reply_to_message_id'];
   for (const key of extra) if (!messageAllowed.includes(key)) return `message 载荷带了多余字段 ${key}`;
   if (!extra.includes('kind')) return 'message 载荷缺少 kind';
   if (!MESSAGE_KINDS.includes(payload.kind)) return 'message kind 无效';
   if (envelope.kind !== payload.kind) return 'envelope.kind 与 payload.kind 不一致';
+  if (payload.kind==='task.ignored'||payload.occurrence_id!==undefined||payload.expected_revision!==undefined) {
+    if (!['task.completed','task.ignored'].includes(payload.kind)||!isId(payload.occurrence_id)||
+        !Number.isSafeInteger(payload.expected_revision)||payload.expected_revision<1||!isId(envelope.goal_id)||
+        envelope.task_id!==payload.task_id||payload.note!==undefined||payload.reply_to_message_id!==undefined||
+        payload.completed_at!==undefined) return '本次安排或操作版本无效';
+  }
   if (payload.kind === 'authorization.changed') {
     if (payload.task_id !== undefined || payload.completed_at !== undefined || payload.note !== undefined
       || payload.reply_to_message_id !== undefined) return 'authorization.changed 不带业务载荷';

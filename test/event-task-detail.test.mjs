@@ -84,10 +84,16 @@ test('independent: mismatched recommendation route cannot navigate to another go
 
 test('typed tasks show their real activation label and completed calculation summary only in its own detail',async()=>{
  const {dom}=await fixture({typed:true});
+ assert.doesNotMatch(dom.app.innerHTML,/id="event-task-event_task"/);
+ assert.match(dom.app.innerHTML,/计算结果：1990 CNY/);
+ await dom.click({action:'event-automatic-tasks'});
+ assert.doesNotMatch(dom.app.innerHTML,/event-task-complete|待完成/);
  for(const [id,label] of [['event_task','数据源连接并可读取后执行'],['waiting_task','请补充每月可存金额'],['immediate_task','立即执行']]){
   const row=dom.app.innerHTML.split('id="event-task-'+id+'"')[1].split('</article>')[0];assert.ok(row.includes(label));assert.doesNotMatch(row,/待安排|定时任务/);
  }
- assert.doesNotMatch(dom.app.innerHTML,/计算结果：1990/);
+ assert.match(dom.app.innerHTML,/上次结果 · 计算结果：1990/);
  await dom.click({action:'event-task-detail',taskId:'calc_task'});
  assert.match(dom.app.innerHTML,/已记录 1 次执行/);assert.match(dom.app.innerHTML,/计算结果：1990 CNY/);assert.doesNotMatch(dom.app.innerHTML,/周末徒步方案|连接数据源|agent-composer/);
+ await dom.click({action:'event-task-back'});
+ assert.match(dom.app.innerHTML,/<h2>自动任务<\/h2>/);
 });
