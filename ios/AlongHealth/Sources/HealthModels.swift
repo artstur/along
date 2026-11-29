@@ -230,6 +230,8 @@ enum HealthMetric: String, CaseIterable, Identifiable {
 struct HealthSummary {
     let selected: [HealthMetric]
     let capturedAt: Date
+    var previousStepDay: DateInterval?
+    var previousSteps: Int?
     var steps: Int?
     var workoutMinutes: Int?
     var workoutCount: Int?
@@ -336,6 +338,15 @@ struct HealthSummary {
             }
         }
         return context.isEmpty ? nil : context
+    }
+
+    func previousStepSummary(calendar: Calendar = .current) -> [String: Any]? {
+        guard selected.contains(.steps), let day = previousStepDay, day.end <= capturedAt else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return ["type": "steps", "unit": "count", "statistic": "sum", "availability": previousSteps == nil ? "unavailable" : "ok",
+                "value": previousSteps as Any? ?? NSNull(), "window": ["start": iso.string(from: day.start), "end": iso.string(from: day.end)],
+                "metric_version": iso.string(from: capturedAt), "timezone": calendar.timeZone.identifier, "summarizer_version": "along-health-v1"]
     }
 
     // The read revision, observation window and actual observed sleep times retain distinct meanings.
