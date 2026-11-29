@@ -331,3 +331,92 @@ test('the OKX row is re-read when the settings page is reopened and speaks the r
   assert.match(dom.app.innerHTML,/撤回仍待 Host 接收/,'撤回排队要说明仍待 Host 接收');
   assert.ok(calls.some(([action,id])=>action==='status'&&id==='g_okx'),'状态要从原生读');
 });
+
+test('the verified pairing syncs a saved legacy nickname, later edits, and clearing',async()=>{
+  const scope=`${ORIGIN}|${UID}`;
+  let nickname=null,revision=0;
+  let failed=false,offline=false;
+  const writes=[];
+  const request=async ({path,body,bindingScopeId})=>{
+    if(offline) throw Error('offline');
+    if(path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID};
+    if(path==='/profile') {
+      assert.equal(bindingScopeId,'scope-1');
+      if ('nickname' in body) {
+        writes.push(body);
+        if (revision===body.revision&&nickname!==body.nickname) {
+          nickname=body.nickname;
+          revision++;
+        }
+        if (failed) throw Error('response lost');
+      }
+      return {nickname,revision};
+    }
+    return {};
+  };
+  const initial=await app({paired:true,storage:{
+    [PROFILE_KEY]:JSON.stringify({version:2,nicknames:{[scope]:'旧昵称'}})
+  },request});
+  assert.equal(nickname,'旧昵称');
+  await initial.click({action:'open-settings'});
+  failed=true;
+  await initial.submitForm('nickname-form',{nickname:'新昵称'});
+  await settle();
+  assert.equal(nickname,'新昵称');
+  assert.match(initial.app.innerHTML,/新昵称/);
+  nickname='另一台设备的昵称';
+  revision++;
+  failed=false;
+  await initial.click({action:'settings-retry-connection'});
+  await settle();
+  assert.equal(nickname,'另一台设备的昵称');
+  assert.match(initial.app.innerHTML,/另一台设备的昵称/);
+
+  offline=true;
+  const dom=await app({paired:true,storage:Object.fromEntries(initial.store),request});
+  await dom.click({action:'open-settings'});
+  await dom.submitForm('nickname-form',{nickname:'离线昵称'});
+  nickname='远端更新';
+  revision++;
+  offline=false;
+  await dom.click({action:'settings-retry-connection'});
+  await settle();
+  assert.equal(nickname,'远端更新');
+  assert.match(dom.app.innerHTML,/远端更新/);
+  await dom.submitForm('nickname-form',{nickname:''});
+  await settle();
+  assert.equal(nickname,'');
+  assert.doesNotMatch(dom.app.innerHTML,/远端更新/);
+  assert.deepEqual(writes,[
+    {nickname:'旧昵称',revision:0},
+    {nickname:'新昵称',revision:1},
+    {nickname:'新昵称',revision:1},
+    {nickname:'离线昵称',revision:3},
+    {nickname:'',revision:4},
+  ]);
+});
+
+test('a second nickname save follows the first acknowledged edit',async()=>{
+  let nickname='初始昵称',revision=0;
+  const writes=[];
+  let releaseFirst;
+  const firstResponse=new Promise(resolve=>{releaseFirst=resolve;});
+  const dom=await app({paired:true,request:async ({path,body})=>{
+    if(path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID};
+    if(path!=='/profile') return {};
+    if ('nickname' in body) {
+      writes.push(body);
+      if (body.revision===revision) {nickname=body.nickname;revision++;}
+      if (writes.length===1) await firstResponse;
+    }
+    return {nickname,revision};
+  }});
+  await dom.click({action:'open-settings'});
+  await dom.submitForm('nickname-form',{nickname:'第一次'});
+  await settle();
+  await dom.submitForm('nickname-form',{nickname:'第二次'});
+  releaseFirst();
+  await settle();
+  assert.equal(nickname,'第二次');
+  assert.deepEqual(writes,[{nickname:'第一次',revision:0},{nickname:'第二次',revision:1}]);
+});
