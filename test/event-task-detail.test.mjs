@@ -33,8 +33,12 @@ async function fixture({records=true,typed=false,extraTasks=[]}={}) {
 test('the three home modules keep sources last and put plans only inside the bound task detail',async()=>{
   const {dom,calls}=await fixture();
   const html=dom.app.innerHTML;
-  assert.ok(html.indexOf('周末安排')<html.indexOf('动态任务'));
-  assert.ok(html.indexOf('动态任务')<html.indexOf('连接数据源'));
+  assert.ok(html.indexOf('周末安排')<html.indexOf('任务分类'));
+  assert.ok(html.indexOf('任务分类')<html.indexOf('连接数据源'));
+  assert.match(html,/<nav class="task-tabs" aria-label="任务分类">/);
+  assert.match(html,/data-action="event-task-pending" aria-current="page">待完成<\/button>/);
+  assert.match(html,/data-action="event-task-history" >已完成<\/button>/);
+  assert.match(html,/data-action="event-automatic-tasks" >跟进中<\/button>/);
   assert.doesNotMatch(html,/recommendation-card|依据来源|已记录 2 次执行/);
   assert.match(html,/执行时间/);
   assert.doesNotMatch(html,/task-schedule-tag/);
@@ -47,7 +51,7 @@ test('the three home modules keep sources last and put plans only inside the bou
   assert.doesNotMatch(dom.app.innerHTML,/task-schedule-tag/);
   assert.doesNotMatch(dom.app.innerHTML,/不属于这项任务的方案|连接数据源|agent-composer/);
   await dom.click({action:'event-task-back'});
-  assert.match(dom.app.innerHTML,/动态任务/);assert.doesNotMatch(dom.app.innerHTML,/recommendation-card/);
+  assert.match(dom.app.innerHTML,/任务分类/);assert.doesNotMatch(dom.app.innerHTML,/recommendation-card/);
   assert.equal(calls.some(r=>r.path==='/events'),false,'read-only details never send a user event');
 });
 test('user reminders keep their clock and completion action while scheduled Agent details keep the tag',async()=>{
@@ -115,15 +119,17 @@ test('typed tasks show their real activation label and completed calculation sum
  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-event_task"/);
  assert.match(dom.app.innerHTML,/计算结果：1990 CNY/);
  await dom.click({action:'event-automatic-tasks'});
- assert.doesNotMatch(dom.app.innerHTML,/event-task-complete|待完成/);
+ assert.doesNotMatch(dom.app.innerHTML,/event-task-complete/);
+ assert.match(dom.app.innerHTML,/data-action="event-automatic-tasks" aria-current="page">跟进中<\/button>/);
  for(const [id,label] of [['event_task','数据源连接并可读取后执行'],['waiting_task','请补充每月可存金额'],['immediate_task','立即执行']]){
-  const row=dom.app.innerHTML.split('id="event-task-'+id+'"')[1].split('</article>')[0];assert.ok(row.includes(label));assert.doesNotMatch(row,/待安排|定时任务/);
+  const row=dom.app.innerHTML.split('id="event-task-'+id+'"')[1].split('</article>')[0];assert.ok(row.includes(label));assert.equal(row.split(label).length-1,1,'等待条件不与执行时间摘要重复');assert.doesNotMatch(row,/待安排|定时任务/);
  }
  assert.match(dom.app.innerHTML,/上次结果 · 计算结果：1990/);
  await dom.click({action:'event-task-detail',taskId:'calc_task'});
  assert.match(dom.app.innerHTML,/已记录 1 次执行/);assert.match(dom.app.innerHTML,/计算结果：1990 CNY/);assert.doesNotMatch(dom.app.innerHTML,/周末徒步方案|连接数据源|agent-composer/);
  await dom.click({action:'event-task-back'});
- assert.match(dom.app.innerHTML,/<h2>自动任务<\/h2>/);
+ assert.match(dom.app.innerHTML,/data-action="event-automatic-tasks" aria-current="page">跟进中<\/button>/);
+ assert.doesNotMatch(dom.app.innerHTML,/event-task-history-back/);
 });
 
 
@@ -131,13 +137,15 @@ test('dynamic task headings summarize the action and keep the complete requireme
   const booking='预约周二瑜伽，开放预约时选晚间场次，若已约满则加入候补。';
   const steps='根据当天 Apple 健康同步的累计步数判断今天是否达标，并在数据齐全后更新结果';
   const arrangement={title:steps,detail:'按当天累计步数核对。',prepare_at:'2020-01-01T00:00:00Z',
-    action_at:'2020-01-01T01:00:00Z',scheduled_at:'2020-01-01T01:00:00Z'};
+    action_at:'2020-01-01T01:00:00Z',scheduled_at:'2020-01-01T01:00:00Z',action_until:'2099-01-01T00:00:00Z'};
   const task=(id,content)=>({id,content,goalId:'goal_detail',status:'open',revision:1});
   const {dom}=await fixture({extraTasks:[task('booking',booking),{...task('walking',steps),
     occurrence:{id:'walk_today',taskId:'walking',revision:1,timezone:'Asia/Shanghai',result:'pending',
-      steps:{target:8000,endAt:'2099-01-01T00:00:00Z'},arrangement}}]});
+      steps:{value:6240,target:8000,endAt:'2099-01-01T00:00:00Z'},arrangement}}]});
   assert.ok(dom.app.innerHTML.includes('<strong>预约周二瑜伽</strong>'));
   assert.ok(dom.app.innerHTML.includes('<strong>走满 8,000 步</strong>'));
+  assert.ok(dom.app.innerHTML.includes('已有 6,240 步，目标 8,000 步'));
+  assert.match(dom.app.innerHTML,/动作截止 · /);
   assert.ok(!dom.app.innerHTML.includes(booking));
   await dom.click({action:'event-task-detail',taskId:'booking'});
   assert.ok(dom.app.innerHTML.includes('<h1>预约周二瑜伽</h1>'));
@@ -163,7 +171,7 @@ test('authored action titles survive history and automatic lists, and ambiguous 
   await dom.click({action:'event-task-detail',taskId:'booked'});
   assert.ok(dom.app.innerHTML.includes('<p>晚间满员时加入候补。</p>'));
   await dom.click({action:'event-task-back'});
-  await dom.click({action:'event-task-history-back'});
+  await dom.click({action:'event-task-pending'});
   await dom.click({action:'event-automatic-tasks'});
   assert.ok(dom.app.innerHTML.includes('<strong>核对本月餐费</strong>'));
   assert.ok(!dom.app.innerHTML.includes('排除退款'));
