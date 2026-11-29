@@ -693,3 +693,37 @@ test('a paged history card opens its own detail and returns to the same history 
   await dom.click({action:'event-task-back'});
   assert.match(dom.app.innerHTML,/历史任务/);
 });
+
+test('a one-off occurrence retries its original revision and event after a lost receipt',async()=>{
+  const occurrence={id:'occ_one',taskId:'t_open',revision:2,result:'pending',timezone:'Asia/Shanghai',
+    arrangement:{title:'去徒步',detail:'走 A 线',prepare_at:'2026-01-01T00:00:00Z',scheduled_at:'2026-01-01T01:00:00Z',action_at:'2026-01-01T01:00:00Z'}};
+  const trigger={version:1,actor:'user',kind:'immediate',capability:'reminder',state:'pending',label:'立即执行',notifyBefore:true,conditions:[]};
+  const attempts=[];let seeded=false;
+  const {workspace}=setup(input=>{
+    if (input.path==='/events') {
+      attempts.push(input.body);
+      if (attempts.length===1) throw Error('断网');
+      return {status:'duplicate',event_id:input.body.event_id};
+    }
+    if (input.path!=='/sync') return {};
+    if (seeded&&attempts.length<2) return {items:[]};
+    const item=taskItem(attempts.length?'cancelled':'open',attempts.length?2:1);
+    Object.assign(item.payload.snapshot.tasks[0],{trigger,occurrence:{...occurrence,...(attempts.length?{revision:3,result:'ignored'}:{})}});
+    seeded=true;
+    return {items:[item]};
+  });
+  await workspace.sync();
+  await assert.rejects(workspace.completeTask('t_open'));
+  await assert.rejects(workspace.actOnOccurrence('t_open','occ_one',1,'completed'));
+  const eventId=await workspace.actOnOccurrence('t_open','occ_one',2,'ignored');
+  await workspace.sync();
+  assert.equal(workspace.pendingOccurrence(occurrence),true);
+  await assert.rejects(workspace.actOnOccurrence('t_open','occ_one',2,'completed'));
+  await workspace.sync();
+  assert.equal(attempts.length,2);
+  assert.deepEqual(attempts[0],attempts[1]);
+  assert.equal(attempts[1].event_id,eventId);
+  assert.equal(attempts[1].payload.expected_revision,2);
+  assert.equal(workspace.historyTasks()[0].occurrence.result,'ignored');
+  assert.equal(workspace.pendingOccurrence(workspace.historyTasks()[0].occurrence),false);
+});

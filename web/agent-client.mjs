@@ -1,4 +1,4 @@
-import {assembleEnvelope} from './event-envelope.mjs?v=119';
+import {assembleEnvelope} from './event-envelope.mjs?v=120';
 
 export const AGENT_KEY = 'along.agent.v1';
 // 事件待同步队列（docs/stage-a-tech-design.md §2.2.7，SD-4：队列落 web 层，协议层组件、不接任何 UI）。
@@ -102,7 +102,7 @@ async function sendQueuedEvent(config, item) {
     !pendingEvents(config).some(row=>row.event_id===item.event_id&&JSON.stringify(row.envelope)===envelope))
     return {event_id:item.event_id,status:'retry',error:'投递归属或事件已更新'};
   if(receipt?.event_id!==item.event_id)return {event_id:item.event_id,status:'retry',error:'回执事件不匹配'};
-  const taskId=item.envelope?.kind==='task.completed'&&typeof item.envelope.task_id==='string'?item.envelope.task_id:undefined;
+  const taskId=item.envelope?.kind==='task.completed'&&!item.envelope.payload?.occurrence_id&&typeof item.envelope.task_id==='string'?item.envelope.task_id:undefined;
   if (receipt?.status === 'accepted' || receipt?.status === 'duplicate') {
     dropPending(item.event_id,config,envelope);
     return {event_id:item.event_id, status:receipt.status, ...(taskId?{task_id:taskId}:{}), ...(receipt.received_seq !== undefined ? {received_seq:receipt.received_seq} : {})};
@@ -181,7 +181,7 @@ export function dropQueuedEvent(config, eventId) {
 export function dropQueuedCompletions(config, taskId) {
   if (typeof taskId!=='string'||taskId==='') return false;
   const queued=pendingEvents(config);
-  const isCompletion=item=>item?.envelope?.kind==='task.completed'&&item.envelope.task_id===taskId;
+  const isCompletion=item=>item?.envelope?.kind==='task.completed'&&!item.envelope.payload?.occurrence_id&&item.envelope.task_id===taskId;
   const kept=queued.filter(item=>!isCompletion(item));
   if (kept.length===queued.length) return false;
   writeStored(eventStorageKey(EVENT_QUEUE_KEY,config), kept);

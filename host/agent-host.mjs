@@ -295,6 +295,8 @@ async function handleAlongNewLink(req,res,path) {
       const query=new URLSearchParams({user_id:who.userId,goal_id:goalId,limit:String(pageLimit)});
       if (result.workspace) query.set('workspace_version',String(result.workspace.version));
       if (status) query.set('status',status);
+      if (request.actor==='agent') query.set('actor','agent');
+      if (request.history===true) query.set('history','1');
       if (cursor) query.set('cursor',cursor);
       result.tasks_page=await upstream(()=>bridge.call(`/along-source/api/tasks?${query.toString()}`,{method:'GET',identity:who}));
     }
