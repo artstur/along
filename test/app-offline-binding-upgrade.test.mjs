@@ -66,7 +66,10 @@ function preserved(dom,original,{online=false}={}) {
   for(const field of ['cursor','activeGoalId','returnGoalId','messages','drafts'])assert.deepEqual(after[field],before[field]);
   assert.deepEqual(after.goals.g_selected.tasks,before.goals.g_selected.tasks);
   assert.deepEqual(dom.read(SHARE).dailyDelegation,grant);assert.equal(dom.read(SHARE).dailyRevokedAt,undefined);
-  assert.ok(dom.calls.every(call=>['/connection/status','/sync'].includes(call.path)),'recovery must never submit a user message or reconfigure the Host');
+  for (const call of dom.calls) {
+    if (call.path==='/profile') assert.deepEqual(call.body,{},'recovery may only read the nickname');
+    else assert.ok(['/connection/status','/sync'].includes(call.path),'recovery must never submit a user message or reconfigure the Host');
+  }
   assert.ok(dom.notifications.every(call=>['eventTaskOpened',...(online?['eventTaskSync']:[])].includes(call.action)),'offline recovery must never reissue or withdraw a notification');
 }
 
@@ -148,6 +151,7 @@ test('network recovery continues the same user cache and cursor without resendin
     calls.push(input);
     if(input.path==='/connection/status')return {along:true,ready:true,eventProtocol:1,userId:USER,runtime:'dsh-superagent'};
     if(input.path==='/sync')return {items:[]};
+    if(input.path==='/profile')return {nickname:null,revision:0};
     throw Error('unexpected mutation '+input.path);
   }});
   await observableWorkspace(again);preserved(again,original,{online:true});

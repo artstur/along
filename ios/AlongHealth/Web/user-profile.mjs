@@ -7,7 +7,7 @@ export function scopeKey(host,userId) {return `${host}|${userId}`;}
 
 const CONTROL_CHARS=new RegExp('[\\u0000-\\u001f\\u007f]','g');
 export function cleanNickname(value) {
-  return typeof value==='string'?value.replace(CONTROL_CHARS,'').trim().slice(0,NICKNAME_MAX):'';
+  return typeof value==='string'?value.replace(CONTROL_CHARS,'').trim().slice(0,NICKNAME_MAX).replace(/[\uD800-\uDBFF]$/u,'').trimEnd():'';
 }
 
 export function readProfile(raw) {
