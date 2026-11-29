@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=130';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=130';
-import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=130';
-import {recommendationCard} from './recommendations.mjs?v=130';
-import {dataSourceProvider} from './data-sources.mjs?v=130';
-import {taskResultBodyRelevant} from './task-results.mjs?v=130';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=130';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=130';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=130';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=131';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=131';
+import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=131';
+import {recommendationCard} from './recommendations.mjs?v=131';
+import {dataSourceProvider} from './data-sources.mjs?v=131';
+import {taskResultBodyRelevant} from './task-results.mjs?v=131';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=131';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=131';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=131';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -844,21 +844,21 @@ function eventTaskDetail(goal,messages) {
 }
 function recommendationValidity(view) {
   const now=eventWorkspace.taskNow();
-  const clocks=scheduledTasks(view.goals[view.activeGoalId]?.tasks??[]).filter(t=>t.occurrence?.result==='pending'||t.occurrence?.steps).map(t=>{
+  const goal=view.goals[view.activeGoalId];
+  const clocks=scheduledTasks(goal?.tasks??[]).filter(t=>t.occurrence?.result==='pending'||t.occurrence?.steps).map(t=>{
     const o=t.occurrence;
     return [o.id,o.steps&&Date.parse(o.steps.endAt)<=now,Date.parse(o.arrangement.prepare_at)<=now,...occurrenceActions(o,now)].join(',');
   }).join('|');
-  return clocks+(view.goals[view.activeGoalId]?.suggestions??[]).map(s=>Date.parse(s.expiresAt)<=now).join(',')+view.messages.filter(m=>m.goalId===view.activeGoalId&&m.recommendation).map(m=>
+  return `${visibleGoalProgress(goal,now)}|`+clocks+(goal?.suggestions??[]).map(s=>Date.parse(s.expiresAt)<=now).join(',')+view.messages.filter(m=>m.goalId===view.activeGoalId&&m.recommendation).map(m=>
     `${m.eventId}:${Date.parse(m.recommendation.validUntil)<=now}:${m.recommendation.sources.map(s=>Date.parse(s.expiresAt)<=now).join(',')}`).join('|');
 }
 function refreshRecommendationValidity() {
   if (eventWorkspace&&recommendationValidity(eventWorkspace.view())!==renderedRecommendationValidity) renderEventUpdate();
 }
-function eventGoalSummary(goal,openTasks) {
-  if (goal.summary) return goal.summary;
-  const briefTasks=openTasks.map(taskHeading).filter(text=>text.length<=36&&!/[\r\n]/.test(text));
-  const examples=[...new Set(briefTasks)].slice(0,2).map(text=>`「${text}」`);
-  return examples.length?`目前从${examples.join('和')}着手。`:'';
+function visibleGoalProgress(goal,now) {
+  const progress=goal?.latestProgress;
+  if (progress?.validUntil&&window.AlongHealthBridge?.refresh&&nativeHealthStatus==='unlinked') return '';
+  return progress&&(!progress.validUntil||Date.parse(progress.validUntil)>now)?progress.text:'';
 }
 function agentMessageBody({role,text}) {
   return role==='assistant'?`<div class="task-result-prose">${readableResultText(text)}</div>`:`<p>${esc(text)}</p>`;
@@ -887,7 +887,7 @@ function eventWorkspacePage() {
     return summary&&['research','calculation'].includes(result.kind)
       ?[`<p><button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">${esc(summary)}</button></p>`]:[];
   }).join('');
-  const goalSummary=goal?eventGoalSummary(goal,openTasks):'';
+  const goalProgress=visibleGoalProgress(goal,eventWorkspace.taskNow());
   const goalPicker=`<div class="goal-switch"><label for="event-goal-select">当前目标</label><div class="goal-switch-actions"><div class="select-wrap"><select id="event-goal-select" aria-label="切换目标"><option value="" ${!view.activeGoalId?'selected':''}>新目标</option>${options}</select></div><button class="goal-add-button" data-action="new-goal">新建</button></div></div>`;
   const timeline=chatTimeline(messages);
   const history=messages.map((message,index)=>`${timeline[index]?`<time class="agent-time-divider" datetime="${esc(new Date(timeline[index].at).toISOString())}">${esc(timeline[index].label)}</time>`:''}<div ${message.notificationEventId?`id="event-message-${esc(message.notificationEventId)}"`: ''} class="agent-message ${message.role==='user'?'user':'assistant'}" data-event-id="${esc(message.eventId)}">${agentMessageBody(message)}${message.status==='pending'?'<p class="agent-disclaimer">待同步</p>':message.status==='rejected'||message.status==='failed'?'<p class="agent-disclaimer">发送未完成，请通过聊天重新说明。</p>':''}</div>`).join('');
@@ -896,10 +896,10 @@ function eventWorkspacePage() {
   const waiting=view.awaiting?`<div class="agent-message assistant pending" role="status"><div class="agent-thinking"><span aria-hidden="true"><i></i><i></i><i></i></span><p class="agent-thinking-status">Agent 正在回复…</p></div></div>`:'';
   const emptyNewGoal=newGoal&&!history&&!waiting;
   const conversation=`${newGoal?'':`<div class="agent-title"><h1>${esc(goal?.title||'')}</h1></div>`}<div class="agent-messages" role="log" aria-live="polite">${history}${waiting||(history?'':'<p class="agent-empty">说说你的想法，Along 会和你一起理清下一步。</p>')}</div>`;
-  const goalCard=goal?`<section class="goal-card"><h1>${esc(goal.title)}</h1>${(goal.linkedProgress??[]).map(line=>`<p>${esc(line)}</p>`).join('')}${goalSummary?`<p class="event-goal-summary">${esc(goalSummary)}</p>`:''}${goal.metric?`<p class="goal-note">${esc(goal.metric.target)} ${esc(goal.metric.unit)} · ${esc(goal.metric.period)}</p>`:''}<div class="card-actions"><button class="agent-action" data-action="event-chat">聊聊这个目标</button></div></section>`:'';
+  const goalCard=goal?`<section class="goal-card"><h1>${esc(goal.title)}</h1>${goal.summary?`<p class="event-goal-summary">${esc(goal.summary)}</p>`:''}${goalProgress?`<p class="event-goal-summary event-goal-progress">${esc(goalProgress)}</p>`:''}${goal.metric?`<p class="goal-note">${esc(goal.metric.target)} ${esc(goal.metric.unit)} · ${esc(goal.metric.period)}</p>`:''}<div class="card-actions"><button class="agent-action" data-action="event-chat">聊聊这个目标</button></div></section>`:'';
   const taskPanel=screen==='automatic'?automaticTasksPage(automatic,!eventWorkspace.historyExhausted(true))
     :screen==='history'?eventTaskHistory(goal,pendingCompletions)
-    :`<section class="task-section task-category-panel" aria-label="待完成"><div class="task-list">${openTasks.map(task=>eventTaskCard(task,pendingCompletions)).join('')||'<p class="agent-empty">通过聊天安排下一步。</p>'}</div>${suggestionChoices()}${resultLinks}</section>`;
+    :`<section class="task-section task-category-panel" aria-label="待完成">${(goal?.linkedProgress??[]).map(line=>`<p class="goal-note">${esc(line)}</p>`).join('')}<div class="task-list">${openTasks.map(task=>eventTaskCard(task,pendingCompletions)).join('')||'<p class="agent-empty">通过聊天安排下一步。</p>'}</div>${suggestionChoices()}${resultLinks}</section>`;
   const content=chat?`${backButton('agent-back','返回目标')}${emptyNewGoal?'<div class="new-goal-empty"><h1>说说你想做什么</h1><p>说说你的想法，Along 会和你一起理清下一步。</p></div>':conversation}`
     :goal&&screen==='task'?eventTaskDetail(goal,scopedMessages)
     :goal?`${goalCard}${taskTabs(screen)}${taskPanel}${screen==='home'?eventDataSources(goal):''}`:'';
