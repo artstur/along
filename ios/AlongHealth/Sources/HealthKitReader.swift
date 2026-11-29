@@ -51,6 +51,7 @@ final class HealthKitReader {
             let sleep = try await recentSleep(now: now, includeContext: includeContext, includeHistory: includeContext && includeComparisonHistory)
             result.sleepMinutes = sleep.latestMinutes
             result.sleepSummary = sleep.summary
+            result.closedSleep = sleep.closed
             result.recentHistory["sleep"] = sleep.history
         }
         if selection.contains(.activeEnergy) { result.activeEnergyKcal = try await todayActiveEnergy(now: now) }
@@ -311,7 +312,7 @@ final class HealthKitReader {
         })
     }
 
-    private func recentSleep(now: Date, includeContext: Bool, includeHistory: Bool) async throws -> (latestMinutes: Int?, summary: [String: Any]?, history: [String: Any]?) {
+    private func recentSleep(now: Date, includeContext: Bool, includeHistory: Bool) async throws -> (latestMinutes: Int?, summary: [String: Any]?, history: [String: Any]?, closed: [String: Any]?) {
         let window = SleepObservationWindow(now: now, calendar: .current)
         let start: Date
         if includeHistory {
@@ -343,7 +344,9 @@ final class HealthKitReader {
                   HKCategoryValueSleepAnalysis.allAsleepValues.contains(stage) else { return nil }
             return sleep.startDate < sleep.endDate ? DateInterval(start: sleep.startDate, end: sleep.endDate) : nil
         }
-        return window.summarize(ranges, includeHistory: includeHistory, stages: stages)
+        let latest = window.summarize(ranges, includeHistory: includeHistory, stages: stages)
+        let closed = includeContext ? window.mostRecentClosedSummary(ranges, stages: stages) : nil
+        return (latest.latestMinutes, latest.summary, latest.history, closed)
     }
 
     private func samples(of type: HKSampleType, predicate: NSPredicate?, limit: Int = HKObjectQueryNoLimit, sort: [NSSortDescriptor]? = nil) async throws -> [HKSample] {
@@ -509,6 +512,7 @@ enum ReaderError: LocalizedError {
                   state["user"] as? String == user else { return }
             var batches = [("lastContent", summary.eventSummaries())]
             if let closedDay = summary.previousStepSummary() { batches.append(("lastStepDayContent", [closedDay])) }
+            if let closedNight = summary.closedSleepSummary() { batches.append(("lastClosedSleepContent", [closedNight])) }
             for (key, summaries) in batches {
                 let content = try HealthEventOutbox.content(summaries)
                 guard state[key] as? String != content else { continue }
