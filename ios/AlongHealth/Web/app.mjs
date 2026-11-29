@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=132';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=132';
-import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=132';
-import {recommendationCard} from './recommendations.mjs?v=132';
-import {dataSourceProvider} from './data-sources.mjs?v=132';
-import {taskResultBodyRelevant} from './task-results.mjs?v=132';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=132';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=132';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=132';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=133';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=133';
+import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=133';
+import {recommendationCard} from './recommendations.mjs?v=133';
+import {dataSourceProvider} from './data-sources.mjs?v=133';
+import {taskResultBodyRelevant} from './task-results.mjs?v=133';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=133';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=133';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=133';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -797,7 +797,7 @@ function openWorkspaceReset() {
   if (!eventWorkspace||agentConnection.workspaceReset!==1||connectionBusy||resetSubmitting) return;
   if (eventWorkspace.pendingReset()) {void confirmWorkspaceReset(eventWorkspace);return;}
   resetConfirmation={workspace:eventWorkspace,version:eventWorkspace.workspaceVersion()};
-  show('<div class="sheet-head"><h2>重置目标和任务？</h2></div><p class="sheet-copy">这会清空你当前的目标、任务和相关对话，停止任务提醒，适用于此账号的所有设备。Along 会保留已记住的长期偏好。重置后无法在 App 中恢复。</p><div class="sheet-actions"><button class="button secondary" data-action="workspace-reset-cancel" autofocus>取消</button><button class="button secondary destructive" data-action="workspace-reset-confirm">重置</button></div>');
+  show('<div class="sheet-head"><h2>重置目标和任务？</h2></div><p class="sheet-copy">将清空此账号的目标、任务和相关对话，删除历史工单，停止提醒。已记住的长期偏好会保留。</p><div class="sheet-actions"><button class="button secondary" data-action="workspace-reset-cancel" autofocus>取消</button><button class="button secondary destructive" data-action="workspace-reset-confirm">重置</button></div>');
 }
 async function confirmWorkspaceReset(workspace,expectedVersion) {
   if (workspace!==eventWorkspace||connectionBusy||resetSubmitting) return;

@@ -124,7 +124,7 @@ test('workspace reset confirms once, reuses a lost receipt, and opens an empty w
   const dialog=document.querySelector('#sheet');
   const choose=action=>dialog.dispatch('click',{target:{closest:()=>({dataset:{action}})}});
   await dom.click({action:'workspace-reset'});
-  assert.match(dialog.innerHTML,/保留已记住的长期偏好/);
+  assert.match(dialog.innerHTML,/删除历史工单，停止提醒。已记住的长期偏好会保留/);
   await choose('workspace-reset-cancel');
   assert.deepEqual(resets,[]);
   await dom.click({action:'workspace-reset'});
