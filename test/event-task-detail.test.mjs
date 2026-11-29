@@ -120,10 +120,10 @@ test('independent: mismatched recommendation route cannot navigate to another go
 });
 
 
-test('typed tasks show their real activation label and completed calculation summary only in its own detail',async()=>{
+test('typed tasks show their real activation label and keep calculation results in follow-up',async()=>{
  const {dom}=await fixture({typed:true});
  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-event_task"/);
- assert.match(dom.app.innerHTML,/计算结果：1990 CNY/);
+ assert.doesNotMatch(dom.app.innerHTML,/计算结果：1990 CNY/);
  await dom.click({action:'event-automatic-tasks'});
  assert.doesNotMatch(dom.app.innerHTML,/event-task-complete/);
  assert.match(dom.app.innerHTML,/data-action="event-automatic-tasks" aria-current="page">跟进中<\/button>/);
@@ -136,6 +136,24 @@ test('typed tasks show their real activation label and completed calculation sum
  await dom.click({action:'event-task-back'});
  assert.match(dom.app.innerHTML,/data-action="event-automatic-tasks" aria-current="page">跟进中<\/button>/);
  assert.doesNotMatch(dom.app.innerHTML,/event-task-history-back/);
+});
+
+test('completed Agent research is accessible from follow-up and absent from pending tasks',async()=>{
+  const taskId='driving_research';
+  const {dom}=await fixture({extraTasks:[{
+    id:taskId,goalId:'goal_detail',status:'done',content:'调研学车流程与费用',revision:2,
+    trigger:{version:1,kind:'immediate',actor:'agent',capability:'research',state:'settled',label:'立即执行',conditions:[],notifyBefore:false},
+    execution:{version:1,count:1,records:[{id:'driving_research_exec',kind:'research',outcome:'researched',
+      executedAt:'2026-11-29T17:00:00Z',summary:'已生成研究方案'}]},
+  }]});
+  assert.match(dom.app.innerHTML,/data-action="event-task-complete" data-task-id="outing_task"/);
+  assert.doesNotMatch(dom.app.innerHTML,/data-task-id="driving_research"|已生成研究方案/);
+  await dom.click({action:'event-automatic-tasks'});
+  assert.match(dom.app.innerHTML,/上次结果 · 已生成研究方案/);
+  assert.match(dom.app.innerHTML,/data-action="event-task-detail" data-task-id="driving_research"/);
+  await dom.click({action:'event-task-detail',taskId});
+  assert.match(dom.app.innerHTML,/<h1>调研学车流程与费用<\/h1>/);
+  assert.match(dom.app.innerHTML,/<strong>已生成研究方案<\/strong>/);
 });
 
 
