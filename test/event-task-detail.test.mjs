@@ -101,7 +101,7 @@ test('typed tasks show their real activation label and completed calculation sum
 
 
 test('dynamic task headings summarize the action and keep the complete requirements in detail',async()=>{
-  const booking='预约周二瑜伽；开放预约时选择晚间场次，若已约满则加入候补。';
+  const booking='预约周二瑜伽，开放预约时选晚间场次，若已约满则加入候补。';
   const steps='根据当天 Apple 健康同步的累计步数判断今天是否达标，并在数据齐全后更新结果';
   const arrangement={title:steps,detail:'按当天累计步数核对。',prepare_at:'2020-01-01T00:00:00Z',
     action_at:'2020-01-01T01:00:00Z',scheduled_at:'2020-01-01T01:00:00Z'};
@@ -156,4 +156,12 @@ test('legacy headings separate a materials list or annotated route from the acti
     assert.ok(dom.app.innerHTML.includes(tasks[i].content));
     await dom.click({action:'event-task-back'});
   }
+});
+
+
+test('a prerequisite or second required action remains visible on a legacy card',async()=>{
+  const examples=['发出客户账单（前提：对方已签收）；未收到确认时保留草稿。',
+    '整理活动报名材料；并在今日下班前将报名表交给人事负责人。'];
+  const {dom}=await fixture({extraTasks:examples.map((content,i)=>({id:'condition_'+i,goalId:'goal_detail',content,status:'open',revision:1}))});
+  for(const text of examples) assert.ok(dom.app.innerHTML.includes('<strong>'+text+'</strong>'));
 });
