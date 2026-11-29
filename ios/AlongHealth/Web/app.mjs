@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=136';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=136';
-import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=136';
-import {recommendationCard} from './recommendations.mjs?v=136';
-import {dataSourceProvider} from './data-sources.mjs?v=136';
-import {taskResultBodyRelevant} from './task-results.mjs?v=136';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=136';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=136';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=136';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=138';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=138';
+import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=138';
+import {recommendationCard} from './recommendations.mjs?v=138';
+import {dataSourceProvider} from './data-sources.mjs?v=138';
+import {taskResultBodyRelevant} from './task-results.mjs?v=138';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=138';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=138';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=138';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -365,11 +365,19 @@ function topbar(caption='') {
 function backButton(action,label) {
   return `<button class="back-button icon-only" data-action="${esc(action)}" aria-label="${esc(label)}" title="${esc(label)}"><svg viewBox="0 0 12 24" aria-hidden="true"><path d="M9 18l-6-6 6-6"/></svg></button>`;
 }
+function goalMenu(id,currentId,goals) {
+  const current=goals.find(goal=>goal.id===currentId)??goals[0];
+  const options=goals.map(goal=>{
+    const selected=goal.id===current.id;
+    return `<button type="button" class="goal-option" data-action="goal-option" data-goal-picker="${esc(id)}" data-goal-id="${esc(goal.id)}" role="menuitemradio" aria-checked="${selected}" tabindex="-1"><span>${esc(goal.title)}</span></button>`;
+  }).join('');
+  return `<div class="goal-switch"><label for="${esc(id)}">当前目标</label><div class="goal-switch-actions"><div class="goal-menu" data-goal-menu="${esc(id)}"><button type="button" class="goal-menu-trigger" id="${esc(id)}" data-action="goal-menu-toggle" aria-label="切换目标：${esc(current.title)}" aria-haspopup="menu" aria-expanded="false" aria-controls="${esc(id)}-options"><span>${esc(current.title)}</span></button><div class="goal-menu-options" id="${esc(id)}-options" role="menu" aria-label="目标选项" hidden>${options}</div></div><button class="goal-add-button" data-action="new-goal">新建</button></div></div>`;
+}
 function demoModel(key=activeGoal) {
   return key==='finance'?financeView(finance):healthView(state);
 }
 function home() {
-  const picker=`<div class="goal-switch"><label for="goal-select">当前目标</label><div class="goal-switch-actions"><div class="select-wrap"><select id="goal-select" aria-label="切换目标"><option value="health" ${activeGoal==='health'?'selected':''}>健康 · 每周运动</option><option value="finance" ${activeGoal==='finance'?'selected':''}>理财 · 应急储备</option></select><span aria-hidden="true">⌄</span></div><button class="goal-add-button" data-action="new-goal">新建</button></div></div>`;
+  const picker=goalMenu('goal-select',activeGoal,[{id:'health',title:'健康 · 每周运动'},{id:'finance',title:'理财 · 应急储备'}]);
   const model=demoModel();
   const health=activeGoal!=='finance';
   const connection=model.connection;
@@ -729,13 +737,14 @@ function occurrenceCard(task,{detail=false,showTimeLabel=true}={}) {
   const title=taskHeading(task);
   const actions=task.status==='open'&&task.trigger?.actor==='user'?occurrenceActions(o,eventWorkspace.taskNow()):[];
   const stepProgress=o.steps?.value===undefined?'':`已有 ${o.steps.value.toLocaleString('zh-CN')} 步，目标 ${o.steps.target.toLocaleString('zh-CN')} 步`;
-  const status=o.steps?(o.result==='completed'?'已完成':o.result==='missed'?'未完成':!stepProgress||Date.parse(o.steps.endAt)<=eventWorkspace.taskNow()?'待自动更新':'进行中'):{completed:'已完成',ignored:'已忽略',skipped:'已跳过',unconfirmed:'未确认',pending:Date.parse(a.action_until)<=eventWorkspace.taskNow()?'动作已截止':actions.includes('completed')?'待完成':'待执行'}[o.result];
+  const sleepProgress=o.sleep?.observedAt?`入睡 · ${eventTaskStamp(o.sleep.observedAt,o.timezone)}`:'';
+  const status=o.sleep?(o.result==='completed'?'已完成':o.result==='unconfirmed'?'未完成':'待自动更新'):o.steps?(o.result==='completed'?'已完成':o.result==='missed'?'未完成':!stepProgress||Date.parse(o.steps.endAt)<=eventWorkspace.taskNow()?'待自动更新':'进行中'):{completed:'已完成',ignored:'已忽略',skipped:'已跳过',unconfirmed:'未确认',pending:Date.parse(a.action_until)<=eventWorkspace.taskNow()?'动作已截止':actions.includes('completed')?'待完成':'待执行'}[o.result];
   const buttons=pending?'提交中':actions.map(action=>`<button class="task-detail-link" data-action="event-occurrence-action" data-choice="${action}" data-task-id="${esc(task.id)}" data-occurrence-id="${esc(o.id)}" data-revision="${o.revision}">${action==='completed'?'完成':'忽略'}</button>`).join('');
   const deadlines=occurrenceDeadlines(o);
   const view=eventWorkspace.view(),issues=view.goals[task.goalId]?.decisionIssues??[];
   const warnings=issues.filter(issue=>issue.occurrenceId===o.id).map(issue=>`<p>${esc(issue.text)}</p>`).join('');
   const detailLink=detail?'':`<button class="task-detail-link" data-action="event-task-detail" data-occurrence-id="${esc(o.id)}" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button>`;
-  return `<article class="task-row event-task-card" id="event-task-${esc(o.id)}"><div><strong>${esc(title)}</strong>${a.route?`<p>路线 · ${esc(a.route)}</p>`:''}${warnings}${suggestionChoices(o.id)}${stepProgress?`<p>${esc(stepProgress)}</p>`:''}${detail?taskRequirements(task,title):''}<p>${showTimeLabel?'安排时间 · ':''}${esc(eventTaskStamp(a.scheduled_at,o.timezone))}</p>${deadlines}</div><div class="event-task-meta"><span class="task-row-status">${status}</span><div class="event-task-links">${buttons}${detailLink}</div></div></article>`;
+  return `<article class="task-row event-task-card" id="event-task-${esc(o.id)}"><div><strong>${esc(title)}</strong>${a.route?`<p>路线 · ${esc(a.route)}</p>`:''}${warnings}${suggestionChoices(o.id)}${stepProgress||sleepProgress?`<p>${esc(stepProgress||sleepProgress)}</p>`:''}${detail?taskRequirements(task,title):''}<p>${showTimeLabel?'安排时间 · ':''}${esc(eventTaskStamp(a.scheduled_at,o.timezone))}</p>${deadlines}</div><div class="event-task-meta"><span class="task-row-status">${status}</span><div class="event-task-links">${buttons}${detailLink}</div></div></article>`;
 }
 function occurrenceDeadlines(o) {
   return [['动作截止',o.arrangement.action_until],['确认截止',o.arrangement.confirm_until]].filter(([,at])=>at)
@@ -831,7 +840,7 @@ function eventTaskDetail(goal,messages) {
   const task=eventWorkspace?eventWorkspace.taskById(goal.id,selectedEventTaskId,selectedOccurrenceId):goal.tasks.find(t=>t.id===selectedEventTaskId&&t.status!=='cancelled');
   if (!task) return `${backButton('event-task-back',eventTaskDetailOrigin==='automatic'?'返回自动任务':eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card"><h1>任务已更新</h1><p>请返回查看最新安排。</p></section>`;
   const o=task.occurrence;
-  if (o?.weekly||o?.steps||o?.arrangement.route||o&&suggestionChoices(o.id)) return `${backButton('event-task-back',eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}${occurrenceCard(task,{detail:true})}`;
+  if (o?.weekly||o?.steps||o?.sleep||o?.arrangement.route||o&&suggestionChoices(o.id)) return `${backButton('event-task-back',eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}${occurrenceCard(task,{detail:true})}`;
   const title=taskHeading(task);
   const candidates=messages.filter(m=>m.goalId===goal.id&&m.taskId===task.id&&(m.recommendation||taskResultBodyRelevant(m,goal,task)));
   const result=candidates.find(m=>m.eventId===focusedEventRecommendation)??candidates.at(-1);
@@ -844,9 +853,10 @@ function eventTaskDetail(goal,messages) {
 function recommendationValidity(view) {
   const now=eventWorkspace.taskNow();
   const goal=view.goals[view.activeGoalId];
-  const clocks=scheduledTasks(goal?.tasks??[]).filter(t=>t.occurrence?.result==='pending'||t.occurrence?.steps).map(t=>{
+  const clocks=scheduledTasks(goal?.tasks??[]).filter(t=>t.occurrence?.result==='pending'||t.occurrence?.steps||t.occurrence?.sleep).map(t=>{
     const o=t.occurrence;
-    return [o.id,o.steps&&Date.parse(o.steps.endAt)<=now,Date.parse(o.arrangement.prepare_at)<=now,...occurrenceActions(o,now)].join(',');
+    const data=o.steps??o.sleep;
+    return [o.id,data&&Date.parse(data.endAt)<=now,Date.parse(o.arrangement.prepare_at)<=now,...occurrenceActions(o,now)].join(',');
   }).join('|');
   return `${visibleGoalProgress(goal,now)}|`+clocks+(goal?.suggestions??[]).map(s=>Date.parse(s.expiresAt)<=now).join(',')+view.messages.filter(m=>m.goalId===view.activeGoalId&&m.recommendation).map(m=>
     `${m.eventId}:${Date.parse(m.recommendation.validUntil)<=now}:${m.recommendation.sources.map(s=>Date.parse(s.expiresAt)<=now).join(',')}`).join('|');
@@ -869,18 +879,24 @@ function eventWorkspacePage() {
   const goal=view.goals[view.activeGoalId];
   const chat=screen==='agent'||Boolean(goal&&goal.status!=='active');
   const newGoal=chat&&!goal;
-  const options=goals.map(item=>`<option value="${esc(item.id)}" ${item.id===view.activeGoalId?'selected':''}>${esc(item.title)}</option>`).join('');
   const scopedMessages=view.scopedMessages;
   const messages=view.visibleMessages;
   const pendingCompletions=eventWorkspace.pendingTaskCompletions();
   // 服务端已受理的完成事实：这一项已经不是「待完成」，不再留在当前列表里
   // （服务端补发快照后它在快照里就是 done，两处口径一致）。
   const acceptedCompletions=eventWorkspace.acceptedTaskCompletions();
-  const openTasks=scheduledTasks(goal?.tasks??[]).filter(task=>task.status==='open'&&task.trigger?.actor!=='agent'&&
-    (task.occurrence?(task.occurrence.steps?Date.parse(task.occurrence.steps.endAt)>eventWorkspace.taskNow():task.occurrence.result==='pending')&&!(Date.parse(task.occurrence.rolloverAt)<=eventWorkspace.taskNow())&&Date.parse(task.occurrence.arrangement.prepare_at)<=eventWorkspace.taskNow():!acceptedCompletions.has(task.id)))??[];
+  const now=eventWorkspace.taskNow();
+  const openTasks=scheduledTasks(goal?.tasks??[]).filter(task=>{
+    if (task.status!=='open'||task.trigger?.actor==='agent') return false;
+    const o=task.occurrence;
+    if (!o) return !acceptedCompletions.has(task.id);
+    const data=o.steps??o.sleep;
+    return (data?Date.parse(data.endAt)>now:o.result==='pending')&&
+      !(Date.parse(o.rolloverAt)<=now)&&Date.parse(o.arrangement.prepare_at)<=now;
+  });
   const automatic=eventWorkspace.automaticTasks();
   const goalProgress=visibleGoalProgress(goal,eventWorkspace.taskNow());
-  const goalPicker=`<div class="goal-switch"><label for="event-goal-select">当前目标</label><div class="goal-switch-actions"><div class="select-wrap"><select id="event-goal-select" aria-label="切换目标"><option value="" ${!view.activeGoalId?'selected':''}>新目标</option>${options}</select></div><button class="goal-add-button" data-action="new-goal">新建</button></div></div>`;
+  const goalPicker=goalMenu('event-goal-select',view.activeGoalId??'',[{id:'',title:'新目标'},...goals]);
   const timeline=chatTimeline(messages);
   const history=messages.map((message,index)=>`${timeline[index]?`<time class="agent-time-divider" datetime="${esc(new Date(timeline[index].at).toISOString())}">${esc(timeline[index].label)}</time>`:''}<div ${message.notificationEventId?`id="event-message-${esc(message.notificationEventId)}"`: ''} class="agent-message ${message.role==='user'?'user':'assistant'}" data-event-id="${esc(message.eventId)}">${agentMessageBody(message)}${message.status==='pending'?'<p class="agent-disclaimer">待同步</p>':message.status==='rejected'||message.status==='failed'?'<p class="agent-disclaimer">发送未完成，请通过聊天重新说明。</p>':''}</div>`).join('');
   // 等待态由缓存派生（见 event-workspace.mjs 的 awaitingReply），同步与重渲染不会把它冲掉。
@@ -1000,20 +1016,60 @@ function beginNewGoal() {
   render();
 }
 
-app.addEventListener('change', event => {
-  if (eventWorkspace&&event.target.id==='event-goal-select') {
-    const value=event.target.value;
+function closeGoalMenus(except=null) {
+  for(const menu of app.querySelectorAll('[data-goal-menu]')) {
+    if(menu===except)continue;
+    menu.querySelector('.goal-menu-trigger')?.setAttribute('aria-expanded','false');
+    const options=menu.querySelector('.goal-menu-options');
+    if(options)options.hidden=true;
+  }
+}
+function setGoalMenu(menu,open) {
+  if(!menu)return;
+  closeGoalMenus(menu);
+  const trigger=menu.querySelector('.goal-menu-trigger'),options=menu.querySelector('.goal-menu-options');
+  trigger?.setAttribute('aria-expanded',String(open));
+  if(options)options.hidden=!open;
+  if(open)(menu.querySelector('.goal-option[aria-checked="true"]')??menu.querySelector('.goal-option'))?.focus();
+}
+function selectGoal(pickerId,value) {
+  if(pickerId==='event-goal-select'&&eventWorkspace) {
     waitingForSavedGoal=false;
     selectedEventTaskId=null;focusedEventRecommendation=null;eventTaskDetailOrigin='home';
     eventWorkspace.select(value||null);
     screen=value?'home':'agent';
-    render();
+  } else if(pickerId==='goal-select') {
+    activeGoal=value==='finance'?'finance':'health';
+    localStorage.setItem(ACTIVE_GOAL_KEY,activeGoal);
+  } else return;
+  render();
+  app.querySelector(`#${pickerId}`)?.focus();
+}
+app.addEventListener('keydown',event=>{
+  const menu=event.target.closest?.('[data-goal-menu]');
+  if(!menu)return;
+  const trigger=menu.querySelector('.goal-menu-trigger');
+  const options=[...menu.querySelectorAll('.goal-option')];
+  const open=trigger?.getAttribute('aria-expanded')==='true';
+  if(event.key==='Escape'&&open) {
+    event.preventDefault();closeGoalMenus();trigger?.focus();return;
+  }
+  if(event.target===trigger&&['ArrowDown','ArrowUp'].includes(event.key)) {
+    event.preventDefault();setGoalMenu(menu,true);
+    if(event.key==='ArrowUp')options.at(-1)?.focus();
     return;
   }
-  if (event.target.id !== 'goal-select') return;
-  activeGoal=event.target.value==='finance'?'finance':'health';
-  localStorage.setItem(ACTIVE_GOAL_KEY,activeGoal);
-  render();
+  if(!open)return;
+  if(event.key==='Tab'){closeGoalMenus();return;}
+  if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+  event.preventDefault();
+  const current=options.indexOf(event.target);
+  const next=event.key==='Home'?0:event.key==='End'?options.length-1:
+    event.key==='ArrowDown'?(current+1)%options.length:(current<=0?options.length:current)-1;
+  options[next]?.focus();
+});
+document.addEventListener('click',event=>{
+  if(!event.target.closest?.('[data-goal-menu]'))closeGoalMenus();
 });
 app.addEventListener('input', event => {
   if (event.target.matches?.('#nickname-form [name="nickname"]')) {
@@ -1030,6 +1086,15 @@ app.addEventListener('click', async event => {
   const actionTarget=event.target.closest('[data-action]');
   const action = actionTarget?.dataset.action;
   if (!action) return;
+  if (action==='goal-menu-toggle') {
+    const menu=actionTarget.closest('[data-goal-menu]');
+    setGoalMenu(menu,menu.querySelector('.goal-menu-trigger')?.getAttribute('aria-expanded')!=='true');
+    return;
+  }
+  if (action==='goal-option') {
+    selectGoal(actionTarget.dataset.goalPicker,actionTarget.dataset.goalId??'');
+    return;
+  }
   // 设置页在两种链路下都能进，所以它的动作放在事件工作区分支之前。
   // 已经在设置页时不改返回目标：否则返回键会把用户留在设置页里。
   if (action==='open-settings') {
