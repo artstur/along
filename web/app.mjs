@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=138';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=138';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=138';
-import {recommendationCard} from './recommendations.mjs?v=138';
-import {dataSourceProvider} from './data-sources.mjs?v=138';
-import {taskResultBodyRelevant} from './task-results.mjs?v=138';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=138';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=138';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=138';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=139';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=139';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=139';
+import {recommendationCard} from './recommendations.mjs?v=139';
+import {dataSourceProvider} from './data-sources.mjs?v=139';
+import {taskResultBodyRelevant} from './task-results.mjs?v=139';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=139';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=139';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=139';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -732,13 +732,13 @@ function occurrenceCard(task,{detail=false,showTimeLabel=true}={}) {
   const actions=task.status==='open'&&task.trigger?.actor==='user'&&!blocked?occurrenceActions(o,eventWorkspace.taskNow()):[];
   const stepProgress=o.steps?.value===undefined?'':`已有 ${o.steps.value.toLocaleString('zh-CN')} 步，目标 ${o.steps.target.toLocaleString('zh-CN')} 步`;
   const sleepProgress=o.sleep?.observedAt?`入睡 · ${eventTaskStamp(o.sleep.observedAt,o.timezone)}`:'';
-  const status=o.sleep?(o.result==='completed'?'已完成':o.result==='unconfirmed'?'未完成':'待自动更新'):o.steps?(o.result==='completed'?'已完成':o.result==='missed'?'未完成':!stepProgress||Date.parse(o.steps.endAt)<=eventWorkspace.taskNow()?'待自动更新':'进行中'):{completed:'已完成',ignored:'已忽略',skipped:'已跳过',unconfirmed:'未确认',pending:Date.parse(a.action_until)<=eventWorkspace.taskNow()?'动作已截止':actions.includes('completed')?'待完成':'待执行'}[o.result];
+  const status=o.sleep||o.health?(o.result==='completed'?'已完成':o.result==='unconfirmed'?'未完成':'待自动更新'):o.steps?(o.result==='completed'?'已完成':o.result==='missed'?'未完成':!stepProgress||Date.parse(o.steps.endAt)<=eventWorkspace.taskNow()?'待自动更新':'进行中'):{completed:'已完成',ignored:'已忽略',skipped:'已跳过',unconfirmed:'未确认',pending:Date.parse(a.action_until)<=eventWorkspace.taskNow()?'动作已截止':actions.includes('completed')?'待完成':'待执行'}[o.result];
   const buttons=pending?'提交中':actions.map(action=>`<button class="task-detail-link" data-action="event-occurrence-action" data-choice="${action}" data-task-id="${esc(task.id)}" data-occurrence-id="${esc(o.id)}" data-revision="${o.revision}">${action==='completed'?'完成':'忽略'}</button>`).join('');
   const deadlines=occurrenceDeadlines(o);
   const issues=goal.decisionIssues??[];
   const warnings=issues.filter(issue=>issue.occurrenceId===o.id).map(issue=>`<p>${esc(issue.text)}</p>`).join('');
   const detailLink=detail?'':`<button class="task-detail-link" data-action="event-task-detail" data-occurrence-id="${esc(o.id)}" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button>`;
-  return `<article class="task-row event-task-card" id="event-task-${esc(o.id)}"><div><strong>${esc(title)}</strong>${a.route?`<p>路线 · ${esc(a.route)}</p>`:''}${warnings}${suggestionChoices(o.id)}${stepProgress||sleepProgress?`<p>${esc(stepProgress||sleepProgress)}</p>`:''}${detail?taskRequirements(task,title):''}<p>${showTimeLabel?'安排时间 · ':''}${esc(eventTaskStamp(a.scheduled_at,o.timezone))}</p>${deadlines}</div><div class="event-task-meta"><span class="task-row-status">${blocked&&o.result==='pending'?'等待条件':status}</span><div class="event-task-links">${buttons}${detailLink}</div></div></article>`;
+  return `<article class="task-row event-task-card" id="event-task-${esc(o.id)}"><div><strong>${esc(title)}</strong>${a.route?`<p>路线 · ${esc(a.route)}</p>`:''}${warnings}${suggestionChoices(o.id)}${stepProgress||sleepProgress||o.health?.observation?`<p>${esc(stepProgress||sleepProgress||o.health.observation)}</p>`:''}${detail?taskRequirements(task,title):''}<p>${showTimeLabel?'安排时间 · ':''}${esc(eventTaskStamp(a.scheduled_at,o.timezone))}</p>${deadlines}</div><div class="event-task-meta"><span class="task-row-status">${blocked&&o.result==='pending'?'等待条件':status}</span><div class="event-task-links">${buttons}${detailLink}</div></div></article>`;
 }
 function occurrenceDeadlines(o) {
   return [['动作截止',o.arrangement.action_until],['确认截止',o.arrangement.confirm_until]].filter(([,at])=>at)
@@ -839,7 +839,7 @@ function eventTaskDetail(goal,messages) {
   const task=eventWorkspace?eventWorkspace.taskById(goal.id,selectedEventTaskId,selectedOccurrenceId):goal.tasks.find(t=>t.id===selectedEventTaskId&&t.status!=='cancelled');
   if (!task) return `${backButton('event-task-back',eventTaskDetailOrigin==='automatic'?'返回自动任务':eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card"><h1>任务已更新</h1><p>请返回查看最新安排。</p></section>`;
   const o=task.occurrence;
-  if (o?.weekly||o?.steps||o?.sleep||o?.arrangement.route||o&&suggestionChoices(o.id)) return `${backButton('event-task-back',eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}${occurrenceCard(task,{detail:true})}`;
+  if (o?.weekly||o?.steps||o?.sleep||o?.health||o?.arrangement.route||o&&suggestionChoices(o.id)) return `${backButton('event-task-back',eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}${occurrenceCard(task,{detail:true})}`;
   const title=taskHeading(task);
   const candidates=messages.filter(m=>m.goalId===goal.id&&m.taskId===task.id&&(m.recommendation||taskResultBodyRelevant(m,goal,task)));
   const result=candidates.find(m=>m.eventId===focusedEventRecommendation)??candidates.at(-1);
@@ -852,9 +852,9 @@ function eventTaskDetail(goal,messages) {
 function recommendationValidity(view) {
   const now=eventWorkspace.taskNow();
   const goal=view.goals[view.activeGoalId];
-  const clocks=scheduledTasks(goal?.tasks??[]).filter(t=>t.occurrence?.result==='pending'||t.occurrence?.steps||t.occurrence?.sleep).map(t=>{
+  const clocks=scheduledTasks(goal?.tasks??[]).filter(t=>t.occurrence?.result==='pending'||t.occurrence?.steps||t.occurrence?.sleep||t.occurrence?.health).map(t=>{
     const o=t.occurrence;
-    const data=o.steps??o.sleep;
+    const data=o.steps??o.sleep??o.health;
     return [o.id,data&&Date.parse(data.endAt)<=now,Date.parse(o.arrangement.prepare_at)<=now,...occurrenceActions(o,now)].join(',');
   }).join('|');
   return `${visibleGoalProgress(goal,now)}|`+clocks+(goal?.suggestions??[]).map(s=>Date.parse(s.expiresAt)<=now).join(',')+view.messages.filter(m=>m.goalId===view.activeGoalId&&m.recommendation).map(m=>
@@ -891,7 +891,7 @@ function eventWorkspacePage() {
     if (task.status!=='open'||task.trigger?.actor==='agent') return false;
     const o=task.occurrence;
     if (!o) return !acceptedCompletions.has(task.id);
-    const data=o.steps??o.sleep;
+    const data=o.steps??o.sleep??o.health;
     return (data?Date.parse(data.endAt)>now:o.result==='pending')&&
       !(Date.parse(o.rolloverAt)<=now)&&Date.parse(o.arrangement.prepare_at)<=now;
   });

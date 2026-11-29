@@ -245,6 +245,7 @@ struct HealthSummary {
     var weightKg: Double?
     var sleepMinutes: Int?
     var activeEnergyKcal: Int?
+    var previousActiveEnergyKcal: Int?
     var restingHeartRate: Int?
     var wristTemperatureC: Double?
     var sleepSummary: [String: Any]?
@@ -354,6 +355,17 @@ struct HealthSummary {
         return ["type": "steps", "unit": "count", "statistic": "sum", "availability": previousSteps == nil ? "unavailable" : "ok",
                 "value": previousSteps as Any? ?? NSNull(), "window": ["start": iso.string(from: day.start), "end": iso.string(from: day.end)],
                 "metric_version": iso.string(from: capturedAt), "timezone": calendar.timeZone.identifier, "summarizer_version": "along-health-v1"]
+    }
+
+    func closedEnergySummary(calendar: Calendar = .current) -> [String: Any]? {
+        guard selected.contains(.activeEnergy), let value = previousActiveEnergyKcal else { return nil }
+        let end = calendar.startOfDay(for: capturedAt)
+        let start = calendar.date(byAdding: .day, value: -1, to: end)!
+        let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return ["type": "active_energy", "unit": "kcal", "statistic": "sum", "availability": "ok", "value": value,
+                "window": ["start": iso.string(from: start), "end": iso.string(from: end)],
+                "timezone": calendar.timeZone.identifier, "metric_version": iso.string(from: capturedAt),
+                "summarizer_version": "along-health-v1"]
     }
 
     func closedSleepSummary(calendar: Calendar = .current) -> [String: Any]? {
