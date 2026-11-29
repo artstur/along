@@ -435,8 +435,6 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .recommendation-next { color:#666; }
 .agent-message:has(.recommendation-card) { max-width:100%; width:100%; padding:0; border:0; margin-right:0; }
 
-.event-task-footer { display:flex; align-items:center; gap:12px; margin-top:12px; min-height:32px; }
-
 .task-schedule-tag { display:inline-block; color:#666; font-size: var(--text-caption); padding:3px 8px; border:1px solid #e5e5e3; border-radius:6px; }
 .task-execution-list { margin:0; padding:0; list-style:none; }
 .task-execution-list li { padding:12px 0; border-bottom:1px solid #eee; font-size: var(--text-body); }
