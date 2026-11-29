@@ -46,7 +46,7 @@ async function observableWorkspace(dom) {
   assert.match(dom.app.innerHTML,/<h1>原目标 g_selected<\/h1>/,'offline cold launch must render the original selected goal');
   assert.match(dom.app.innerHTML,/原目标 g_one/,'the other original goal stays selectable');
   assert.match(dom.app.innerHTML,/原任务 g_selected/);
-  assert.match(dom.app.innerHTML,/<option value="g_selected" selected/);
+  assert.match(dom.app.innerHTML,/data-goal-id="g_selected" role="menuitemradio" aria-checked="true"/);
   await dom.click({action:'event-task-detail',taskId:'t_g_selected'});
   assert.match(dom.app.innerHTML,/<h1>原任务 g_selected<\/h1>/,'the original task detail opens');
   assert.match(dom.app.innerHTML,/用户原提醒/);
