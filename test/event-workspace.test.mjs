@@ -606,10 +606,34 @@ test('execution-v1 ACKed private history replays the same result and current pro
  const restored=createEventWorkspace({config});assert.equal(restored.view().messages.find(x=>x.eventId===event).notificationRevision,1);assert.equal(restored.draft(),'保留策略草稿');assert.equal(restored.view().goals[goal.id].tasks[0].execution.count,1);
 });
 
+test('an upgraded cache replays previously acknowledged progress once without losing the draft',async()=>{
+  const key='along.event-workspace.v1:'+config.userId,goal=safeWorkspaceGoal(snapshot());
+  const saved={version:1,dynamicTasksVersion:1,recommendationsVersion:1,conversationVersion:1,dataSourcesVersion:1,
+    taskCapabilityVersion:1,resultPresentationVersion:1,executionVersion:2,userId:config.userId,cursor:4,
+    activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{},drafts:{'goal:g_sleep':'保存草稿'}};
+  installDomStub({storage:{[key]:JSON.stringify(saved)}});
+  const after=[];
+  const item=change(4,goal.title);
+  const progress={text:'已连续一周规律入睡。',occurredAt:'2026-11-29T08:00:00Z'};
+  item.payload.snapshot={...item.payload.snapshot,latestProgress:progress};
+  window.AlongAgentBridge={request:async ({path,body})=>{
+    if(path==='/sync'){after.push(body.after_seq);return {items:body.after_seq===0?[item]:[]};}
+    if(path==='/sync/ack')return {acked:body.seqs.length};
+    throw Error(path);
+  }};
+  const workspace=createEventWorkspace({config});
+  await workspace.sync();
+  assert.deepEqual(workspace.view().goals[goal.id].latestProgress,progress);
+  assert.equal(workspace.draft(),'保存草稿');
+  assert.equal(workspace.view().cursor,4);
+  await workspace.sync();
+  assert.deepEqual(after,[0,4]);
+});
+
 test('only this projection version can resume its interrupted execution replay cursor',async()=>{
  const goal=safeWorkspaceGoal(snapshot()),key='along.event-workspace.v1:'+config.userId;
  for(const marker of [undefined,1,2]){
-  const saved={version:1,dynamicTasksVersion:1,recommendationsVersion:1,conversationVersion:1,dataSourcesVersion:1,taskCapabilityVersion:1,resultPresentationVersion:1,executionVersion:1,executionReplayAfter:40,...(marker?{executionReplayVersion:marker}:{}),userId:config.userId,cursor:109,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{},drafts:{}};
+  const saved={version:1,dynamicTasksVersion:1,recommendationsVersion:1,conversationVersion:1,dataSourcesVersion:1,taskCapabilityVersion:1,resultPresentationVersion:1,goalProgressVersion:1,executionVersion:1,executionReplayAfter:40,...(marker?{executionReplayVersion:marker}:{}),userId:config.userId,cursor:109,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{},drafts:{}};
   installDomStub({storage:{[key]:JSON.stringify(saved)}});const after=[];window.AlongAgentBridge={request:async r=>{if(r.path==='/sync'){after.push(r.body.after_seq);return {items:[]};}if(r.path==='/sync/ack')return {acked:0};throw Error(r.path);}};
   const w=createEventWorkspace({config});await w.sync();assert.equal(after[0],marker===2?40:0);const cache=JSON.parse(localStorage.getItem(key));assert.equal(cache.executionVersion,2);assert.equal(cache.executionReplayVersion,undefined);
  }

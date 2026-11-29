@@ -33,7 +33,7 @@ test('goal cards summarize synced and cached goals without exposing historical c
   ].map(([id,status,content])=>({id:'t_summary_'+id,goalId:healthId,status,content,currentRevision:1}));
   const snapshot=(goal,title,fields={})=>({goal,revision:{goalId:goal.id,revision:1,status:'active',title,context,...fields},
     tasks:goal.id===healthId?tasks:[]});
-  const healthSnapshot={...snapshot(health,'改善我的健康'),
+  const healthSnapshot={...snapshot(health,'改善我的健康'),linkedProgress:['关联安排需要改期'],
     dataSources:[{provider:'apple-health',status:'recommended',reason:'查看已选的健康摘要'}]};
   const syncItems=[
     {seq:1,userId:'u_app_b',kind:'goal_updated',goalId:healthId,payload:{snapshot:healthSnapshot}},
@@ -59,7 +59,9 @@ test('goal cards summarize synced and cached goals without exposing historical c
     assert.match(html,/data-action="event-chat"/);
     assert.match(page.app.innerHTML,/<strong>第三条当前任务<\/strong>/);
   };
-  assertHealthCard(dom,'目前从「睡前准备 &lt;留出二十分钟&gt;」和「早上看健康小结」着手。');
+  assertHealthCard(dom,undefined);
+  assert.doesNotMatch(card(dom),/睡前准备|早上看健康小结|关联安排需要改期/);
+  assert.match(dom.app.innerHTML,/aria-label="待完成">[\s\S]*关联安排需要改期/);
   await select(dom,plainId);
   assert.match(card(dom),/<h1>读完这本书<\/h1>/);
   assert.doesNotMatch(card(dom),/event-goal-summary|8694|展示前必须换算|睡眠/);
@@ -74,12 +76,36 @@ test('goal cards summarize synced and cached goals without exposing historical c
   assertHealthCard(dom,summary.text);
   assert.doesNotMatch(card(dom),/睡前准备|早上看健康小结/);
 
+  const current=syncItems.at(-1).payload.snapshot;
+  const showProgress=async (seq,latestProgress)=>{
+    syncItems.push({seq,userId:'u_app_b',kind:'goal_updated',goalId:healthId,payload:{snapshot:{...current,latestProgress}}});
+    await dom.tick(3000);await settle();
+  };
+  await showProgress(5,{text:'已经持续一周按时入睡。',occurredAt:'2026-11-24T03:00:00Z'});
+  assert.match(card(dom),/event-goal-progress">已经持续一周按时入睡。/);
+  await showProgress(6,{text:'已经连续两周在 11 点前入睡。',occurredAt:'2026-11-29T03:00:00Z'});
+  assert.equal(card(dom).match(/event-goal-progress/g)?.length,1);
+  assert.doesNotMatch(card(dom),/持续一周/);
+  await select(dom,plainId);
+  assert.doesNotMatch(card(dom),/event-goal-progress/);
+  await select(dom,healthId);
+
   const cached=JSON.parse(dom.storage.get('along.event-workspace.v1:u_app_b'));
   assert.deepEqual(cached.goals[healthId].context,[summary,...context]);
-  const offline=installDomStub({storage:Object.fromEntries(dom.store)});
+  const storage=Object.fromEntries(dom.store);
+  await showProgress(7,{text:'错误进展',occurredAt:'2026-02-30T03:00:00Z'});
+  assertHealthCard(dom,summary.text);
+  assert.doesNotMatch(card(dom),/event-goal-progress/);
+  await showProgress(8,{text:'已过期的进展',occurredAt:'2000-01-01T01:00:00Z',validUntil:'2000-01-02T01:00:00Z'});
+  assert.doesNotMatch(card(dom),/event-goal-progress/);
+  await showProgress(9,undefined);
+  assert.doesNotMatch(card(dom),/event-goal-progress/);
+
+  const offline=installDomStub({storage});
   window.AlongAgentBridge={request:async()=>{throw Error('offline');}};
   await import('../web/app.mjs?goal-card-summary-offline');await settle();
   assertHealthCard(offline,summary.text);
+  assert.match(card(offline),/event-goal-progress">已经连续两周在 11 点前入睡。/);
 });
 
 test('task reminder text preserves the Agent timezone, cadence and escaped explanation in the existing task row',async()=>{
