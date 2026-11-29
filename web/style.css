@@ -422,6 +422,7 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 /* 确认层的两个动作竖排等宽，主次分明。 */
 .sheet-actions { display:flex; flex-direction:column; gap:8px; margin-top:16px; }
 .sheet-actions .button { width:100%; }
+.section-link.destructive, .button.secondary.destructive { color:#b52432; }
 
 /* 历史任务按需翻页的入口：次要动作，弱化处理。 */
 .history-more { display:flex; justify-content:center; padding-top:6px; }

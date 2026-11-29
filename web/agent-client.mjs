@@ -1,4 +1,4 @@
-import {assembleEnvelope} from './event-envelope.mjs?v=118';
+import {assembleEnvelope} from './event-envelope.mjs?v=119';
 
 export const AGENT_KEY = 'along.agent.v1';
 // 事件待同步队列（docs/stage-a-tech-design.md §2.2.7，SD-4：队列落 web 层，协议层组件、不接任何 UI）。
@@ -59,6 +59,13 @@ export function retireEventAuthority(config) {
   if(eventAuthorities.get(config.userId)===authority(config))eventAuthorities.set(config.userId,null);
 }
 export function pendingEvents(config) { return readStored(eventStorageKey(EVENT_QUEUE_KEY,config), []); }
+
+export function discardPreviousWorkspaceEvents(config,version) {
+  const queued=pendingEvents(config);
+  const kept=queued.filter(item=>(item.envelope?.workspace_version??0)===version);
+  if (queued.length!==kept.length) writeStored(eventStorageKey(EVENT_QUEUE_KEY,config),kept);
+  localStorage.removeItem(eventStorageKey(EVENT_FAILED_KEY,config));
+}
 
 function dropPending(eventId,config,envelope) {
   writeStored(eventStorageKey(EVENT_QUEUE_KEY,config), pendingEvents(config).filter(item => item.event_id !== eventId||JSON.stringify(item.envelope)!==envelope));

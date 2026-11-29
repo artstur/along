@@ -199,7 +199,7 @@ function payloadReason(envelope) {
 export function validateEnvelope(envelope) {
   if (!isRecord(envelope)) return '信封不是对象';
   const allowed = ['event_id', 'schema_version', 'event_type', 'kind', 'goal_id', 'task_id', 'occurred_at',
-    'timezone', 'message_id', 'causation_id', 'base_revision', 'payload'];
+    'timezone', 'message_id', 'causation_id', 'base_revision', 'workspace_version', 'payload'];
   for (const key of Object.keys(envelope)) if (!allowed.includes(key)) return `信封带了多余字段 ${key}`;
   if (!isId(envelope.event_id)) return 'event_id 无效';
   if (envelope.schema_version !== EVENT_SCHEMA_VERSION) return 'schema_version 不受支持';
@@ -213,6 +213,7 @@ export function validateEnvelope(envelope) {
   if (!isId(envelope.message_id) && envelope.message_id !== undefined) return 'message_id 无效';
   if (!isId(envelope.causation_id) && envelope.causation_id !== undefined) return 'causation_id 无效';
   if (envelope.base_revision !== undefined && (!Number.isInteger(envelope.base_revision) || envelope.base_revision < 0)) return 'base_revision 无效';
+  if (envelope.workspace_version !== undefined && (!Number.isSafeInteger(envelope.workspace_version) || envelope.workspace_version < 0)) return '工作区版本无效';
   return payloadReason(envelope);
 }
 

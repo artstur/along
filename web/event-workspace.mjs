@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=118';
-import {assembleEnvelope} from './event-envelope.mjs?v=118';
-import {validateGoalReply} from './goal-agent-core.mjs?v=118';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=118';
-import {safeRecommendation} from './recommendations.mjs?v=118';
-import {safeDataSources} from './data-sources.mjs?v=118';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=118';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=118';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=119';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=119';
+import {validateGoalReply} from './goal-agent-core.mjs?v=119';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=119';
+import {safeRecommendation} from './recommendations.mjs?v=119';
+import {safeDataSources} from './data-sources.mjs?v=119';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=119';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=119';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -402,18 +402,24 @@ function awaitingReply(messages,pending,error) {
   return answered?null:request;
 }
 
-export function createEventWorkspace({config,onChange=()=>{},onNotifications,canSync=()=>true}) {
+export function createEventWorkspace({config,onChange=()=>{},onNotifications,onWorkspaceReset,onResetConfirmed,canSync=()=>true,canReset=()=>false}) {
   if (!id(config?.userId)) throw Error('缺少服务端绑定用户');
   bindEventAuthority(config);
   const key=eventStorageKey(EVENT_WORKSPACE_KEY,config);
+  const resetKey=eventStorageKey('along.workspace-reset.pending.v1',config);
   let state=empty(config.userId),flight=null,lastError='',disposed=false;
+  let resetFlight=null;
   const canRequest=()=>!disposed&&canSync();
+  const workspaceVersion=()=>state.workspaceVersion??0;
+  const protocol=()=>({workspace_protocol:1,workspace_version:workspaceVersion()});
   // 历史翻页的批次序号与会话号：已落地的批次号用来识别迟到的旧批次响应，
   // 会话号在切换目标时立即作废，用来识别换目标前发出的旧请求。
   let historySeq=0,appliedHistorySeq=0,historySession=0;
   try {
     const saved=JSON.parse(localStorage.getItem(key));
     if (saved?.version===1&&saved.userId===config.userId&&version(saved.cursor)&&record(saved.goals)&&record(saved.messages)) {
+      if (saved.workspaceVersion!==undefined&&(!version(saved.workspaceVersion)||!version(saved.workspaceAfterSeq)||
+          saved.cursor<saved.workspaceAfterSeq)) throw Error('bad workspace');
       for (const [key,goal] of Object.entries(saved.goals)) {
         if (!record(goal)||key!==goal.id) throw Error('bad cache');
         saved.goals[key]=safeWorkspaceGoal({goal:{...goal,currentRevision:goal.revision},
@@ -497,10 +503,63 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,can
     localStorage.setItem(key,JSON.stringify(next));
     state=next;
   }
+  function adoptWorkspace(workspace) {
+    if (workspace===undefined&&!workspaceVersion()&&!canReset()) return true;
+    if (!record(workspace)||!version(workspace.version)||!version(workspace.afterSeq)||
+        (workspace.version===0)!==(workspace.afterSeq===0)) throw Error('工作区同步格式不正确');
+    if (workspace.version<workspaceVersion()) return false;
+    if (workspace.version===workspaceVersion()) {
+      if (workspace.afterSeq!==(state.workspaceAfterSeq??0)) throw Error('工作区起点不一致');
+      return true;
+    }
+    if (workspace.afterSeq<=state.cursor) throw Error('工作区起点无效');
+    save({...empty(config.userId),workspaceVersion:workspace.version,workspaceAfterSeq:workspace.afterSeq,cursor:workspace.afterSeq,composing:false});
+    historySession++;
+    discardPreviousWorkspaceEvents(config,workspace.version);
+    onWorkspaceReset?.();
+    onChange();
+    return true;
+  }
+
+  function pendingReset() {
+    const saved=readStored(resetKey,null);
+    return saved&&saved.bindingScopeId===config.bindingScopeId&&id(saved.request_id)&&version(saved.workspace_version)?saved:null;
+  }
+
+  async function resetWorkspace(expectedVersion) {
+    if (!canRequest()||!canReset()) throw Error('连接 Along 后重试');
+    if (resetFlight) return resetFlight;
+    let request=pendingReset();
+    if (!request) {
+      if (expectedVersion!==workspaceVersion()) throw Error('工作区已更新，请重新确认');
+      request={request_id:newEventId(),workspace_version:expectedVersion,bindingScopeId:config.bindingScopeId};
+      localStorage.setItem(resetKey,JSON.stringify(request));
+    }
+    const {request_id,workspace_version}=request;
+    resetFlight=(async()=>{
+      try {
+        const result=await agentCall(config,'/workspace/reset',{request_id,workspace_version});
+        if (!canRequest()) return false;
+        if (result?.request_id!==request_id||result.workspace?.version!==workspace_version+1) throw Error('重置回执不匹配');
+        adoptWorkspace(result.workspace);
+        localStorage.removeItem(resetKey);
+        onResetConfirmed?.();
+        onChange();
+        return true;
+      } catch(error) {
+        if (canRequest()&&[400,401,403,409,426].includes(error?.status)) {
+          localStorage.removeItem(resetKey);
+          onChange();
+        }
+        throw error;
+      } finally {resetFlight=null;}
+    })();
+    return resetFlight;
+  }
   function recoverPending() {
     const next=structuredClone(state);
     for (const {envelope} of pendingEvents(config)) {
-      if (envelope.event_type!=='along.user_message') continue;
+      if (envelope.event_type!=='along.user_message'||(envelope.workspace_version??0)!==workspaceVersion()) continue;
       // 待发的原话按入队时间参与时间分割线；队列里还在，就可以按同一 eventId 补回这个时间。
       const sentAt=absoluteTime(envelope.occurred_at)?envelope.occurred_at:undefined;
       const cached=next.messages[envelope.event_id];
@@ -609,6 +668,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,can
    * 状态只来自服务端快照——这里不改任何任务状态，任务是否完成由服务端回执后的同步结果决定。
    */
   async function completeTask(taskId) {
+    const generation=workspaceVersion();
     const goalId=state.activeGoalId, goal=goalId?state.goals[goalId]:undefined;
     const task=goal?.tasks.find(item=>item.id===taskId);
     if (!goal||!task||task.status!=='open') throw Error('该任务当前不可完成');
@@ -616,11 +676,12 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,can
     const completedAt=new Date().toISOString();
     const assembled=assembleEnvelope({event_type:'along.message',kind:'task.completed',occurred_at:completedAt,
       timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Shanghai',
-      goal_id:goal.id,task_id:task.id,
+      goal_id:goal.id,task_id:task.id,workspace_version:generation||undefined,
       payload:{event_type:'along.message',kind:'task.completed',task_id:task.id,completed_at:completedAt}});
     if (!assembled.ok) throw Error(assembled.reason);
     const receipt=await queueEvent(config,assembled.envelope,{send:false});
     if (!receipt.ok) throw Error(receipt.reason);
+    if (disposed||generation!==workspaceVersion()) return receipt.event_id;
     // 普通任务：提交后等服务端快照确认（完成或版本前进）。同步故障期间不重复提交，
     // 同一任务只产生一次 done 版本与一条同步项。周期任务由服务端按周期去重，下一次仍可完成。
     const completions={...completionsOf(state.completions)};
@@ -676,7 +737,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,can
     if (!canRequest()) throw Error('Along 服务尚未确认可用');
     // 记住发起请求时的那一批（游标）、序号与会话：响应只能写回同一目标、同一批次、同一会话。
     const batch=current.cursor, seq=++historySeq, session=historySession;
-    const page=await agentCall(config,'/sync',{after_seq:state.cursor,limit:1,conversation_version:1,
+    const page=await agentCall(config,'/sync',{after_seq:state.cursor,limit:1,conversation_version:1,...protocol(),
       tasks_page:{goal_id:goalId,status:'done',limit:50,...(current.cursor?{cursor:current.cursor}:{})}});
     // 迟到的响应（换了目标导致会话作废、期间换了目标、同目标已翻到别的批次，或已有更新的批次落地）直接丢弃：
     // 它不得改写当前目标的卡片、游标与「加载更早的任务」收口状态。
@@ -831,16 +892,18 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,can
   async function submit(message) {
     if (!text(message,800)) throw Error('请输入 800 字以内的消息');
     const next=recoverPending();
+    const generation=workspaceVersion();
     const composingScope=draftScope(next);
     if (!next.activeGoalId) next.composing=true;
     const assembled=assembleEnvelope({event_type:'along.user_message',occurred_at:new Date().toISOString(),
       timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Shanghai',goal_id:next.activeGoalId??undefined,
-      causation_id:next.activeGoalId===null?next.conversationId??undefined:undefined,
+      causation_id:next.activeGoalId===null?next.conversationId??undefined:undefined,workspace_version:generation||undefined,
       task_id:next.feedbackContext?.goalId===next.activeGoalId&&next.goals[next.activeGoalId]?.tasks.some(t=>t.id===next.feedbackContext.taskId&&t.status!=='cancelled')?next.feedbackContext.taskId:undefined,
       payload:{event_type:'along.user_message',text:message}});
     if (!assembled.ok) throw Error(assembled.reason);
     const receipt=await queueEvent(config,assembled.envelope,{send:false});
     if (!receipt.ok) throw Error(receipt.reason);
+    if (disposed||generation!==workspaceVersion()) return receipt.event_id;
     // 会话根跟着目标走，和服务端一致：客户端只给未绑定目标的会话带 causation_id，
     // 服务端因此把每条目标内消息各自起一段会话（服务端 inbox 的 conversationRoot 就是这么定的）。
     // 复用上一个目标的会话根会让这条原话挂到旧目标上——切换目标后当前目标看不到自己的原话和
@@ -856,6 +919,14 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,can
     return receipt.event_id;
   }
   async function synchronize() {
+    if (canReset()&&pendingReset()) {
+      try { await resetWorkspace(); }
+      catch(error) { if (pendingReset()) throw error; }
+      if (!canRequest()) return;
+    }
+    const generation=workspaceVersion();
+    if (generation&&pendingEvents(config).some(item=>(item.envelope?.workspace_version??0)!==generation))
+      discardPreviousWorkspaceEvents(config,generation);
     if (state.pendingAck?.length) {
       await agentCall(config,'/sync/ack',{seqs:state.pendingAck});
       if (!canRequest()) return;
@@ -863,8 +934,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,can
     }
     const pendingBefore=JSON.stringify([pendingEvents(config),readEventFailures(config)]);
     // 还没确认状态的那条完成事实先不送达：等核对结果，别让服务端记成第二次完成。
-    const flushed=await flushEventQueue(config,{defer:item=>!canRequest()||deferredCompletion(item)});
-    if (!canRequest()) return;
+    const flushed=await flushEventQueue(config,{defer:item=>!canRequest()||generation!==workspaceVersion()||deferredCompletion(item)});
+    if (!canRequest()||generation!==workspaceVersion()) return;
     // 投递的终态回执先记到各自的完成事实上：受理了就不再是「待完成」，终态拒收就回到可重试。
     // 这一步与同步成败无关，也不依赖本地失败台账（那份台账有上限，会被别的任务挤掉）。
     recordDeliveryOutcomes(flushed?.outcomes);
@@ -887,11 +958,13 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,can
       const replayCursors=[...(state.recommendationsVersion!==1?[state.recommendationReplayAfter??0]:[]),
         ...(replayConversation?[state.conversationReplayAfter??0]:[]),...(replaySources?[state.dataSourcesReplayAfter??0]:[]),...(state.executionVersion!==2?[state.executionReplayAfter??0]:[]),...(state.taskCapabilityVersion!==1?[state.taskCapabilityReplayAfter??0]:[]),...(replayResults?[state.resultPresentationReplayAfter??0]:[]),...(replayCompletions?[0]:[])];
       // 回放从最早的游标起步；后续页沿用上一页的 nextCursor。
-      const after=pageCursor??(replay?Math.min(...replayCursors):state.cursor);
-      const page=await agentCall(config,'/sync',{after_seq:after,limit:50,conversation_version:1,
+      let after=pageCursor??(replay?Math.min(...replayCursors):state.cursor);
+      const page=await agentCall(config,'/sync',{after_seq:after,limit:50,conversation_version:1,...protocol(),
         ...(onNotifications?{notificationFallback:true,notificationReceipts:receipts}:{})});
       if (!canRequest()) return;
       if (!record(page)||!Array.isArray(page.items)||page.items.length>50) throw Error('同步响应格式不正确');
+      if (!adoptWorkspace(page.workspace)) return;
+      after=Math.max(after,state.workspaceAfterSeq??0);
       const next=recoverPending(),seqs=[];
       const fallbacks=onNotifications?page.notificationFallback??[]:[];
       if (!Array.isArray(fallbacks)||fallbacks.length>50||fallbacks.some(r=>!validResult(r)||r.userId!==config.userId)) throw Error('通知补投格式不正确');
@@ -987,21 +1060,24 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,can
       const results=queued.filter(r=>applicableResult(r,state.goals));
       // 归属标识用 bindingScopeId，不再用叶指纹：换叶证书不会被当成新用户
       // （docs/iphone-ca-profile-design.md §2.2）。
-      await onNotifications({userId:config.userId,bindingScopeId:config.bindingScopeId,cursor:state.cursor,reminders,activeTasks,results});
-      if (canRequest()&&queued.length) {
+      const currentVersion=workspaceVersion();
+      await onNotifications({userId:config.userId,bindingScopeId:config.bindingScopeId,cursor:state.cursor,reminders,activeTasks,results,
+        ...(currentVersion?{workspaceVersion:currentVersion}:{})});
+      if (canRequest()&&currentVersion===workspaceVersion()&&queued.length) {
         const receipts=new Set(state.notificationReceipts??[]);
         for (const r of queued) if (r.fallback) receipts.add(r.eventId);
         save({...state,notificationResults:[],notificationReceipts:[...receipts]});
       }
     }
   }
-  function sync() {
+  function sync({afterCurrent=false}={}) {
     if (!canRequest()) return Promise.resolve();
-    if (flight) return flight;
+    if (flight) return afterCurrent?flight.then(()=>sync()):flight;
     const beforeError=lastError;
     flight=synchronize().then(()=>{lastError='';}).catch(error=>{lastError=error?.message||'同步未完成';})
       .finally(()=>{flight=null;if(!disposed&&lastError!==beforeError) onChange();});
     return flight;
   }
-  return {view,draft,setDraft,select,leaveConversation,prepareRecommendationFeedback,completeTask,pendingTaskCompletions,acceptedTaskCompletions,loadHistoryPage,historyTasks,historyExhausted,taskById,submit,sync,dispose:()=>{disposed=true;retireEventAuthority(config);}};
+  return {view,draft,setDraft,select,leaveConversation,prepareRecommendationFeedback,completeTask,pendingTaskCompletions,acceptedTaskCompletions,loadHistoryPage,historyTasks,historyExhausted,taskById,submit,sync,workspaceVersion,pendingReset,resetWorkspace,
+    dispose:()=>{disposed=true;retireEventAuthority(config);}};
 }
