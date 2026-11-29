@@ -143,3 +143,17 @@ test('authored action titles survive history and automatic lists, and ambiguous 
   await dom.click({action:'event-task-detail',taskId:'budget'});
   assert.ok(dom.app.innerHTML.includes('<p>按本月流水逐笔核对，排除退款。</p>'));
 });
+
+test('legacy headings separate a materials list or annotated route from the action',async()=>{
+  const trip='周末去湖边骑行（候选：东岸和北岸；备选：室内场馆）；出发前查询天气与场馆开放时间。';
+  const course='准备摄影入门课（约 45 分钟）：带上相机并检查电池，练习后整理照片。';
+  const constraint='提交培训报名（仅限：已经完成入门课程的成员）；请带上培训资料。';
+  const tasks=[trip,course,constraint].map((content,i)=>({id:'legacy_'+i,goalId:'goal_detail',content,status:'open',revision:1}));
+  const {dom}=await fixture({extraTasks:tasks});
+  for(const [i,title] of ['周末去湖边骑行','准备摄影入门课',constraint].entries()){
+    assert.ok(dom.app.innerHTML.includes('<strong>'+title+'</strong>'));
+    await dom.click({action:'event-task-detail',taskId:'legacy_'+i});
+    assert.ok(dom.app.innerHTML.includes(tasks[i].content));
+    await dom.click({action:'event-task-back'});
+  }
+});
