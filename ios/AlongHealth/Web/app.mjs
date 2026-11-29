@@ -628,14 +628,21 @@ function taskHeading(task) {
   if (firstLine!==source) return incompleteHeading(firstLine)?source:firstLine.trim();
   // 旧任务常把说明塞在括号里，里面也可能有冒号或分号。先识别附注，再找标题边界。
   if (source.length<=24) return source;
-  const main=source.replace(/[（(]([^（）()]+)[）)]/gu,(note,body)=>{
-    if (/(?:仅限|只在|不得|禁止|除非|only\b|unless\b)/iu.test(body)) return note;
-    return /^(?:约\s*\d|预计|是否|例如)|[：；;]/u.test(body)?'':note;
+  const main=source.replace(/[（(]([^（）()]+)[）)]/gu,(note,body,offset)=>{
+    if (/^(?:约\s*\d|预计用时|是否|(?:候选|备选|备注|已确认|[^：；，（）]{0,4}路线)[：:])/u.test(body)) return '';
+    if (body.startsWith('只读账户') && source.slice(0,offset).includes('只读账户')) return '';
+    return note;
   });
-  const [action]=main.split(/[：；;。]|:\s+|[，,]\s*(?=若|如遇|届时|否则|备注|备选)/u);
-  // 分隔符在保留的括号内，或第一段只引出了条件时，保留完整句意。
-  if (!action.trim() || incompleteHeading(action) || /[（(][^（）()]*$/u.test(action)) return source;
-  return action.trim();
+  const boundary=/[：；;。，,]|:\s+/.exec(main);
+  if (!boundary) return main.trim()||source;
+  const action=main.slice(0,boundary.index).trim();
+  if (!action || incompleteHeading(action) || /[（(][^（）()]*$/u.test(action)) return source;
+  const extra=main.slice(boundary.index+boundary[0].length).trim();
+  const elaborates=/^[：:]/u.test(boundary[0]);
+  // 分号和逗号也可能连接两个必做动作。只将明确的附注或操作细节折入详情。
+  const logistics=/^(?:[^，。；（）]{2,10}(?:时|前|后)(?:选|查询|自查|检查)|若已|备选[：:]|备注[：:])/u.test(extra);
+  if (elaborates || logistics || !extra || (main!==source && boundary[0]==='。' && extra.startsWith('不要在聊天里'))) return action;
+  return main.trim()||source;
 }
 function incompleteHeading(text) {
   return /^(?:如果|若|当|除非|仅当|只有|因为|为了|根据|首先|先|注意[：:]?|if\b|when\b|unless\b)/iu.test(text)
