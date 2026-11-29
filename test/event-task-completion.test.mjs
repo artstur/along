@@ -324,17 +324,20 @@ test('the open task carries a completion key while the done task does not',async
   const {dom}=await pageFixture();
   const open=dom.app.innerHTML.split('id="event-task-t_open"')[1].split('</article>')[0];
   assert.match(open,/data-action="event-task-complete" data-task-id="t_open"/);
-  // 动态任务只列 open；已完成的只在历史任务里。
+  // 任务分类只列 open；已完成的只在历史任务里。
   assert.doesNotMatch(dom.app.innerHTML,/早起的散步/);
   assert.match(dom.app.innerHTML,/data-action="event-task-history"/);
   await dom.click({action:'event-task-history'});
-  assert.match(dom.app.innerHTML,/历史任务/);
+  assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已完成<\/button>/);
+  assert.match(dom.app.innerHTML,/class="goal-switch"/);
+  assert.match(dom.app.innerHTML,/<section class="goal-card"><h1>睡眠目标<\/h1>/);
+  assert.doesNotMatch(dom.app.innerHTML,/event-task-history-back/);
   const done=dom.app.innerHTML.split('id="event-task-t_done"')[1].split('</article>')[0];
   assert.doesNotMatch(done,/event-task-complete/);
   assert.match(done,/已完成/);
-  assert.doesNotMatch(dom.app.innerHTML,/睡前放下手机/);
-  await dom.click({action:'event-task-history-back'});
-  assert.match(dom.app.innerHTML,/动态任务/);
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-t_open"/,'目标卡摘要保留开放任务，但已完成列表不重复列出该卡');
+  await dom.click({action:'event-task-pending'});
+  assert.match(dom.app.innerHTML,/任务分类/);
 });
 
 test('a queued completion hides the key so the same task is not submitted twice',async()=>{
@@ -397,10 +400,10 @@ test('a task the server accepted leaves the current list before the goal snapsho
   await sheetClick({action:'event-task-complete-confirm',taskId:'t_open'});
   await new Promise(r=>setTimeout(r,50));
   // 服务端已受理这条完成事实。这一版服务端不会为完成事实补发带目标快照的同步项，
-  // 客户端不能因此把这一项永远留在「动态任务」里：受理成功就离开当前列表。
+  // 客户端不能因此把这一项永远留在「任务分类」里：受理成功就离开当前列表。
   assert.doesNotMatch(dom.app.innerHTML,/睡前放下手机/);
   // 其他项保持原样。
-  assert.match(dom.app.innerHTML,/动态任务/);
+  assert.match(dom.app.innerHTML,/任务分类/);
   assert.match(dom.app.innerHTML,/每天快走/);
 });
 
@@ -681,17 +684,17 @@ test('a paged history card opens its own detail and returns to the same history 
   assert.match(dom.app.innerHTML,/class="content event-task-detail"/);
   assert.match(dom.app.innerHTML,/更早的历史任务/);
   assert.match(dom.app.innerHTML,/返回历史任务/);
-  // 返回时回到同一目标的历史列表，分页结果仍在。
+  // 返回时回到同一目标的已完成列表，分页结果仍在。
   await dom.click({action:'event-task-back'});
-  assert.match(dom.app.innerHTML,/历史任务/);
+  assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已完成<\/button>/);
   assert.match(dom.app.innerHTML,/更早的历史任务/);
   assert.doesNotMatch(dom.app.innerHTML,/class="content event-task-detail"/);
-  // 快照内的历史卡片同样能打开详情，并回到动态任务列表。
+  // 快照内的历史卡片同样能打开详情，并回到原分类。
   await dom.click({action:'event-task-detail',taskId:'t_done'});
   assert.match(dom.app.innerHTML,/class="content event-task-detail"/);
   assert.match(dom.app.innerHTML,/早起的散步/);
   await dom.click({action:'event-task-back'});
-  assert.match(dom.app.innerHTML,/历史任务/);
+  assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已完成<\/button>/);
 });
 
 test('a one-off occurrence retries its original revision and event after a lost receipt',async()=>{

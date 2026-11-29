@@ -18,11 +18,16 @@ function installEventBridge(state={syncItems:[]}) {
 }
 
 const settle=()=>new Promise(resolve=>setTimeout(resolve,30));
+function existingGoalStorage() {
+  const goal={id:'g_existing',domain:'custom',status:'active',revision:1,title:'已有目标',metric:null,context:[],tasks:[]};
+  const saved={version:1,conversationVersion:1,recommendationsVersion:1,userId:'u_app_b',cursor:0,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages:{},drafts:{}};
+  return {'along.agent.v1':JSON.stringify(config),'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)};
+}
 
 // 目标下拉框里那个空值选项就是「新建目标」的入口：它把用户带进新目标的对话流程，
 // 所以文案必须说「新目标」，不能还说「新对话」——那会把人引向一条没有目标的普通对话。
 test('the empty goal option in the goal picker is labelled 新目标, not 新对话',async()=>{
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
+  const dom=installDomStub({storage:existingGoalStorage()});
   document.visibilityState='visible';
   installEventBridge();
   await import(`../web/app.mjs?new-goal-label=${Date.now()}`);
@@ -30,17 +35,43 @@ test('the empty goal option in the goal picker is labelled 新目标, not 新对
   const html=dom.app.innerHTML;
   assert.match(html,/<option value=""[^>]*>新目标<\/option>/,'目标下拉框的空值项必须显示「新目标」');
   assert.doesNotMatch(html,/新对话/,'这一处不该再出现「新对话」');
+  await dom.click({action:'event-chat'});
+  assert.match(dom.app.innerHTML,/<div class="agent-title"><h1>已有目标<\/h1><\/div>/);
+  assert.doesNotMatch(dom.app.innerHTML,/new-goal-shell|new-goal-empty/,'已有目标聊天不采用新建目标空态');
 });
 
-test('picking the empty goal option still starts the new-goal conversation flow',async()=>{
-  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
+test('picking the empty goal option starts the new-goal conversation with its empty state',async()=>{
+  const dom=installDomStub({storage:existingGoalStorage()});
   document.visibilityState='visible';
   installEventBridge();
   await import(`../web/app.mjs?new-goal-flow=${Date.now()}`);
   await settle();
   await dom.click({action:'new-goal'});
   await settle();
-  // 改了文案不能改行为：点「新建」仍然要进入现有的新建对话流程。
-  assert.match(dom.app.innerHTML,/agent-composer/,'点「新建」后仍要进入新建对话流程');
-  assert.match(dom.app.innerHTML,/data-action="agent-back"/,'新建对话仍要有返回入口');
+  const html=dom.app.innerHTML;
+  assert.match(html,/agent-composer/,'点「新建」后仍要进入新建对话流程');
+  assert.match(html,/data-action="agent-back"/,'新建对话仍要有返回入口');
+  assert.match(html,/app-shell agent-shell new-goal-shell/);
+  assert.match(html,/<div class="new-goal-empty"><h1>说说你想做什么<\/h1><p>说说你的想法，Along 会和你一起理清下一步。<\/p><\/div>/);
+  assert.doesNotMatch(html,/goal-switch|event-goal-select/,'新建目标页隐藏目标切换行');
+  assert.match(html,/data-draft-scope="conversation:new"/,'新建目标继续使用未绑定会话的草稿作用域');
+});
+
+test('a new goal keeps its empty-state draft and removes the empty heading after sending',async()=>{
+  const saved={version:1,conversationVersion:1,recommendationsVersion:1,userId:'u_app_b',cursor:0,activeGoalId:null,conversationId:null,returnGoalId:null,composing:true,goals:{},messages:{},drafts:{'conversation:new':'还没发送的想法'}};
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});
+  document.visibilityState='visible';
+  installEventBridge();
+  await import(`../web/app.mjs?new-goal-waiting=${Date.now()}`);
+  await settle();
+  assert.match(dom.app.innerHTML,/data-draft-scope="conversation:new"[^>]*>还没发送的想法<\/textarea>/);
+  assert.match(dom.app.innerHTML,/new-goal-empty/);
+  await dom.submitForm('agent-form',{message:'我想每周去徒步'});await settle();
+  const html=dom.app.innerHTML;
+  assert.doesNotMatch(html,/new-goal-empty|<h1>说说你想做什么<\/h1>/,'发送后不再显示空态标题');
+  assert.match(html,/class="agent-message user"[\s\S]*我想每周去徒步/);
+  assert.match(html,/Agent 正在回复…/);
+  assert.match(html,/new-goal-shell is-awaiting/);
+  assert.match(html,/<span aria-hidden="true"><i><\/i><i><\/i><i><\/i><\/span>/);
+  assert.doesNotMatch(html,/goal-switch|event-goal-select/);
 });
