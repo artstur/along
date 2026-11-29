@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=120';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=120';
-import {createEventWorkspace, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=120';
-import {recommendationCard} from './recommendations.mjs?v=120';
-import {dataSourceProvider} from './data-sources.mjs?v=120';
-import {taskResultBodyRelevant} from './task-results.mjs?v=120';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=120';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=120';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=120';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=123';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=123';
+import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=123';
+import {recommendationCard} from './recommendations.mjs?v=123';
+import {dataSourceProvider} from './data-sources.mjs?v=123';
+import {taskResultBodyRelevant} from './task-results.mjs?v=123';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=123';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=123';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=123';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -72,7 +72,7 @@ const okxPending=new Map();
 // 待回读的 OKX 目标：设置页重开时标记一次，原生状态回读后就清掉。
 const okxStale=new Set();
 let focusedEventRecommendation=null;
-let selectedEventTaskId=null;
+let selectedEventTaskId=null,selectedOccurrenceId;
 // 任务详情是从哪里进来的：动态任务列表还是历史任务列表——返回时回到同一处。
 let eventTaskDetailOrigin='home';
 let pendingRecommendationOpen=null;
@@ -542,12 +542,18 @@ async function openEventNotification(route,synced=false) {
     if (!synced) void eventWorkspace.sync();
     return;
   }
-  if (!synced&&route.taskId&&!goal.tasks.some(t=>t.id===route.taskId)) {
+  if (!synced&&!route.occurrenceId&&route.taskId&&!goal.tasks.some(t=>t.id===route.taskId)) {
     void eventWorkspace.sync();return;
   }
   const linkedTaskId=route.taskId??recommendationMessage?.taskId;
   // 通知指向的任务可能在按需翻页取回的那部分里：快照与分页缓存都算数。
-  const task=eventWorkspace.taskById(goal.id,linkedTaskId);
+  const workspace=eventWorkspace;
+  let task=workspace.taskById(goal.id,linkedTaskId,route.occurrenceId);
+  if (!task && route.occurrenceId) {
+    try { task=await workspace.loadOccurrence(goal.id,linkedTaskId,route.occurrenceId); } catch { return; }
+    if (workspace!==eventWorkspace) return;
+  }
+  if (route.occurrenceId!==undefined&&route.occurrenceId!==task?.occurrence?.id) return;
   const recommendation=Boolean(recommendationMessage?.recommendation);
   // A result can never cross a task boundary merely because the goal matches.
   const matchesResult=!recommendation||recommendationMessage.taskId===task?.id;
@@ -556,7 +562,7 @@ async function openEventNotification(route,synced=false) {
   waitingForSavedGoal=false;
   eventWorkspace.select(goal.id);
   focusedEventRecommendation=recommendation&&matchesResult?recommendationMessage.eventId:null;
-  selectedEventTaskId=task?.id??null;
+  selectedEventTaskId=task?.id??null;selectedOccurrenceId=route.occurrenceId;
   eventTaskDetailOrigin='home';
   screen=task&&goal.status==='active'?'task':'home';render();
   if (task) {
@@ -606,25 +612,58 @@ function eventTaskTime(task) {
 function isEventTimedTask(task) {
   return task.status==='open'&&(!task.trigger||task.trigger.kind==='time')&&Boolean(task.scheduledAt)&&task.reminderPlan?.state==='scheduled';
 }
+function suggestionChoices(occurrenceId) {
+  const view=eventWorkspace.view();
+  return (view.goals[view.activeGoalId]?.suggestions??[]).filter(s=>s.occurrenceId===occurrenceId&&Date.parse(s.expiresAt)>eventWorkspace.taskNow()).map(s=>{
+    const pending=eventWorkspace.pendingSuggestion(s);
+    const control=(choice,label,option)=>`<button class="task-detail-link" data-action="event-suggestion" data-id="${esc(s.id)}" data-version="${s.version}" data-choice="${choice}" ${option?`data-option="${esc(option)}"`:''} ${pending?'disabled':''}>${label}</button>`;
+    return `<section class="event-suggestion">${s.title?`<strong>${esc(s.title)}</strong><p>${esc(s.detail)}</p><p>${esc(eventTaskStamp(s.scheduledAt,s.timezone))}</p>`:''}${s.options.map(o=>`<p>${esc(o.title)}${o.reason?' · '+esc(o.reason):''}${o.conditions?.length?' · '+esc(o.conditions.join('，')):''} ${control('accepted','接受',o.id)}</p>`).join('')}${pending?'提交中':control('ignored','忽略')}</section>`;
+  }).join('');
+}
+function occurrenceCard(task,detail=false) {
+  const o=task.occurrence,a=o.arrangement,pending=eventWorkspace.pendingOccurrence(o);
+  const actions=task.status==='open'&&task.trigger?.actor==='user'?occurrenceActions(o,eventWorkspace.taskNow()):[];
+  const stepProgress=o.steps?.value===undefined?'':o.steps.value.toLocaleString('zh-CN')+' / '+o.steps.target.toLocaleString('zh-CN')+' 步';
+  const status=o.steps?(o.result==='completed'?'已完成':o.result==='missed'?'未完成':!stepProgress||Date.parse(o.steps.endAt)<=eventWorkspace.taskNow()?'待自动更新':'进行中'):{completed:'已完成',ignored:'已忽略',skipped:'已跳过',unconfirmed:'未确认',pending:Date.parse(a.action_until)<=eventWorkspace.taskNow()?'动作已截止':actions.includes('completed')?'待完成':'待执行'}[o.result];
+  const buttons=pending?'提交中':actions.map(action=>`<button class="task-detail-link" data-action="event-occurrence-action" data-choice="${action}" data-task-id="${esc(task.id)}" data-occurrence-id="${esc(o.id)}" data-revision="${o.revision}">${action==='completed'?'完成':'忽略'}</button>`).join('');
+  const deadlines=occurrenceDeadlines(o);
+  const view=eventWorkspace.view(),issues=view.goals[task.goalId]?.decisionIssues??[];
+  const warnings=issues.filter(issue=>issue.occurrenceId===o.id).map(issue=>`<p>${esc(issue.text)}</p>`).join('');
+  const detailLink=detail?'':`<button class="task-detail-link" data-action="event-task-detail" data-occurrence-id="${esc(o.id)}" data-task-id="${esc(task.id)}">查看详情</button>`;
+  return `<article class="task-row event-task-card" id="event-task-${esc(o.id)}"><div><strong>${esc(a.title)}</strong>${a.route?`<p>路线 · ${esc(a.route)}</p>`:''}${warnings}${suggestionChoices(o.id)}${stepProgress?`<p>${esc(stepProgress)}</p>`:''}${detail?`<p>${esc(a.detail)}</p>`:''}<p>安排时间 · ${esc(eventTaskStamp(a.scheduled_at,o.timezone))}</p>${deadlines}</div><div class="event-task-meta"><span class="task-row-status">${status}</span><div class="event-task-links">${buttons}${detailLink}</div></div></article>`;
+}
+function occurrenceDeadlines(o) {
+  return [['动作截止',o.arrangement.action_until],['确认截止',o.arrangement.confirm_until]].filter(([,at])=>at)
+    .map(([label,at])=>`<p>${label} · ${esc(eventTaskStamp(at,o.timezone))}</p>`).join('');
+}
 function eventTaskCard(task,pending=new Set()) {
+  if (task.occurrence) return occurrenceCard(task);
   // 完成键只出现在 open 任务上；已入队待发的完成反馈期间不再重复提供（服务端按事件号幂等）。
-  const complete=task.status==='open'&&!pending.has(task.id)
+  const complete=task.status==='open'&&task.trigger?.actor!=='agent'&&!pending.has(task.id)
     ?`<button class="task-detail-link" data-action="event-task-complete" data-task-id="${esc(task.id)}">完成</button>`:'';
-  return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(task.content)}</strong><p>执行时间 · ${esc(eventTaskTime(task))}</p><div class="event-task-footer">${isEventTimedTask(task)?'<span class="task-schedule-tag">定时任务</span>':''}</div></div><div class="event-task-meta"><span class="task-row-status">${task.status==='done'?'已完成':'待完成'}</span><div class="event-task-links">${complete}<button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></div></article>`;
+  return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(task.content)}</strong><p>执行时间 · ${esc(eventTaskTime(task))}</p><div class="event-task-footer">${isEventTimedTask(task)?'<span class="task-schedule-tag">定时任务</span>':''}</div></div><div class="event-task-meta"><span class="task-row-status">${task.status==='done'?'已完成':pending.has(task.id)?'提交中':'待完成'}</span><div class="event-task-links">${complete}<button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></div></article>`;
+}
+const executionStates={pending:'待执行',scheduled:'已排程',waiting:'等待条件',running:'执行中',settled:'已结束',cancelled:'已取消'};
+function automaticTasksPage(tasks,more) {
+  const cards=tasks.map(task=>{
+    const latest=task.execution?.records?.[0];
+    return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(task.content)}</strong><p>${task.trigger.kind==='time'&&task.status==='open'?'下次执行 · ':''}${esc(eventTaskTime(task))}</p>${task.lastFailure?`<p>执行失败 · ${esc(task.lastFailure.reason)} · ${esc(eventTaskStamp(task.lastFailure.at,task.reminderPlan?.timezone))}</p>`:''}${task.trigger.state==='waiting'?`<p>${esc(task.trigger.label)}</p>`:''}${latest?`<p>上次结果 · ${esc(latest.summary??eventTaskStamp(latest.executedAt,task.reminderPlan?.timezone))}</p>`:''}</div><div class="event-task-meta"><span class="task-row-status">${esc(task.lastFailure?'执行失败':executionStates[task.trigger.state]??'')}</span><button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情</button></div></article>`;
+  });
+  return `${backButton('event-task-history-back','返回动态任务')}<section class="task-section"><div class="section-heading"><h2>自动任务</h2></div><div class="task-list">${cards.join('')||'<p class="agent-empty">暂无自动任务。</p>'}</div>${more?'<button class="minor-action" data-action="event-task-history-more">加载更早的任务</button>':''}</section>`;
 }
 // 历史任务入口复用同一份目标快照里的任务，只列 status==='done'；快照之外更早的任务按需翻页取回。
 function eventTaskHistory(goal,pending) {
-  const done=eventWorkspace?eventWorkspace.historyTasks():goal.tasks.filter(task=>task.status==='done');
+  const done=(eventWorkspace?eventWorkspace.historyTasks():goal.tasks.filter(task=>task.status==='done')).filter(task=>task.trigger?.actor!=='agent');
   const more=eventWorkspace?!eventWorkspace.historyExhausted():false;
-  return `${backButton('event-task-history-back','返回动态任务')}<section class="task-section"><div class="section-heading"><h2>历史任务</h2></div><div class="task-list">${done.map(task=>eventTaskCard(task,pending)).join('')||'<p class="agent-empty">还没有已完成的任务。</p>'}</div>${more?'<div class="history-more"><button class="minor-action" data-action="event-task-history-more">加载更早的任务</button></div>':''}</section>`;
+  return `${backButton('event-task-history-back','返回动态任务')}<section class="task-section"><div class="section-heading"><h2>历史任务</h2></div><div class="task-list">${done.map(task=>eventTaskCard(task,pending)).join('')||'<p class="agent-empty">暂无历史任务。</p>'}</div>${more?'<div class="history-more"><button class="minor-action" data-action="event-task-history-more">加载更早的任务</button></div>':''}</section>`;
 }
 // 历史任务翻页：目标快照只带最近 200 条任务，一直翻到找到快照之外的任务或翻到尽头。
 async function loadMoreHistory() {
   if (!eventWorkspace) return;
-  const workspace=eventWorkspace;
+  const workspace=eventWorkspace, origin=screen;
   try {
-    for (let page=0;page<10;page++) {
-      const result=await workspace.loadHistoryPage();
+    for (let page=0;page<10&&screen===origin;page++) {
+      const result=await workspace.loadHistoryPage(origin==='automatic');
       if (result.added>0||result.exhausted) break;
     }
   } catch(error) {
@@ -637,7 +676,7 @@ function openEventTaskCompleteConfirm(taskId) {
   if (!eventWorkspace||!taskId) return;
   const view=eventWorkspace.view();
   const task=view.goals[view.activeGoalId]?.tasks.find(item=>item.id===taskId&&item.status==='open');
-  if (!task) return;
+  if (!task||task.trigger?.actor==='agent') return;
   const copy=recurringPlan(task)
     ?'确认后完成本次安排，任务会继续按原计划续排，仍在动态任务里。'
     :'确认后任务会移入历史任务。';
@@ -679,17 +718,23 @@ async function completeEventTask(taskId) {
 }
 function eventTaskDetail(goal,messages) {
   // 分页加载出来的历史任务不在目标快照里：先看快照，再看按需翻页取回的那部分。
-  const task=eventWorkspace?eventWorkspace.taskById(goal.id,selectedEventTaskId):goal.tasks.find(t=>t.id===selectedEventTaskId&&t.status!=='cancelled');
-  if (!task) return `${backButton('event-task-back',eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card"><h1>任务已更新</h1><p>请返回查看最新安排。</p></section>`;
+  const task=eventWorkspace?eventWorkspace.taskById(goal.id,selectedEventTaskId,selectedOccurrenceId):goal.tasks.find(t=>t.id===selectedEventTaskId&&t.status!=='cancelled');
+  if (!task) return `${backButton('event-task-back',eventTaskDetailOrigin==='automatic'?'返回自动任务':eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card"><h1>任务已更新</h1><p>请返回查看最新安排。</p></section>`;
+  const o=task.occurrence;
+  if (o?.weekly||o?.steps||o?.arrangement.route||o&&suggestionChoices(o.id)) return `${backButton('event-task-back',eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}${occurrenceCard(task,true)}`;
   const candidates=messages.filter(m=>m.goalId===goal.id&&m.taskId===task.id&&(m.recommendation||taskResultBodyRelevant(m,goal,task)));
   const result=candidates.find(m=>m.eventId===focusedEventRecommendation)??candidates.at(-1);
   const execution=task.execution;
   const history=execution?.records??[];
-  return `${backButton('event-task-back',eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card" tabindex="-1" id="event-task-${esc(task.id)}"><p class="goal-note">${esc(goal.title)}</p><h1>${esc(task.content)}</h1><p>执行时间 · ${esc(eventTaskTime(task))}</p>${isEventTimedTask(task)?'<span class="task-schedule-tag">定时任务</span>':''}${taskReminderLine(task)}</section>${result?`<section class="task-section" id="event-message-${esc(result.notificationEventId??result.eventId)}">${result.recommendation?recommendationCard(result.recommendation,{eventId:result.eventId}):taskResultCard(result)}</section>`:''}<section class="task-section"><div class="section-heading"><h2>已记录 ${execution?.count??0} 次执行</h2></div>${history.length?`<ol class="task-execution-list">${history.map(record=>`<li><strong>${esc(record.summary??(record.kind==='research'?'已整理推荐方案':record.kind==='calculation'?'已完成计算':'已确认完成'))}</strong><p>${esc(eventTaskStamp(record.executedAt,task.reminderPlan?.timezone))}</p></li>`).join('')}</ol>`:'<p class="goal-note">暂无可核实的执行记录</p>'}</section>`;
+  return `${backButton('event-task-back',eventTaskDetailOrigin==='automatic'?'返回自动任务':eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card" tabindex="-1" id="event-task-${esc(task.id)}"><p class="goal-note">${esc(goal.title)}</p><h1>${esc(o?.arrangement.title??task.content)}</h1>${o?`<p>${esc(o.arrangement.detail)}</p><p>安排时间 · ${esc(eventTaskStamp(o.arrangement.scheduled_at,o.timezone))}</p>${occurrenceDeadlines(o)}`:`<p>执行时间 · ${esc(eventTaskTime(task))}</p>`}${isEventTimedTask(task)?'<span class="task-schedule-tag">定时任务</span>':''}${taskReminderLine(task)}</section>${result?`<section class="task-section" id="event-message-${esc(result.notificationEventId??result.eventId)}">${result.recommendation?recommendationCard(result.recommendation,{eventId:result.eventId}):taskResultCard(result)}</section>`:''}<section class="task-section"><div class="section-heading"><h2>已记录 ${execution?.count??0} 次执行</h2></div>${history.length?`<ol class="task-execution-list">${history.map(record=>`<li><strong>${esc(record.summary??(record.kind==='research'?'已整理推荐方案':record.kind==='calculation'?'已完成计算':'已确认完成'))}</strong><p>${esc(eventTaskStamp(record.executedAt,task.reminderPlan?.timezone))}</p></li>`).join('')}</ol>`:'<p class="goal-note">暂无可核实的执行记录</p>'}${(execution?.failures??[]).map(f=>`<p>执行失败 · ${esc(f.reason)} · ${esc(eventTaskStamp(f.at,task.reminderPlan?.timezone))}</p>`).join('')}</section>`;
 }
 function recommendationValidity(view) {
-  const now=Date.now();
-  return view.messages.filter(m=>m.goalId===view.activeGoalId&&m.recommendation).map(m=>
+  const now=eventWorkspace.taskNow();
+  const clocks=scheduledTasks(view.goals[view.activeGoalId]?.tasks??[]).filter(t=>t.occurrence?.result==='pending'||t.occurrence?.steps).map(t=>{
+    const o=t.occurrence;
+    return [o.id,o.steps&&Date.parse(o.steps.endAt)<=now,Date.parse(o.arrangement.prepare_at)<=now,...occurrenceActions(o,now)].join(',');
+  }).join('|');
+  return clocks+(view.goals[view.activeGoalId]?.suggestions??[]).map(s=>Date.parse(s.expiresAt)<=now).join(',')+view.messages.filter(m=>m.goalId===view.activeGoalId&&m.recommendation).map(m=>
     `${m.eventId}:${Date.parse(m.recommendation.validUntil)<=now}:${m.recommendation.sources.map(s=>Date.parse(s.expiresAt)<=now).join(',')}`).join('|');
 }
 function refreshRecommendationValidity() {
@@ -717,7 +762,16 @@ function eventWorkspacePage() {
   // 服务端已受理的完成事实：这一项已经不是「待完成」，不再留在当前列表里
   // （服务端补发快照后它在快照里就是 done，两处口径一致）。
   const acceptedCompletions=eventWorkspace.acceptedTaskCompletions();
-  const openTasks=goal?.tasks.filter(task=>task.status==='open'&&!acceptedCompletions.has(task.id))??[];
+  const openTasks=scheduledTasks(goal?.tasks??[]).filter(task=>task.status==='open'&&task.trigger?.actor!=='agent'&&
+    (task.occurrence?(task.occurrence.steps?Date.parse(task.occurrence.steps.endAt)>eventWorkspace.taskNow():task.occurrence.result==='pending')&&!(Date.parse(task.occurrence.rolloverAt)<=eventWorkspace.taskNow())&&Date.parse(task.occurrence.arrangement.prepare_at)<=eventWorkspace.taskNow():!acceptedCompletions.has(task.id)))??[];
+  const automatic=eventWorkspace.automaticTasks();
+  const resultLinks=(goal?.tasks??[]).filter(task=>task.trigger?.actor==='agent'&&task.status!=='cancelled').flatMap(task=>{
+    const result=task.execution?.records?.[0];
+    const message=result?.recommendationEventId&&messages.find(m=>m.eventId===result.recommendationEventId&&m.taskId===task.id);
+    const summary=message?.recommendation?.summary??result?.summary;
+    return summary&&['research','calculation'].includes(result.kind)
+      ?[`<p><button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">${esc(summary)}</button></p>`]:[];
+  }).join('');
   const goalSummary=goal?eventGoalSummary(goal,openTasks):'';
   const goalPicker=`<div class="goal-switch"><label for="event-goal-select">当前目标</label><div class="goal-switch-actions"><div class="select-wrap"><select id="event-goal-select" aria-label="切换目标"><option value="" ${!view.activeGoalId?'selected':''}>新目标</option>${options}</select></div><button class="goal-add-button" data-action="new-goal">新建</button></div></div>`;
   // 时间分割线按整条可见消息列表算：首条有时间的消息前一条，之后看间隔和跨日。
@@ -728,8 +782,9 @@ function eventWorkspacePage() {
   const waiting=view.awaiting?`<div class="agent-message assistant pending" role="status"><div class="agent-thinking"><span aria-hidden="true"><i></i><i></i><i></i></span><p class="agent-thinking-status">Agent 正在回复…</p></div></div>`:'';
   const content=chat?`${backButton('agent-back','返回目标')}<div class="agent-title"><h1>${esc(goal?.title||'说说你想做什么')}</h1></div><div class="agent-messages" role="log" aria-live="polite">${history}${waiting||(history?'':'<p class="agent-empty">说说你的想法，Along 会和你一起理清下一步。</p>')}</div>`
     :goal&&screen==='task'?eventTaskDetail(goal,scopedMessages)
+    :goal&&screen==='automatic'?automaticTasksPage(automatic,!eventWorkspace.historyExhausted(true))
     :goal&&screen==='history'?eventTaskHistory(goal,pendingCompletions)
-    :goal?`<section class="goal-card"><h1>${esc(goal.title)}</h1>${goalSummary?`<p class="event-goal-summary">${esc(goalSummary)}</p>`:''}${goal.metric?`<p class="goal-note">${esc(goal.metric.target)} ${esc(goal.metric.unit)} · ${esc(goal.metric.period)}</p>`:''}<div class="card-actions"><button class="agent-action" data-action="event-chat">聊聊这个目标</button></div></section><section class="task-section"><div class="section-heading"><h2>动态任务</h2><button class="section-link" data-action="event-task-history">历史任务</button></div><div class="task-list">${openTasks.map(task=>eventTaskCard(task,pendingCompletions)).join('')||'<p class="agent-empty">通过聊天安排下一步。</p>'}</div></section>${eventDataSources(goal)}`:'';
+    :goal?`<section class="goal-card"><h1>${esc(goal.title)}</h1>${(goal.linkedProgress??[]).map(line=>`<p>${esc(line)}</p>`).join('')}${goalSummary?`<p class="event-goal-summary">${esc(goalSummary)}</p>`:''}${goal.metric?`<p class="goal-note">${esc(goal.metric.target)} ${esc(goal.metric.unit)} · ${esc(goal.metric.period)}</p>`:''}<div class="card-actions"><button class="agent-action" data-action="event-chat">聊聊这个目标</button></div></section><section class="task-section"><div class="section-heading"><h2>动态任务</h2>${(goal.hasAutomaticTasks||automatic.length)?'<button class="section-link" data-action="event-automatic-tasks">自动任务</button>':''}<button class="section-link" data-action="event-task-history">历史任务</button></div><div class="task-list">${openTasks.map(task=>eventTaskCard(task,pendingCompletions)).join('')||'<p class="agent-empty">通过聊天安排下一步。</p>'}</div>${suggestionChoices()}${resultLinks}</section>${eventDataSources(goal)}`:'';
   return `<div class="app-shell ${chat?'agent-shell':''}">${topbar()}<main class="content ${chat?'agent-page':goal&&screen==='task'?'event-task-detail':''}"><div class="${chat?'agent-scroll':''}">${goalPicker}${content}</div>${chat?`<div class="agent-composer-dock"><form id="agent-form" class="agent-composer"><textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" data-draft-scope="${esc(view.draftScope)}" required>${esc(eventWorkspace.draft())}</textarea><button class="agent-send" aria-label="发送" ${agentBusy?'disabled':''}>↑</button></form><p class="agent-disclaimer">Along · 一起，慢慢向前</p></div>`:''}</main></div>`;}
 function renderEventUpdate() {
   if (!eventWorkspace) return;
@@ -861,7 +916,7 @@ app.addEventListener('input', event => {
   event.target.style.height='auto';
   event.target.style.height=`${Math.min(event.target.scrollHeight,120)}px`;
 });
-app.addEventListener('click', event => {
+app.addEventListener('click', async event => {
   const actionTarget=event.target.closest('[data-action]');
   const action = actionTarget?.dataset.action;
   if (!action) return;
@@ -886,19 +941,44 @@ app.addEventListener('click', event => {
     if (action==='event-task-detail') {
       // 分页加载出来的历史卡片同样能打开详情：任务在快照里或按需翻页取回的都算数。
       const view=eventWorkspace.view();
-      const task=eventWorkspace.taskById(view.activeGoalId,actionTarget.dataset.taskId);
-      if (task&&task.status!=='cancelled') {
-        selectedEventTaskId=task.id;focusedEventRecommendation=null;
-        eventTaskDetailOrigin=screen==='history'?'history':'home';
+      const task=eventWorkspace.taskById(view.activeGoalId,actionTarget.dataset.taskId,actionTarget.dataset.occurrenceId);
+      if (task&&(task.status!=='cancelled'||historicalTask(task))) {
+        selectedEventTaskId=task.id;selectedOccurrenceId=task.occurrence?.id;focusedEventRecommendation=null;
+        eventTaskDetailOrigin=['history','automatic'].includes(screen)?screen:'home';
         screen='task';render();
       }
-    } else if (action==='event-task-history') {screen='history';render();void loadMoreHistory();}
+    } else if (action==='event-automatic-tasks') {screen='automatic';render();void loadMoreHistory();}
+    else if (action==='event-task-history') {screen='history';render();void loadMoreHistory();}
     else if (action==='event-task-history-more') {void loadMoreHistory();}
     else if (action==='event-task-history-back') {screen='home';eventTaskDetailOrigin='home';render();}
+    else if (action==='event-suggestion') {
+      const workspace=eventWorkspace,{id,version,choice,option}=actionTarget.dataset;
+      try {
+        const eventId=await workspace.actOnSuggestion(id,Number(version),choice,option);
+        await workspace.sync({afterCurrent:true});
+        const reason=workspace.occurrenceFailure(eventId);
+        if (reason && workspace===eventWorkspace) notice(reason);
+      } catch(error) {if (workspace===eventWorkspace) {notice(error.message);void workspace.sync();}}
+    }
+    else if (action==='event-occurrence-action') {
+      const workspace=eventWorkspace,{taskId,occurrenceId,revision,choice}=actionTarget.dataset;
+      try {
+        const eventId=await workspace.actOnOccurrence(taskId,occurrenceId,Number(revision),choice);
+        if (workspace===eventWorkspace) {
+          await workspace.sync({afterCurrent:true});
+          const failure=workspace.occurrenceFailure(eventId);
+          if (failure&&workspace===eventWorkspace) notice(failure);
+          else if (workspace===eventWorkspace && screen==='task' && selectedOccurrenceId===occurrenceId &&
+              !workspace.taskById(workspace.view().activeGoalId,taskId,occurrenceId)) {
+            screen=eventTaskDetailOrigin;render();
+          }
+        }
+      } catch(error) {if (workspace===eventWorkspace) notice(error.message);}
+    }
     else if (action==='event-task-complete') {openEventTaskCompleteConfirm(actionTarget.dataset.taskId);}
     else if (action==='event-task-back') {
       selectedEventTaskId=null;focusedEventRecommendation=null;
-      screen=eventTaskDetailOrigin==='history'?'history':'home';eventTaskDetailOrigin='home';render();
+      screen=eventTaskDetailOrigin;eventTaskDetailOrigin='home';render();
     }
     else if (action==='event-chat') {selectedEventTaskId=null;focusedEventRecommendation=null;eventTaskDetailOrigin='home';screen='agent';render();}
     else if (action==='event-recommendation-feedback') {

@@ -21,6 +21,15 @@ ${pure}
   let observed=now.addingTimeInterval(-3600)
   var summary=HealthSummary(selected:HealthMetric.allCases,capturedAt:now,steps:0,workoutMinutes:40,weightKg:70,sleepMinutes:420)
   summary.readingDates=[.weight:observed]
+  precondition(summary.previousStepSummary(calendar:calendar)==nil)
+  let yesterday=calendar.dateInterval(of:.day,for:calendar.startOfDay(for:now).addingTimeInterval(-1))!
+  summary.previousStepDay=yesterday
+  let unknown=summary.previousStepSummary(calendar:calendar)!
+  precondition(unknown["availability"] as? String=="unavailable" && unknown["value"] is NSNull)
+  summary.previousSteps=6000
+  let previous=summary.previousStepSummary(calendar:calendar)!
+  precondition(previous["window"] as? [String:String]==["start":"2026-11-14T16:00:00.000Z","end":"2026-11-15T16:00:00.000Z"])
+  precondition(previous["metric_version"] as? String=="2026-11-16T04:00:00.000Z" && previous["value"] as? Int==6000)
   let rows=summary.eventSummaries(calendar:calendar)
   precondition(rows.count==7)
   let step=rows.first{$0["type"] as? String=="steps"}!

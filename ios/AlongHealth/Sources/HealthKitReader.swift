@@ -26,7 +26,16 @@ final class HealthKitReader {
         let now = Date()
         readingDates = [:]
         var result = HealthSummary(selected: ordered, capturedAt: now)
-        if selection.contains(.steps) { result.steps = try await todaySteps(now: now) }
+        if selection.contains(.steps), let day = Calendar.current.dateInterval(of: .day, for: now),
+           let previous = Calendar.current.dateInterval(of: .day, for: day.start.addingTimeInterval(-1)) {
+            result.steps = try await steps(from: day.start, until: now)
+            do {
+                result.previousSteps = try await steps(from: previous.start, until: previous.end)
+                result.previousStepDay = previous
+            } catch {
+                // Today's successful read can still sync. Retry this closed window on the next collection.
+            }
+        }
         if selection.contains(.workout) {
             let workout = try await recentWorkouts(now: now, includeContext: includeContext)
             result.workoutMinutes = workout.minutes
@@ -115,10 +124,9 @@ final class HealthKitReader {
         observers.removeAll()
     }
 
-    private func todaySteps(now: Date) async throws -> Int? {
+    private func steps(from start: Date, until end: Date) async throws -> Int? {
         let type = HKQuantityType.quantityType(forIdentifier: .stepCount)!
-        let start = Calendar.current.startOfDay(for: now)
-        let predicate = HKQuery.predicateForSamples(withStart: start, end: now, options: .strictStartDate)
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
         let statistics = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HKStatistics?, Error>) in
             let query = HKStatisticsQuery(quantityType: type, quantitySamplePredicate: predicate, options: .cumulativeSum) { _, value, error in
                 if let error, Self.isNoData(error) { continuation.resume(returning: nil) }
@@ -499,16 +507,18 @@ enum ReaderError: LocalizedError {
             state = try load()
             guard owns(state, hash: hash), state["binding"] as? String == identity,
                   state["user"] as? String == user else { return }
-            let summaries = summary.eventSummaries()
-            let content = try HealthEventOutbox.content(summaries)
-            if state["lastContent"] as? String != content {
+            var batches = [("lastContent", summary.eventSummaries())]
+            if let closedDay = summary.previousStepSummary() { batches.append(("lastStepDayContent", [closedDay])) }
+            for (key, summaries) in batches {
+                let content = try HealthEventOutbox.content(summaries)
+                guard state[key] as? String != content else { continue }
                 let event: [String: Any] = ["event_id": "health-" + UUID().uuidString.lowercased(), "schema_version": "1",
                     "event_type": "along.health_summary_updated", "occurred_at": ISO8601DateFormatter().string(from: summary.capturedAt),
                     "timezone": TimeZone.current.identifier, "payload": ["event_type": "along.health_summary_updated", "summaries": summaries]]
                 try DeviceEventQueue.append(event, to: &state, maxPending: Int.max)
-                state["lastContent"] = content
-                try save(state) // Never send an event that has not been committed locally.
+                state[key] = content
             }
+            try save(state)
         }
         if (state["pending"] as? [[String: Any]])?.isEmpty == false {
             guard try await verifiedUser(c) == user else { return }
