@@ -88,7 +88,7 @@ test('SD-1/SG-1：向量两端同判，范围常量与 Along Agent 一致', () =
   }
   assert.equal(EVENT_SCHEMA_VERSION, '1');
   assert.deepEqual(EVENT_TYPES, ['along.user_message', 'along.health_summary_updated', 'along.message']);
-  assert.deepEqual(MESSAGE_KINDS, ['task.completed', 'task.ignored', 'task.feedback', 'authorization.changed']);
+  assert.deepEqual(MESSAGE_KINDS, ['task.completed', 'task.ignored', 'suggestion.accepted', 'suggestion.ignored', 'task.feedback', 'authorization.changed']);
   assert.deepEqual(HEALTH_SUMMARY_TYPES,
     ['steps', 'workout', 'active_energy', 'weight', 'resting_heart_rate', 'wrist_temperature', 'sleep']);
 });

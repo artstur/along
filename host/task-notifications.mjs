@@ -47,6 +47,11 @@ function relevant(route,detail) {
   if (detail?.goal?.id!==route.goalId||detail.goal.status!=='active') return false;
   const task=route.taskId&&detail.tasks?.find(t=>t.id===route.taskId&&t.goalId===route.goalId);
   if (route.taskId&&(!task||task.status==='cancelled')) return false;
+  if (route.kind==='reminder_due' && route.occurrenceId) {
+    const item=[task?.occurrence,...(task?.additionalOccurrences??[])].find(o=>o?.id===route.occurrenceId);
+    if (item?.weekly) return task.status==='open'&&item.result==='pending'&&item.revision===route.revision&&
+      Date.parse(item.arrangement.remind_at)===Date.parse(route.scheduledAt);
+  }
   if (route.kind==='reminder_due') return task?.status==='open'&&task.occurrence?.id===route.occurrenceId&&
     (!task.occurrence||task.occurrence.result==='pending')&&
     [task.scheduledAt,task.previousDailyOccurrence].some(at=>Date.parse(at)===Date.parse(route.scheduledAt));
