@@ -223,6 +223,24 @@ test('a bedtime card waits for data and has no manual completion in list or deta
   assert.doesNotMatch(dom.app.innerHTML,/event-task-complete|event-occurrence-action/);
 });
 
+test('a health measurement task shows its recorded observation without manual actions',async()=>{
+  const taskId='weight_task';
+  const {dom}=await fixture({extraTasks:[{
+    id:taskId,goalId:'goal_detail',status:'open',content:'记录体重',revision:1,
+    occurrence:{id:'weight_day',taskId,revision:2,timezone:'Asia/Shanghai',result:'completed',
+      health:{observation:'69.5 公斤',endAt:'2099-01-02T10:00:00Z'},
+      arrangement:{title:'记录体重',detail:'按本期内的 Apple 健康记录判定。',prepare_at:'2020-01-01T10:00:00Z',
+        action_at:'2020-01-01T10:00:00Z',scheduled_at:'2020-01-01T10:00:00Z'}},
+  }]});
+  const row=dom.app.innerHTML.split('id="event-task-weight_day"')[1].split('</article>')[0];
+  assert.match(row,/69.5 公斤/);
+  assert.match(row,/已完成/);
+  assert.doesNotMatch(row,/event-task-complete|event-occurrence-action/);
+  await dom.click({action:'event-task-detail',taskId,occurrenceId:'weight_day'});
+  assert.match(dom.app.innerHTML,/Apple 健康记录判定/);
+  assert.doesNotMatch(dom.app.innerHTML,/event-task-complete|event-occurrence-action/);
+});
+
 test('dynamic task headings summarize the action and keep the complete requirements in detail',async()=>{
   const booking='预约周二瑜伽，开放预约时选晚间场次，若已约满则加入候补。';
   const steps='根据当天 Apple 健康同步的累计步数判断今天是否达标，并在数据齐全后更新结果';
