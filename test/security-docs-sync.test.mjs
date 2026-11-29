@@ -13,9 +13,9 @@ import {fileURLToPath} from 'node:url';
 //   失败窗口的六处口径（§0-P1、§3.2 码状态桶形状、§3.2 公网失败窗口、§6.1 风险行、SD-7、§5 验收 #1、
 //   §4-M1）与四要素（发码不清窗、无清窗入口、15 分钟自然过期自愈、成功只清该来源桶，G-4/G-12、SD-H2）；
 //   §6.2 不拷贝上云四目录清单与 okx-connections 可解密凭证库理由（G-9，旧「拷贝不移动」清除）；
-//   §3.3 trading_history 成交/账单明细云端拒收（G-19）；§6.4 第 3 步密钥安全写入命令规范
+//   §3.3 云端 OKX 明细授权；§6.4 第 3 步密钥安全写入命令规范
 //   （umask 077/HISTFILE/install -m 600/read -rs/unset v，G-21）与恢复/搬运后 chmod 600 注记；
-//   第 6 步 DNS 只配 A 记录不配 AAAA 与 IPv6 源 IP 退化理由（SD-H16）；第 9 步 OKX 仅账户摘要指引
+//   第 6 步 DNS 只配 A 记录不配 AAAA 与 IPv6 源 IP 退化理由（SD-H16）；第 9 步 OKX 明细采集指引
 //   （G-19 连带影响）。deploy/README.md 的凭证红线写入形态与 agent-dsh 锁文件再生成说明（§3.6 修订点 4）。
 // - 验收 2（一条 test）：README 配置表 ALONG_PAIR_FAIL_LIMIT 与隐私表「部署面收敛」行改为按来源新口径；
 //   原断言子串「全局失败限速」「满窗时停止验码，可将上限调低」在 README 全文不再出现
@@ -110,18 +110,18 @@ test('按来源失败窗口（验收 1）：§0-P1/§3.2 码状态/§3.2 公网�
   assert.ok(!design.includes('全局失败窗口'),'部署设计残留「全局失败窗口」旧口径');
 });
 
-// ---- 验收 1：§6.2 不拷贝清单与 §3.3 trading_history 拒收（G-9/G-19） ------------------------------
+// ---- 验收 1：§6.2 不拷贝清单与 §3.3 云端 OKX 明细授权（G-9/G-19） ------------------------------
 
-test('§6.2/§3.3（验收 1）：四目录不拷贝上云（原 Mac 保留回退）与 okx-connections 可解密凭证库守卫、trading_history 云端拒收',()=>{
+test('§6.2/§3.3（验收 1）：四目录不拷贝上云（原 Mac 保留回退）与 okx-connections 可解密凭证库守卫、云端 OKX 明细授权',()=>{
   // §6.2 第 2 条：四目录一律不拷贝 + 理由与启动守卫指向。
   assert.ok(migration.includes('`device-sources/`、`okx-connections/`、`source-events/`、`kimi-runs.json` **不拷贝上云**'),'§6.2 不拷贝上云四目录清单缺失');
   assert.ok(migration.includes('原 Mac 数据保留用于回退'),'§6.2 原 Mac 保留用于回退口径缺失');
   assert.ok(migration.includes('`okx-connections/` 是可解密的 OKX 凭证库，云端多用户形态启动守卫发现它即拒绝启动'),'§6.2 okx-connections 可解密凭证库理由缺失');
   assert.ok(migration.includes('`docs/cloud-security-hardening.md` §3.1-(2)'),'§6.2 缺 hardening 启动守卫指向');
   assert.ok(!migration.includes('**拷贝不移动**'),'§6.2 旧「拷贝不移动」措辞残留');
-  // §3.3 OKX 行：云端只收三字段摘要，多用户形态 gateway 拒收 trading_history 明细。
-  assert.ok(s33.includes('云端 host 只收三字段摘要，多用户形态 gateway 拒收 `trading_history` 成交/账单明细'),'§3.3 trading_history 云端拒收口径缺失');
-  assert.ok(s33.includes('（`host/device-source-gateway.mjs`，用户指引见 §6.4 第 9 步）'),'§3.3 缺拒收实现与用户指引指向');
+  // §3.3 OKX 明细通过配对和目标范围准入。
+  assert.ok(s33.includes('云端 Host 按配对、用户和目标授权接收摘要及规范化成交、账单明细'),'§3.3 云端 OKX 明细授权口径缺失');
+  assert.ok(s33.includes('（`host/device-source-gateway.mjs`，用户指引见 §6.4 第 9 步）'),'§3.3 缺明细接收实现与用户指引指向');
 });
 
 // ---- 验收 1：§6.4 第 3 步密钥安全写入命令规范（G-21） ----------------------------------------------
@@ -150,17 +150,16 @@ test('§6.4 第 3 步（验收 1）：密钥安全写入命令规范完整落地
 
 // ---- 验收 1：§6.4 第 6 步 DNS 口径与第 9 步 OKX 明细采集指引（SD-H16/G-19 连带影响） ---------------
 
-test('§6.4 第 6/9 步（验收 1）：DNS 只配 A 记录不配 AAAA 与 IPv6 源 IP 退化理由、OKX 仅账户摘要指引与开启明细的后果',()=>{
+test('§6.4 第 6/9 步（验收 1）：DNS 只配 A 记录不配 AAAA 与 IPv6 源 IP 退化理由、OKX 明细接收与恢复连接',()=>{
   // 第 6 步：A 记录口径 + 源 IP 退化理由 + 对分桶/连接上限的影响。
   assert.ok(runbook.includes('域名**只配 A 记录**指向 ECS 公网 IPv4，**不配 AAAA**'),'§6.4 第 6 步缺只配 A 记录口径');
   assert.ok(runbook.includes('IPv6 客户端经 docker-proxy 会让源 IP 退化为网关地址'),'§6.4 第 6 步缺 IPv6 源 IP 退化理由');
   assert.ok(runbook.includes('`/pair` 按来源失败分桶与单 IP 连接上限都会失效'),'§6.4 第 6 步缺对分桶与连接上限的影响');
   assert.ok(runbook.includes('`docs/cloud-security-hardening.md` §3.1-(3)'),'§6.4 第 6 步缺 hardening 指向');
   // 第 9 步：OKX 采集口径用户指引（G-19 连带影响：明细与摘要同一次原子发布）。
-  assert.ok(runbook.includes('云端使用期间 iPhone 的 OKX 连接保持「仅账户摘要」'),'§6.4 第 9 步缺 OKX 仅账户摘要指引');
-  assert.ok(runbook.includes('勿开启成交/账单明细采集'),'§6.4 第 9 步缺勿开明细告诫');
-  assert.ok(runbook.includes('明细与摘要在同一次原子发布里，开启后发布会持续失败、连接无法就绪'),'§6.4 第 9 步缺开启明细的后果说明');
-  assert.ok(runbook.includes('需明细复盘时在 Mac 本地模式操作'),'§6.4 第 9 步缺明细复盘走 Mac 的出口');
+  assert.ok(runbook.includes('iPhone 只读采集账户摘要和有界成交、账单明细'),'Runbook 缺手机只读采集范围');
+  assert.ok(runbook.includes('云端按配对和目标授权接收并生成复盘报告'),'Runbook 缺云端明细授权范围');
+  assert.ok(runbook.includes('云端更新后在原目标重新连接'),'Runbook 缺旧连接恢复指引');
 });
 
 // ---- 验收 1：deploy/README.md 凭证红线写入形态与 agent-dsh 锁文件再生成（§3.6 修订点 4） ----------

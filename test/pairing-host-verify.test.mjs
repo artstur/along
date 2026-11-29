@@ -9,6 +9,7 @@ import {mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync}
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {history,fill,bill} from './fixtures/okx-history.mjs';
 
 // 配对模块 Host 侧独立验证（配对身份绑定 + Token 只留 Mac + BC-07-04/05 的手机侧入口）。
 // 与 test/along-bridge.test.mjs 的 VM 切片不同：这里把 host/agent-host.mjs 当真实进程启动，
@@ -161,6 +162,70 @@ test('device intake persists a scoped observation, blocks credentials and emits 
   assert.deepEqual((await call({...base,action:'disconnect',grantId:opened.grantId,eventId:'device_disconnect',sequence:2})).json,{event_id:'device_disconnect',status:'accepted'});
   assert.ok(['stale','duplicate'].includes((await call(event)).json.status));
   assert.equal((await call({...base,action:'status'})).json.state,'disconnected');
+});
+
+test('private cloud accepts iPhone OKX history and returns a report only to the paired goal',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'along-cloud-okx-history-'));
+  const agent=await stubAlongAgent();
+  let host;
+  t.after(async()=>{await host?.stop();await agent.close();rmSync(dir,{recursive:true,force:true});});
+  const userId='u_aaaa1111',deviceId='d_aaaa1111',goalId='g_okx_history';
+  const tokenA='e'.repeat(64),tokenB='f'.repeat(64);
+  writeFileSync(join(dir,'users.json'),JSON.stringify([{userId,label:'A'},{userId:USER_B,label:'B'}]),{mode:0o600});
+  writeFileSync(join(dir,'pairings.json'),JSON.stringify([
+    {hash:sha256hex(tokenA),user_id:userId,device_id:deviceId},
+    {hash:sha256hex(tokenB),user_id:USER_B,device_id:DEVICE_B},
+  ]),{mode:0o600});
+  writeFileSync(join(dir,'bridge-token'),BRIDGE_TOKEN,{mode:0o600});
+  const detail={goal:{id:goalId,userId,status:'active',currentRevision:1},revision:{goalId,userId,status:'active',revision:1},dataSources:[{provider:'okx',status:'recommended'}]};
+  agent.script.set('/along-source/api/goals/'+goalId,()=>({body:detail}));
+  agent.script.set('/along-source/api/goals',r=>({body:{items:r.headers['x-along-user']===userId?[{id:goalId}]:[]}}));
+  let ready, report;
+  agent.script.set('/along-source/api/source-events',r=>{
+    if(r.body.state==='ready'&&r.headers['x-along-user']===userId)ready=r.body;
+    return {body:{event_id:r.body.event_id,status:'accepted'}};
+  });
+  agent.script.set('/along-source/api/source-reads',r=>({body:{requests:ready&&!report&&r.headers['x-along-user']===userId?[{
+    request_id:'review_okx',goal_id:goalId,provider:'okx',capability:'trading_history',
+    generation:ready.generation,revision:ready.revision,max_age_seconds:1800,
+  }]:[]}}));
+  agent.script.set('/along-source/api/source-read-results',r=>{
+    report=r;
+    return {body:{request_id:r.body.request_id,status:'accepted'}};
+  });
+  host=await spawnHost({dir,agentPort:agent.port});
+  const call=(body,token=tokenA)=>phoneCall(host.port,'/sources/device',{method:'POST',headers:{authorization:`Bearer ${token}`},body:{provider:'okx',goalId,...body}});
+  const context=await call({action:'context'});
+  assert.equal(context.status,200);
+  assert.equal(context.json.currentGrantId,null);
+  const opened=await call({action:'open',requestId:'open_history',expectedGrantId:null});
+  assert.equal(opened.status,200);
+  const now=Date.now(),observedAt=new Date(now).toISOString(),ts=String(now-1000);
+  const event={
+    action:'publish',grantId:opened.json.grantId,eventId:'cloud_history',sequence:1,observedAt,permission:'read_only',
+    summary:{tradingEquityUsd:123,assetCount:2,positionCount:1},
+    history:history({windowStart:new Date(now-86400000).toISOString(),windowEnd:observedAt,fills:[fill({ts})],bills:[bill({ts})]}),
+  };
+  for(const operation of [event,{action:'status'}])assert.equal((await call(operation,tokenB)).status,403);
+  assert.equal((await call({...event,permission:'trade'})).status,400);
+  const received=await call(event);
+  assert.equal(received.status,200,JSON.stringify(received.json));
+  assert.deepEqual(received.json,{event_id:event.eventId,status:'accepted'});
+  assert.deepEqual((await call(event)).json,{event_id:event.eventId,status:'duplicate'});
+  const status=await call({action:'status'});
+  assert.equal(status.json.state,'connected');
+  assert.deepEqual(status.json.summary,event.summary);
+  assert.equal(Object.hasOwn(status.json,'history'),false);
+  await waitFor(()=>report,'授权 Agent 收到报告');
+  assert.deepEqual(ready.capabilities,['trading_account_summary','trading_history']);
+  assert.doesNotMatch(JSON.stringify(ready),/9007199254740993123|BTC-USDT-SWAP|tradeNet/);
+  assert.equal(report.headers['x-along-user'],userId);
+  assert.equal(report.headers['x-along-device'],deviceId);
+  assert.equal(report.body.state,'ready');
+  assert.equal(report.body.observed_at,observedAt);
+  assert.equal(report.body.data.groups.bills[0].tradeNet,'9.9');
+  assert.deepEqual((await call({action:'disconnect',grantId:event.grantId,eventId:'cloud_disconnect',sequence:2})).json,{event_id:'cloud_disconnect',status:'accepted'});
+  assert.equal((await call({action:'status'})).json.state,'disconnected');
 });
 
 // 场景一：服务读取当前绑定表后启动 → 鉴权门、自报身份拒绝、
