@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,readdirSync,statSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,readdirSync,statSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createDeviceSourceGateway} from '../host/device-source-gateway.mjs';
@@ -9,6 +9,7 @@ import {history,END} from './fixtures/okx-history.mjs';
 const WHO={userId:'u_history',deviceId:'d_history'},GOAL='g_history',SUMMARY={tradingEquityUsd:123,assetCount:2,positionCount:1};
 async function fixture(t){
   const dir=mkdtempSync(join(tmpdir(),'along-history-bridge-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  writeFileSync(join(dir,'users.json'),JSON.stringify([{userId:WHO.userId,label:'测试账户'}]),{mode:0o600});
   const state={now:Date.parse(END)+1000,events:[],results:[],requests:[]};
   const journal=createSourceJournal({dir:join(dir,'journal'),now:()=>state.now});
   const make=()=>createDeviceSourceGateway({dir:join(dir,'cache'),journal,now:()=>state.now});let gateway=make();
