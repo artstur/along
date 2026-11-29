@@ -47,6 +47,8 @@ iPhone 的原话通过阶段 A 事件队列进入 Mac；Worker 读取服务端�
 
 ## 本地验证与手机连接
 
+下文保留阶段 B 的本机启动和 Build 51 验收步骤。现在 Mac 上的 `npm run activate` 用于开发和验证事件协议。Build 95 起，真机通过「设置 → Along 服务」配对云端 HTTPS，操作见 [iPhone 指南](../ios/README.md#在-iphone-上运行)。
+
 ### 一条命令激活本机服务（2026-11-16）
 
 目标：真机首次连接不再要求手动创建 profile、编辑 YAML、初始化 Source 或设置 Host 环境变量。在 Along 根目录执行 `npm run activate`，启动前台运行的 DSH 和 Along Host。
