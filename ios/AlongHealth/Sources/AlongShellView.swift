@@ -397,7 +397,7 @@ enum AlongConnectionStore {
 
 struct AlongWebView: UIViewRepresentable {
     @ObservedObject var bridge: AlongBridgeModel
-    private let site = URL(string: "along://app/index.html?build=119")!
+    private let site = URL(string: "along://app/index.html?build=120")!
 
     func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
 

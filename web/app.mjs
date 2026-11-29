@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=119';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=119';
-import {createEventWorkspace, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=119';
-import {recommendationCard} from './recommendations.mjs?v=119';
-import {dataSourceProvider} from './data-sources.mjs?v=119';
-import {taskResultBodyRelevant} from './task-results.mjs?v=119';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=119';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=119';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=119';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=120';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=120';
+import {createEventWorkspace, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=120';
+import {recommendationCard} from './recommendations.mjs?v=120';
+import {dataSourceProvider} from './data-sources.mjs?v=120';
+import {taskResultBodyRelevant} from './task-results.mjs?v=120';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=120';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=120';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=120';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -339,16 +339,16 @@ function connectionSetup(error) {
 // 设置页的三个功能都用同一批既有流程：健康与 OKX 走原生桥接的既有授权，
 // 配对走既有的 /pair 与 Keychain 凭据。设置页只做状态汇总与入口，不新造连接逻辑。
 function healthSourceStatus() {
-  if (nativeHealthStatus==='checking') return {label:'检查中',kind:'none',detail:'正在确认本机健康读取权限。'};
+  if (nativeHealthStatus==='checking') return {label:'检查中',kind:'pending',detail:'正在确认本机健康读取权限。'};
   if (nativeHealthStatus==='unlinked') return {label:'未连接',kind:'none',detail:'本机没有可用的健康数据授权，可以重新连接。'};
-  if (nativeHealthStatus==='unavailable') return {label:'读取失败',kind:'none',detail:'暂时读不到本机健康数据，可以重试。'};
+  if (nativeHealthStatus==='unavailable') return {label:'读取失败',kind:'error',detail:'暂时读不到本机健康数据，可以重试。'};
   if (state.source==='demo') return {label:'演示数据',kind:'demo',detail:'当前是演示数据，没有连接真实健康数据。'};
   if (state.source==='healthkit') {
     const types=state.snapshot?.selectedTypes?.length??0;
     // 选了类型却读不到任何数值：这台机现在拿不到健康记录（没样本、权限被撤、
     // 或读取失败）。这时不能说「已连接」——那会让用户以为数据已经接上了。
     // 空读数按 health.mjs 的口径不算「用户没有数据」，所以要看真实读数而不是状态位。
-    if (!summaryHasData(state.snapshot)) return {label:'无可读取记录',kind:'none',detail:`已选 ${types} 项，但本机读不到数值。请检查系统健康权限或「健康」App 里是否有记录。`};
+    if (!summaryHasData(state.snapshot)) return {label:'无可读取记录',kind:'error',detail:`已选 ${types} 项，但本机读不到数值。请检查系统健康权限或「健康」App 里是否有记录。`};
     return state.snapshot?.contextReviewAllowed===true
       ? {label:'已连接',kind:'real',detail:`已选 ${types} 项 · 已允许 Agent 评估`}
       : {label:'已导入',kind:'none',detail:`已选 ${types} 项 · 尚未允许 Agent 评估`};
@@ -360,11 +360,11 @@ function okxSourceStatus(goal) {
   // 设置页可能显示的不是当前选中的目标，所以要说清这是哪个目标的 OKX。
   const where=goal?.title?`「${goal.title}」`:'';
   if (!status) return {label:'未连接',kind:'none',detail:`${where}只读接入 · 尚未连接`};
-  if (status.error) return {label:'连接失败',kind:'none',detail:`${where}连接状态暂不可用，可以重试。`};
-  if (status.state==='connected') return {label:'已连接',kind:'real',detail:`${where}只读 · ${status.syncState==='received'?'云端已收到摘要':'等待同步到云端'}`};
+  if (status.error) return {label:'连接失败',kind:'error',detail:`${where}连接状态暂不可用，可以重试。`};
+  if (status.state==='connected') return {label:'已连接',kind:status.syncState==='received'?'real':'pending',detail:`${where}只读 · ${status.syncState==='received'?'云端已收到摘要':'等待同步到云端'}`};
   // 本机已经停了采集、但撤回还排着队等 Host 收尾：这跟「从没连过」不是一回事，
   // 不能混成同一句话（原生 PhoneSourceCoordinator 的 syncState 就是这么分的）。
-  if (status.syncState==='pending') return {label:'已停止采集',kind:'none',detail:`${where}本机已停止采集，撤回仍待 Host 接收。`};
+  if (status.syncState==='pending') return {label:'已停止采集',kind:'pending',detail:`${where}本机已停止采集，撤回仍待 Host 接收。`};
   // 原生在收到断开回执时把对应序号记为已接收并转 stopped，所以 disconnected+received
   // 说的是「撤回已获 Host 接收」，不是「最后一份摘要已被接收」。
   if (status.syncState==='received') return {label:'已停止采集',kind:'none',detail:`${where}本机已停止采集，撤回已获 Host 接收。`};
@@ -382,14 +382,14 @@ function serverStatusView() {
   if (agentConnection.status==='error') {
     const code=agentConnection.httpStatus;
     const reason=agentConnection.error||'连接检查失败';
-    if (agentConnection.incompatible||code===426) return {label:'已配对',kind:'none',detail:reason};
-    if (code===401||code===403) return {label:'已配对',kind:'none',detail:`凭据已失效，需要重新配对：${reason}`};
-    if (typeof code==='number'&&code>=500) return {label:'已配对',kind:'none',detail:`服务暂不可用（Agent 未就绪）：${reason}`};
+    if (agentConnection.incompatible||code===426) return {label:'已配对',kind:'error',detail:reason};
+    if (code===401||code===403) return {label:'已配对',kind:'error',detail:`凭据已失效，需要重新配对：${reason}`};
+    if (typeof code==='number'&&code>=500) return {label:'已配对',kind:'error',detail:`服务暂不可用（Agent 未就绪）：${reason}`};
     // 拿不到状态码：请求多半没到 Host（网络不通、地址不对、服务没起）。
     // 原生给的传输错误文案本身会说清是哪一种，这里不再替它猜。
-    return {label:'已配对',kind:'none',detail:`服务暂不可用，暂时联系不上 Along 服务：${reason}`};
+    return {label:'已配对',kind:'error',detail:`服务暂不可用，暂时联系不上 Along 服务：${reason}`};
   }
-  return {label:'检查中',kind:'none',detail:'正在验证 Along 服务。'};
+  return {label:'检查中',kind:'pending',detail:'正在验证 Along 服务。'};
 }
 // OKX 的入口跟着「本人获推荐的目标」走：设置页不该要求用户先切目标才管得到 OKX。
 // 但只有活跃目标能接 OKX——Host 明确要求目标与修订都活跃，
@@ -404,10 +404,11 @@ function okxGoal() {
   if (hasOkx(active)) return active;
   return list.find(hasOkx)||null;
 }
-function sourceCard(symbol,name,status,action) {
-  return `<div class="connection-card"><div class="connection-symbol" aria-hidden="true">${symbol}</div><div class="connection-copy"><div class="connection-name"><strong>${esc(name)}</strong><span class="source-tag ${esc(status.kind)}">${esc(status.label)}</span></div><p>${esc(status.detail)}</p></div><button class="agent-action connection-agent-action" data-action="${esc(action.id)}" ${action.disabled?'disabled':''}>${esc(action.label)}</button></div>`;
+function sourceCard(symbol,name,status,action,settings=false) {
+  const manage=settings&&action.label==='管理';
+  return `<div class="connection-card${settings?' settings-source-card':''}"><div class="connection-symbol" aria-hidden="true">${symbol}</div><div class="connection-copy"><div class="connection-name"><strong>${esc(name)}</strong><span class="source-tag ${esc(status.kind)}">${esc(status.label)}</span></div><p>${esc(status.detail)}</p></div><button class="agent-action connection-agent-action${manage?' settings-manage-action':''}" data-action="${esc(action.id)}" ${action.disabled?'disabled':''}>${esc(action.label)}${manage?'<span class="settings-action-chevron" aria-hidden="true">›</span>':''}</button></div>`;
 }
-function settingsPage() {
+function settingsPage(pairOpen=false) {
   const nickname=profileNickname();
   // 正在输入的昵称先记在草稿里：后台同步会重画整页，不能把用户打到一半的字抹掉。
   // 草稿只在它所属的作用域里有效：换绑之后回到别的身份，就该看到那边已存的（或空的）值。
@@ -422,31 +423,29 @@ function settingsPage() {
   const okx=okxGoal();
   if (okx) queueOkxStatus(okx.id);
   const serverLabel=serverStatusView();
-  return `<div class="app-shell">${topbar('设置')}
+  return `<div class="app-shell">${topbar()}
   <main class="content settings-content">
-    ${backButton('settings-back','返回')}
-    <h1>设置</h1>
+    <div class="settings-header">${backButton('settings-back','返回')}<h1>设置</h1></div>
     <section class="settings-section" aria-label="昵称">
-      <div class="section-heading"><h2>昵称</h2><span>Along 怎么称呼你</span></div>
+      <div class="section-heading"><h2>昵称</h2></div>
       <form id="nickname-form" class="settings-form" data-scope="${esc(scope)}">
         <input name="nickname" type="text" maxlength="${NICKNAME_MAX}" aria-label="昵称" placeholder="你的昵称" value="${esc(draft)}">
         <button class="button" ${connectionBusy?'disabled':''}>保存</button>
       </form>
-      <p class="settings-note">${userId?`当前身份 ${esc(userId)} · 改昵称不会改变身份或配对关系。`:'还没有配对 Along。昵称先保存在本机，配对后归到该身份下。'}</p>
+      ${userId?'':'<p class="settings-note">还没有配对 Along。昵称先保存在本机，配对后归到该身份下。</p>'}
     </section>
     <section class="settings-section" aria-label="数据源">
-      <div class="section-heading"><h2>数据源</h2><span>授权与连接状态</span></div>
-      ${sourceCard('♥','Apple Health',health,healthButton)}
-      ${okx?sourceCard('O','OKX',okxSourceStatus(okx),{id:'event-okx-connect',label:okxStates.get(okx.id)?.state==='connected'?'管理连接':'连接'}):''}
+      <div class="section-heading"><h2>数据源</h2></div>
+      ${sourceCard('♥','Apple Health',health,healthButton,true)}
+      ${okx?sourceCard('O','OKX',okxSourceStatus(okx),{id:'event-okx-connect',label:okxStates.get(okx.id)?.state==='connected'?'管理':'连接'},true):''}
     </section>
     <section class="settings-section" aria-label="Along 服务">
-      <div class="section-heading"><h2>Along 服务</h2><span>配对与连接</span></div>
-      <div class="connection-card"><div class="connection-symbol" aria-hidden="true">⌘</div><div class="connection-copy"><div class="connection-name"><strong>Along 服务</strong><span class="source-tag ${esc(serverLabel.kind)}">${esc(serverLabel.label)}</span></div><p>${esc(serverLabel.detail)}</p></div>${agentConfig.token?`<button class="agent-action connection-agent-action" data-action="settings-retry-connection" ${connectionBusy?'disabled':''}>重试连接</button>`:''}</div>
-      ${agentConfig.token?`<details class="agent-setup" data-agent-connection open><summary>重新配对</summary>${pairForm()}</details>`
-        :`<details class="agent-setup" data-agent-connection open><summary>连接 Along</summary>${pairForm()}</details>`}
+      <div class="section-heading"><h2>Along 服务</h2></div>
+      <div class="settings-service-card"><div class="settings-service-head"><div class="settings-service-status ${esc(serverLabel.kind)}"><i aria-hidden="true"></i><strong>${esc(serverLabel.label)}</strong></div>${agentConfig.token?`<button class="agent-action settings-retry-action" data-action="settings-retry-connection" ${connectionBusy?'disabled':''}>重试连接</button>`:''}</div><p>${esc(serverLabel.detail)}</p></div>
+      <details class="agent-setup settings-pair" data-agent-connection data-settings-pair${!agentConfig.token||pairOpen?' open':''}><summary>${agentConfig.token?'重新配对':'连接 Along'}</summary>${pairForm()}</details>
     </section>
-    ${eventWorkspace&&agentConnection.workspaceReset===1?`<section class="settings-section" aria-label="重置目标和任务">
-      <button class="section-link destructive" data-action="workspace-reset" ${resetSubmitting||connectionBusy?'disabled':''}>${resetSubmitting?'重置中…':eventWorkspace.pendingReset()?'正在确认重置结果 · 重试':'重置目标和任务'}</button>
+    ${eventWorkspace&&agentConnection.workspaceReset===1?`<section class="settings-section settings-reset-section" aria-label="重置目标和任务">
+      <button class="button secondary settings-reset-button" data-action="workspace-reset" ${resetSubmitting||connectionBusy?'disabled':''}>${resetSubmitting?'重置中…':eventWorkspace.pendingReset()?'正在确认重置结果 · 重试':'重置目标和任务'}</button>
     </section>`:''}
   </main></div>`;
 }
@@ -769,6 +768,7 @@ function render() {
   // Event sync redraws the workspace. Keep unsent connection fields only in the
   // currently open panel so a sync cannot close it while someone is pairing.
   const panel=connectionBusy?null:app.querySelector('[data-agent-connection][open]');
+  const pairOpen=app.querySelector('[data-settings-pair][open]')?.open===true;
   const fields=panel?.querySelectorAll('input');
   const focused=document.activeElement;
   // 昵称输入框：后台同步会重画整页，正在输入的昵称不能被抹掉，
@@ -776,7 +776,7 @@ function render() {
   const nicknameInput=app.querySelector('#nickname-form [name="nickname"]');
   const nicknameFocused=nicknameInput===focused;
   const wasChat=Boolean(app.querySelector('.agent-scroll'));
-  app.innerHTML = screen === 'settings' ? settingsPage() : eventWorkspace ? eventWorkspacePage() : screen === 'agent' ? connectionPage() : home();
+  app.innerHTML = screen === 'settings' ? settingsPage(pairOpen) : eventWorkspace ? eventWorkspacePage() : screen === 'agent' ? connectionPage() : home();
   const nextPanel=fields?.length?app.querySelector('[data-agent-connection]'):null;
   if (nextPanel) {
     nextPanel.open=true;
