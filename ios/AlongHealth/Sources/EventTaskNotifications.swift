@@ -104,15 +104,17 @@ import UserNotifications
         Task { await refreshRegistration() }
     }
 
-    private func requestID(scope: String, goal: String, task: String) -> String {
-        prefix + "task." + TaskNotificationSupport.hash([scope,goal,task].joined(separator:"\n"))
+    private func requestID(scope: String, goal: String, task: String, occurrence: String? = nil) -> String {
+        let parts = [scope,goal,task] + (occurrence.map { [$0] } ?? [])
+        return prefix + "task." + TaskNotificationSupport.hash(parts.joined(separator:"\n"))
     }
 
     private func ownsTaskRequest(_ request: UNNotificationRequest, scope: String, user: String) -> Bool {
         guard let route = request.content.userInfo["along"] as? [String: Any],
               route["kind"] as? String == "reminder", route["userId"] as? String == user,
               let goal = route["goalId"] as? String, valid(goal), let task = route["taskId"] as? String, valid(task) else { return false }
-        return request.identifier == requestID(scope: scope, goal: goal, task: task)
+        guard route["occurrenceId"] == nil || valid(route["occurrenceId"] as? String) else { return false }
+        return request.identifier == requestID(scope: scope, goal: goal, task: task, occurrence:route["occurrenceId"] as? String)
     }
     private func ownsResultRequest(_ request: UNNotificationRequest, scope: String, user: String) -> Bool {
         guard let route = request.content.userInfo["along"] as? [String: Any], route["userId"] as? String == user,
@@ -132,7 +134,7 @@ import UserNotifications
             let info = request.content.userInfo
             let route = info["along"] as? [String: Any] ?? [:]
             var identity: [String: Any] = [:]
-            for key in ["userId", "goalId", "taskId", "eventId", "kind"] {
+            for key in ["userId", "goalId", "taskId", "occurrenceId", "eventId", "kind"] {
                 if let value = route[key] as? String, value.count <= 180 { identity[key] = value }
             }
             if let revision = route["revision"] as? Int { identity["revision"] = revision }
@@ -214,7 +216,8 @@ import UserNotifications
         for row in activeTasks {
             guard let goal=row["goalId"] as? String,valid(goal),let task=row["taskId"] as? String,valid(task),
                   let revision=row["revision"] as? Int else { throw AgentBridgeError.invalidConfiguration }
-            activeRevisions[goal+":"+task] = revision
+            guard row["occurrenceId"] == nil || valid(row["occurrenceId"] as? String) else { throw AgentBridgeError.invalidConfiguration }
+            activeRevisions[goal+":"+task+((row["occurrenceId"] as? String).map { ":"+$0 } ?? "")] = revision
         }
         let withdrawn = delivered.filter { note in
             guard let route=note.request.content.userInfo["along"] as? [String:Any] else { return false }
@@ -232,7 +235,8 @@ import UserNotifications
                       !body.isEmpty, body.utf16.count <= 120, let date = TaskNotificationSupport.date(row["scheduledAt"] as? String) else {
                     throw AgentBridgeError.invalidConfiguration
                 }
-                guard (row["repeat"] == nil || row["repeat"] is String),
+                guard (row["occurrenceId"] == nil || valid(row["occurrenceId"] as? String) && row["repeat"] == nil),
+                      (row["repeat"] == nil || row["repeat"] is String),
                       (row["timezone"] == nil || row["timezone"] is String),
                       (row["weekday"] == nil || row["weekday"] is Int),
                       (row["wallTime"] == nil || TaskNotificationSupport.date(row["wallTime"] as? String) != nil),
@@ -241,11 +245,13 @@ import UserNotifications
                     throw AgentBridgeError.invalidConfiguration
                 }
                 guard date > now || timing.repeats else { continue }
-                let identifier = requestID(scope:scope,goal:goal,task:task)
+                let identifier = requestID(scope:scope,goal:goal,task:task,occurrence:row["occurrenceId"] as? String)
                 let content = UNMutableNotificationContent()
                 content.title = "Along 任务提醒"; content.body = body; content.sound = .default
-                content.userInfo = ["along":["kind":"reminder","userId":user,"goalId":goal,"taskId":task,
-                    "eventId":TaskNotificationSupport.hash(identifier+"|"+String(revision)), "revision":revision] as [String:Any]]
+                var route: [String:Any] = ["kind":"reminder","userId":user,"goalId":goal,"taskId":task,
+                    "eventId":TaskNotificationSupport.hash(identifier+"|"+String(revision)), "revision":revision]
+                route["occurrenceId"] = row["occurrenceId"]
+                content.userInfo = ["along":route]
                 let trigger = UNCalendarNotificationTrigger(dateMatching:timing.parts,repeats:timing.repeats)
                 // The system decides the actual next civil occurrence, including DST behavior.
                 // A system recurrence disagreeing with the Agent's first deadline stays one-time.
@@ -283,10 +289,10 @@ import UserNotifications
         // A missing or offline Host never invalidates an iOS receipt.
         let inventory = rows.compactMap { row -> [String:Any]? in
             guard let goal=row["goalId"] as? String, let task=row["taskId"] as? String,
-                  ids.contains(requestID(scope:scope,goal:goal,task:task)),
-                  let request=confirmed[requestID(scope:scope,goal:goal,task:task)],
+                  ids.contains(requestID(scope:scope,goal:goal,task:task,occurrence:row["occurrenceId"] as? String)),
+                  let request=confirmed[requestID(scope:scope,goal:goal,task:task,occurrence:row["occurrenceId"] as? String)],
                   let trigger=request.trigger as? UNCalendarNotificationTrigger, let next=trigger.nextTriggerDate() else { return nil }
-            var receipt=row.filter { ["goalId","taskId","revision"].contains($0.key) }
+            var receipt=row.filter { ["goalId","taskId","occurrenceId","revision"].contains($0.key) }
             receipt["scheduledAt"]=ISO8601DateFormatter().string(from:next)
             if trigger.repeats {
                 receipt["repeat"]=row["repeat"]; receipt["timezone"]=trigger.dateComponents.timeZone?.identifier
@@ -328,7 +334,7 @@ import UserNotifications
         guard let kind=route["kind"] as? String, ["reminder","reminder_due"].contains(kind) else { return false }
         guard let goal=route["goalId"] as? String, let task=route["taskId"] as? String,
               let revision=route["revision"] as? Int else { return true }
-        return openTasks[goal+":"+task] != revision
+        return openTasks[goal+":"+task+((route["occurrenceId"] as? String).map { ":"+$0 } ?? "")] != revision
     }
 
     private func sameRequest(_ a: UNNotificationRequest, _ b: UNNotificationRequest) -> Bool {
@@ -403,7 +409,7 @@ import UserNotifications
                 : request.trigger is UNPushNotificationTrigger ? route["notificationScope"] as? String == scope
                 : ownsResultRequest(request, scope: scope, user: user)
             guard ownsRequest else { handler(); return }
-            var clean = route.compactMapValues { $0 as? String }.filter { ["userId","goalId","taskId","eventId","kind"].contains($0.key) }
+            var clean = route.compactMapValues { $0 as? String }.filter { ["userId","goalId","taskId","occurrenceId","eventId","kind"].contains($0.key) }
             clean["bindingScopeId"] = binding
             defaults.set(clean,forKey:routeKey)
             if let task = clean["taskId"] { updateProbe(task,["deliveredAt":ISO8601DateFormatter().string(from:response.notification.date),

@@ -51,6 +51,9 @@ ${fn[0]}
 }
 for kind in ["reminder","reminder_due"] {
     let route: [String:Any] = ["kind":kind,"userId":"first","goalId":"goal","taskId":"task","revision":2]
+    let scoped = route.merging(["occurrenceId":"occ_next"]) { _, new in new }
+    precondition(!Rule.withdrawn(scoped,user:"first",allowed:true,openTasks:["goal:task:occ_next":2]))
+    precondition(Rule.withdrawn(scoped,user:"first",allowed:true,openTasks:["goal:task:occ_previous":2]))
     precondition(!Rule.withdrawn(route,user:"first",allowed:true,openTasks:["goal:task":2]))
     precondition(Rule.withdrawn(route,user:"first",allowed:true,openTasks:["goal:task":3]))
     precondition(Rule.withdrawn(route,user:"first",allowed:true,openTasks:[:]))
