@@ -1,6 +1,6 @@
 import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=139';
 import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=139';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=139';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=139';
 import {recommendationCard} from './recommendations.mjs?v=139';
 import {dataSourceProvider} from './data-sources.mjs?v=139';
 import {taskResultBodyRelevant} from './task-results.mjs?v=139';
@@ -754,11 +754,12 @@ function occurrenceDeadlines(o) {
 }
 function eventTaskCard(task,pending,{showTimeLabel=true,goalTasks=[]}={}) {
   if (task.occurrence) return occurrenceCard(task,{showTimeLabel});
+  if (task.trigger?.actor==='agent') return agentTaskCard(task);
   const prerequisites=waitingTaskPrerequisites(task,goalTasks);
   const titles=prerequisites.map(id=>goalTasks.find(item=>item.id===id)).filter(Boolean).map(taskHeading);
   const summary=titles.length&&titles.length===prerequisites.length&&/^等待前置(?:周期)?任务/.test(task.trigger.label)
     ?'前置任务 · '+titles.join('、'):eventTaskTime(task);
-  const complete=task.status==='open'&&task.trigger?.actor!=='agent'&&!prerequisites.length&&!pending.has(task.id)
+  const complete=task.status==='open'&&!prerequisites.length&&!pending.has(task.id)
     ?`<button class="task-detail-link" data-action="event-task-complete" data-task-id="${esc(task.id)}">完成</button>`:'';
   const status=task.status==='done'?'已完成':pending.has(task.id)?'提交中':prerequisites.length?'等待条件':'待完成';
   return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(taskHeading(task))}</strong><p>${showTimeLabel?'执行时间 · ':''}${esc(summary)}</p></div><div class="event-task-meta"><span class="task-row-status">${status}</span><div class="event-task-links">${complete}<button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></div></article>`;
@@ -768,17 +769,20 @@ function taskTabs(current) {
   return `<nav class="task-tabs" aria-label="任务分类">${tab('home','event-task-pending','待完成')}${tab('history','event-task-history','已完成')}${tab('automatic','event-automatic-tasks','跟进中')}</nav>`;
 }
 const executionStates={pending:'待执行',scheduled:'已排程',waiting:'等待条件',running:'执行中',settled:'已结束',cancelled:'已取消'};
+function agentTaskCard(task,{followUp=false}={}) {
+  const latest=task.execution?.records?.[0],time=eventTaskTime(task);
+  const waitingCondition=task.trigger.state==='waiting'&&task.trigger.label!==time?`<p>${esc(task.trigger.label)}</p>`:'';
+  const failure=task.status==='open'?task.lastFailure:undefined;
+  const status=task.status==='done'?'已完成':failure?'执行失败':executionStates[task.trigger.state];
+  return `<article class="task-row event-task-card${failure?' has-error':''}" id="event-task-${esc(task.id)}"><div><strong>${esc(taskHeading(task))}</strong><p>${followUp?'下次执行 · ':''}${esc(time)}</p>${failure?`<p class="task-error">执行失败 · ${esc(failure.reason)} · ${esc(eventTaskStamp(failure.at,task.reminderPlan?.timezone))}</p>`:''}${waitingCondition}${latest?`<p>${esc(latest.summary??eventTaskStamp(latest.executedAt,task.reminderPlan?.timezone))}</p>`:''}</div><div class="event-task-meta"><span class="task-row-status">${esc(status)}</span><button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></article>`;
+}
 function automaticTasksPage(tasks,more) {
-  const cards=tasks.map(task=>{
-    const latest=task.execution?.records?.[0],time=eventTaskTime(task);
-    const waitingCondition=task.trigger.state==='waiting'&&task.trigger.label!==time?`<p>${esc(task.trigger.label)}</p>`:'';
-    return `<article class="task-row event-task-card${task.lastFailure?' has-error':''}" id="event-task-${esc(task.id)}"><div><strong>${esc(taskHeading(task))}</strong><p>${task.trigger.kind==='time'&&task.status==='open'?'下次执行 · ':''}${esc(time)}</p>${task.lastFailure?`<p class="task-error">执行失败 · ${esc(task.lastFailure.reason)} · ${esc(eventTaskStamp(task.lastFailure.at,task.reminderPlan?.timezone))}</p>`:''}${waitingCondition}${latest?`<p>${esc(latest.summary??eventTaskStamp(latest.executedAt,task.reminderPlan?.timezone))}</p>`:''}</div><div class="event-task-meta"><span class="task-row-status">${esc(task.lastFailure?'执行失败':executionStates[task.trigger.state]??'')}</span><button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></article>`;
-  });
+  const cards=tasks.map(task=>agentTaskCard(task,{followUp:true}));
   return `<section class="task-section task-category-panel" aria-label="跟进中"><div class="task-list">${cards.join('')||'<p class="agent-empty">暂无跟进中的任务。</p>'}</div>${more?'<div class="history-more"><button class="minor-action" data-action="event-task-history-more">加载更早的任务</button></div>':''}</section>`;
 }
-// 已完成页复用同一份目标快照里的任务，只列 status==='done'；快照之外更早的任务按需翻页取回。
+// 已完成页复用目标快照里的已完成任务和历史期次，更早的记录按需翻页。
 function eventTaskHistory(goal,pending) {
-  const done=(eventWorkspace?eventWorkspace.historyTasks():goal.tasks.filter(task=>task.status==='done')).filter(task=>task.trigger?.actor!=='agent');
+  const done=eventWorkspace?eventWorkspace.historyTasks():goal.tasks.filter(task=>task.status==='done');
   const more=eventWorkspace?!eventWorkspace.historyExhausted():false;
   return `<section class="task-section task-category-panel" aria-label="已完成"><div class="task-list">${done.map(task=>eventTaskCard(task,pending)).join('')||'<p class="agent-empty">暂无已完成任务。</p>'}</div>${more?'<div class="history-more"><button class="minor-action" data-action="event-task-history-more">加载更早的任务</button></div>':''}</section>`;
 }
@@ -895,7 +899,8 @@ function eventWorkspacePage() {
   const goalTasks=goal?.tasks??[];
   const now=eventWorkspace.taskNow();
   const openTasks=scheduledTasks(goalTasks).filter(task=>{
-    if (task.status!=='open'||task.trigger?.actor==='agent') return false;
+    if (task.status!=='open') return false;
+    if (task.trigger?.actor==='agent') return activeAgentTask(task)&&!followingAgentTask(task);
     const o=task.occurrence;
     if (!o) return !acceptedCompletions.has(task.id);
     const data=o.steps??o.sleep??o.health;
