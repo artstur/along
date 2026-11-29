@@ -954,14 +954,21 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const cursor=typeof tasksPage.nextCursor==='string'&&tasksPage.nextCursor.length>0?tasksPage.nextCursor:undefined;
     // 已经看得见的（快照里的已完成任务 + 已翻过的页）不算新增：翻页要一直翻到出现新的历史任务为止。
     const keyFor=automatic?task=>task.id:taskKey;
+    const revisionFor=task=>task.occurrence?.revision??task.revision;
     const snapshot=automatic?state.goals[goalId].tasks:scheduledTasks(state.goals[goalId].tasks).filter(task=>historicalTask(task,taskNow()));
-    const visible=new Set([...snapshot,...(entry?.tasks??[])].map(keyFor));
-    const fresh=pageTasks.filter(task=>!visible.has(keyFor(task))&&(!automatic||followingAgentTask(task)));
-    const tasks=[...(entry?.tasks??[]),...fresh];
-    const next={...state,[cacheKey]:{goalId,tasks,cursor,exhausted:cursor===undefined,...(automatic?{}:{includesAgent:true})}};
+    const visible=new Set(snapshot.map(keyFor));
+    const tasks=new Map((entry?.tasks??[]).map(task=>[keyFor(task),task]));
+    let added=0;
+    for (const task of pageTasks) {
+      const key=keyFor(task),previous=tasks.get(key);
+      if (visible.has(key)||previous&&revisionFor(previous)>=revisionFor(task)||automatic&&!followingAgentTask(task)) continue;
+      tasks.set(key,task);
+      added++;
+    }
+    const next={...state,[cacheKey]:{goalId,tasks:[...tasks.values()],cursor,exhausted:cursor===undefined,...(automatic?{}:{includesAgent:true})}};
     try { save(next); } catch { state=next; }
     onChange();
-    return {added:fresh.length,exhausted:cursor===undefined};
+    return {added,exhausted:cursor===undefined};
   }
   /** 历史任务列表：快照、历史分页及旧版已缓存的 Agent 完成记录（按任务或期次去重）。 */
   function historyTasks() {
@@ -970,11 +977,13 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const snapshot=scheduledTasks(goal.tasks);
     const base=snapshot.filter(task=>historicalTask(task,taskNow()));
     const history=historyOf(state.history);
-    const legacy=state.automaticPage?.goalId===goal.id?state.automaticPage.tasks.filter(task=>task.status==='done'):[];
+    const automatic=state.automaticPage?.goalId===goal.id?state.automaticPage.tasks:[];
+    const legacy=automatic.filter(task=>task.status==='done');
+    const reopened=new Map(automatic.filter(followingAgentTask).map(task=>[task.id,task.revision]));
     const seen=new Set(snapshot.map(taskKey));
     for (const task of [...(history?.goalId===goal.id?history.tasks:[]),...legacy]) {
       const key=taskKey(task);
-      if (seen.has(key)) continue;
+      if (seen.has(key)||!task.occurrence&&reopened.get(task.id)>task.revision) continue;
       seen.add(key);
       base.push(task);
     }
