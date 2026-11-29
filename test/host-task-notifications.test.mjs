@@ -92,6 +92,27 @@ test('only fresh, explicit and still relevant notices owned by this device are s
   await service.dispatch();
   assert.equal(f.sent.length,1);
 });
+
+test('a workspace reset retires queued notices and resumes at the new sync boundary',async t=>{
+  const f=fixture(t);
+  const old=f.item(1);
+  let workspace;
+  const service=taskNotifications({...f.options,readPage:async (_,cursor)=>({
+    workspace,items:f.pages.filter(item=>item.seq>Math.max(cursor,workspace?.afterSeq??0)),
+  }),send:async (device,route)=>{
+    if (!workspace) return 'retry';
+    f.sent.push(route);return 'accepted';
+  }});
+  service.register(f.who,f.input);
+  f.pages.push(old);
+  await service.dispatch();
+  workspace={version:1,afterSeq:2};
+  f.tick(3000);
+  f.pages.push(f.item(3));
+  await service.dispatch();
+  assert.deepEqual(f.sent.map(route=>route.eventId),['event:3']);
+  assert.deepEqual(service.decorate(f.who,{workspace,items:[]},{notificationFallback:true}).notificationFallback,[]);
+});
 test('revocation during fetch, re-pairing, absent provider and invalid device stay scoped',async t=>{
   const f=fixture(t);
   let resolve;

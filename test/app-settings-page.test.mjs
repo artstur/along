@@ -64,6 +64,50 @@ test('the settings page is reachable from the app and shows the three functions 
   assert.match(dom.app.innerHTML,/数据源/,'设置页要有数据源');
   assert.match(dom.app.innerHTML,/Along 服务/,'设置页要有服务端配对');
   assert.match(dom.app.innerHTML,/u_12345678/,'设置页要显示当前身份');
+  assert.doesNotMatch(dom.app.innerHTML,/data-action="workspace-reset"/);
+});
+
+test('workspace reset confirms once, reuses a lost receipt, and opens an empty workspace',async()=>{
+  const resets=[];
+  let metadata={version:0,afterSeq:0};
+  const goalId='g_old';
+  const oldGoal={seq:1,userId:UID,kind:'goal_updated',goalId,payload:{snapshot:{
+    goal:{id:goalId,domain:'custom',status:'active',currentRevision:1},
+    revision:{goalId,revision:1,status:'active',title:'旧目标'},tasks:[],
+  }}};
+  const dom=await app({paired:true,request:async ({path,body})=>{
+    if (path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID,workspaceReset:1};
+    if (path==='/sync') return {workspace:metadata,items:metadata.version===0&&body.after_seq<1?[oldGoal]:[]};
+    if (path==='/sync/ack') return {acked:body.seqs.length};
+    if (path!=='/workspace/reset') throw Error(path);
+    resets.push(body);
+    metadata={version:1,afterSeq:2};
+    if (resets.length===1) throw Error('response lost after commit');
+    return {request_id:body.request_id,workspace:metadata};
+  }});
+  assert.match(dom.app.innerHTML,/旧目标/);
+  await dom.click({action:'open-settings'});
+  await dom.submitForm('nickname-form',{nickname:'小明'});
+  const dialog=document.querySelector('#sheet');
+  const choose=action=>dialog.dispatch('click',{target:{closest:()=>({dataset:{action}})}});
+  await dom.click({action:'workspace-reset'});
+  assert.match(dialog.innerHTML,/保留已记住的长期偏好/);
+  await choose('workspace-reset-cancel');
+  assert.deepEqual(resets,[]);
+  await dom.click({action:'workspace-reset'});
+  await choose('workspace-reset-confirm');
+  await settle();
+  assert.equal(resets.length,1);
+  assert.match(dom.app.innerHTML,/正在确认重置结果/);
+  await dom.click({action:'workspace-reset'});
+  await settle();
+  assert.deepEqual(resets,[resets[0],resets[0]]);
+  assert.doesNotMatch(dom.app.innerHTML,/旧目标/);
+  assert.match(dom.app.innerHTML,/新建/);
+  assert.match(dom.app.innerHTML,/小明/);
+  assert.deepEqual(dom.read(`along.event-workspace.v1:${UID}`).goals,{});
+  assert.equal(dom.read(`along.event-workspace.v1:${UID}`).workspaceVersion,1);
+  assert.equal(dom.read(EVENT_KEY).userId,UID);
 });
 
 test('a nickname can be set and is shown again after a restart, and the UID is untouched',async()=>{

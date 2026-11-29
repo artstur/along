@@ -96,7 +96,7 @@ export function createBridge({url,token=null}) {
      * identity：契约路径会校验身份头格式（Along Agent 侧 boundIdentity，缺头 403）。
      * 宿主传**服务端绑定**的配对身份（与其它回环调用同一个 who），不自造身份。
      */
-    async readyStrict({identity=null}={}) {
+    async readyStrict({identity=null,capabilities=false}={}) {
       let response;
       try {
         response=await fetch(`${base}${READY_PATH}`,{method:'GET',headers:headers({identity}),signal:AbortSignal.timeout(5_000)});
@@ -110,7 +110,8 @@ export function createBridge({url,token=null}) {
       let body=null;
       try { body=await response.json(); } catch { /* 非 JSON 响应：按未就绪处理。 */ }
       if (!body||body.service!=='along-source'||body.ready!==true) throw new HostError('DSH Along Source 尚未就绪',503);
-      return true;
+      if (!capabilities) return true;
+      return body.workspaceReset===1?{workspaceReset:1,workspaceVersion:body.workspaceVersion}:{};
     },
   };
 }

@@ -334,7 +334,7 @@ print(AlongConnectionStore.save(unknown)?["runtime"] ?? "missing")
   assert.equal(output.trim(),'missing\nmissing');
 });
 
-test('ordinary endpoint whitelist includes pairing, sync, notifications and device sources',()=>{
+test('ordinary endpoint whitelist includes pairing, sync, workspace reset, notifications and device sources',()=>{
   const funcStart=swiftSource.indexOf('        static func agentRequest(');
   assert.notEqual(funcStart,-1,'找不到 agentRequest');
   const condStart=swiftSource.indexOf('(["/pair"',funcStart);
@@ -346,8 +346,8 @@ test('ordinary endpoint whitelist includes pairing, sync, notifications and devi
     .map(m=>m[1].split(',').map(s=>s.trim().replaceAll('"','')));
   assert.equal(groups.length,2);
   assert.deepEqual(groups[0],
-    ['/pair','/connection/status','/events','/sync','/sync/ack'],
-    '主路径 5 条（/pair 是配对的唯一入口）');
+    ['/pair','/connection/status','/events','/sync','/sync/ack','/workspace/reset'],
+    '主路径允许配对、同步和工作区重置');
   assert.deepEqual(groups[1],['/notifications/device','/notifications/scheduled'],'通知端点零新增');
   assert.match(condition,/privateSourceRequest && path == "\/sources\/device"/);
   assert.doesNotMatch(condition,/\/sources\/okx/);

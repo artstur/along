@@ -250,7 +250,7 @@ test('真实 Host：当前绑定 + 鉴权门 + 自报身份拒绝 + 归属拒绝
   const sync=await phoneCall(host.port,'/sync',{method:'POST',headers:{...bearer,'x-along-user':USER_B},body:{}});
   assert.equal(sync.status,200);
   const syncCalls=()=>agent.calls.filter(item=>item.path==='/along-source/api/sync').map(item=>item.url);
-  assert.equal(syncCalls().at(-1),`/along-source/api/sync?user_id=${encodeURIComponent(bound.user_id)}&after_seq=0&limit=50&conversation_version=1`,
+  assert.equal(syncCalls().at(-1),`/along-source/api/sync?user_id=${encodeURIComponent(bound.user_id)}&after_seq=0&limit=50&conversation_version=1&workspace_protocol=1`,
     'user_id 查询参数由绑定身份构造，伪造头改不了');
   await phoneCall(host.port,'/sync',{method:'POST',headers:bearer,body:{after_seq:3,limit:9999}});
   assert.equal(syncCalls().at(-1).includes('after_seq=3&limit=200'),true,'limit 夹紧到 200');
