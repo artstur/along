@@ -5,6 +5,7 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {validateEnvelope} from '../web/event-envelope.mjs';
 
 const hasSwift=spawnSync('swiftc',['--version']).status===0;
 test('native event summaries preserve windows, latest-reading dates, unknowns, scalar-only data and matching receipts',{skip:!hasSwift},()=>{
@@ -31,7 +32,7 @@ ${pure}
   precondition(previous["window"] as? [String:String]==["start":"2026-11-14T16:00:00.000Z","end":"2026-11-15T16:00:00.000Z"])
   precondition(previous["metric_version"] as? String=="2026-11-16T04:00:00.000Z" && previous["value"] as? Int==6000)
   let rows=summary.eventSummaries(calendar:calendar)
-  precondition(rows.count==7)
+  precondition(Set(rows.compactMap{$0["type"] as? String})==Set(["steps","workout","active_energy","weight","resting_heart_rate","wrist_temperature","sleep"]))
   let step=rows.first{$0["type"] as? String=="steps"}!
   precondition(step["availability"] as? String=="ok" && step["value"] as? Double==0)
   let missing=rows.first{$0["type"] as? String=="resting_heart_rate"}!
@@ -48,11 +49,26 @@ ${pure}
   precondition(!HealthEventOutbox.acknowledged(event,by:["event_id":"stable-event","status":"rejected"]))
   precondition(HealthEventOutbox.permitted(event,types:Set(HealthMetric.allCases)))
   precondition(!HealthEventOutbox.permitted(event,types:[.steps]))
-  print("native aggregate and receipt invariants passed")
+  let sleep = SleepObservationWindow(now: now, calendar: calendar)
+  let date = ISO8601DateFormatter()
+  let closedStart = date.date(from:"2026-11-14T16:00:00Z")!
+  let closedEnd = date.date(from:"2026-11-15T00:00:00Z")!
+  summary.closedSleep = sleep.mostRecentClosedSummary([DateInterval(start:closedStart,end:closedEnd)],stages:[])
+  let closedRow = summary.closedSleepSummary(calendar:calendar)!
+  let envelope:[String:Any]=["event_id":"health-closed-fixture","event_type":"along.health_summary_updated","schema_version":"1",
+    "occurred_at":date.string(from:now),"timezone":"Asia/Shanghai",
+    "payload":["event_type":"along.health_summary_updated","summaries":[closedRow]]]
+  print(String(data:try JSONSerialization.data(withJSONObject:envelope),encoding:.utf8)!)
  }
 }`.replace('precondition(try HealthEventOutbox.content(rows)==HealthEventOutbox.content(repeated))','let a=try HealthEventOutbox.content(rows), b=try HealthEventOutbox.content(repeated);precondition(a==b)'));
   execFileSync('swiftc',['-parse-as-library',fileURLToPath(new URL('../ios/AlongHealth/Sources/DeviceEventQueue.swift',import.meta.url)),fileURLToPath(new URL('../ios/AlongHealth/Sources/HealthModels.swift',import.meta.url)),join(dir,'Check.swift'),'-o',join(dir,'check')],{timeout:30000});
-  assert.match(execFileSync(join(dir,'check'),{encoding:'utf8',timeout:10000}),/invariants passed/);
+  const closed=JSON.parse(execFileSync(join(dir,'check'),{encoding:'utf8',timeout:10000}));
+  assert.equal(validateEnvelope(closed),null);
+  const [sleep]=closed.payload.summaries;
+  assert.equal(sleep.context.latestAsleepSegmentCount,1);
+  assert.equal(sleep.context.latestSleepStartAt,'2026-11-14T16:00:00Z');
+  assert.equal(sleep.context.latestWindowOpen,false);
+  assert.equal(sleep.window.end,'2026-11-15T10:00:00.000Z');
  } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -101,6 +117,8 @@ enum AgentBridgeError:Error {case invalidConfiguration; case receipt([String:Any
   let file=URL(fileURLWithPath:CommandLine.arguments[1]).appendingPathComponent("AlongHealthEvents/outbox.json")
   let saved=try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as! [String:Any]
   precondition((saved["pending"] as! [[String:Any]]).contains{$0["event_id"] as? String==id},"must persist before send")
+  let payload=event["payload"] as! [String:Any], summaries=payload["summaries"] as! [[String:Any]]
+  precondition(Set(summaries.compactMap{$0["type"] as? String})==Set(["steps","workout","active_energy","weight","resting_heart_rate","wrist_temperature","sleep"]))
   ids.append(id)
   if fail {throw AgentBridgeError.invalidConfiguration}
   if reject {throw AgentBridgeError.receipt(["status":"rejected","event_id":id])}
@@ -113,7 +131,7 @@ ${core}
  @MainActor static func settle()async {for _ in 0..<40 {try? await Task.sleep(for:.milliseconds(5))}}
  @MainActor static func main()async throws {
   let settings=TestEnvironment.settings;defer {settings.removePersistentDomain(forName:CommandLine.arguments[2])}
-  settings.set(true,forKey:"along.health.contextReview.v1");settings.set(["steps"],forKey:"along.health.selectedTypes")
+  settings.set(true,forKey:"along.health.contextReview.v1");settings.set(HealthMetric.allCases.map{$0.rawValue},forKey:"along.health.selectedTypes")
   let mgr=HealthEventDelivery.shared
   _=try await mgr.configure();await settle()
   precondition(AlongWebView.Coordinator.ids.count==1)
