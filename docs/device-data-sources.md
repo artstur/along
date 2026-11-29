@@ -12,9 +12,17 @@ Apple Health 保留现有 HealthKit 权限、七类摘要和 wire 协议；提�
 
 凭证仅在 iPhone 原生表单输入并保存至 WhenUnlockedThisDeviceOnly、非同步的 Keychain，按本人/目标/provider/配对/授权grant隔离。只允许固定官方 HTTPS GET time/config/balance/positions/fills-history/bills-archive，禁止重定向和任意域，限制超时/响应大小，校时后 HMAC-SHA256 签名。实际 `perm` 必须恰为 read_only，读取与验证全部成功后才保存连接。
 
-保留 `okx + trading_account_summary`（交易权益、资产数、持仓数）；新手机还采集有界历史并提供 `trading_history`，保留真实窗口、分页覆盖、币种和缺失数据。Host 对明细生成确定性费用与普通交易分量报告，Agent 按目标解读；不把部分窗口称完整策略收益。见[历史接入契约](okx-trade-history.md)。界面区分本机已读取、Mac已接收、Agent源事实/按需读取结果已记录、Agent实际任务产出。手机收到publish回执只显示Mac已接收，不称Agent已同步或已执行。
+保留 `okx + trading_account_summary`（交易权益、资产数、持仓数）；新手机还采集有界历史并提供 `trading_history`，保留真实窗口、分页覆盖、币种和缺失数据。Host 对明细生成确定性费用与普通交易分量报告，Agent 按目标解读；不把部分窗口称完整策略收益。见[历史接入契约](okx-trade-history.md)。界面区分本机已读取、Host 已接收、Agent源事实/按需读取结果已记录、Agent实际任务产出。手机收到publish回执只显示Host 已接收，不称Agent已同步或已执行。
 
 OKX 仅经原生设备来源接口 `/sources/device` 接入。设备建立授权后，Host 按目标作用域清理旧 Mac vault 文件。iPhone 在传输已排队摘要前通过服务状态核对当前事件协议与用户。采集事实的 provenance 为 iOS 原生设备报告，不能称 Host 独立向 OKX 验证。
+
+## 云端接收 OKX 明细（Bug#12）
+
+私用云端支持成交、账单复盘。iPhone 继续核验 OKX 只读权限，沿用现有配对及目标授权发送账户摘要和规范化历史。云端将通过校验的历史与摘要一起保存到本人的目标记录，经 `trading_history` 向该目标的 Agent 任务提供复盘报告。iPhone 继续持有 OKX 凭证。
+
+此前多用户 Host 在入口及缓存读路径拒绝 `history`。因为摘要和明细同属一个投递事件，该拒绝会让手机连接停在等待接收，并显示授权变化。服务端修复沿用已有摘要和历史协议，收发均通过现有字段、大小、窗口、配对、目标和授权版本校验。没有历史的摘要仍可单独同步。状态页和来源事件只返回摘要或元数据。断开或撤回会清除 Host 缓存中的明细。旧 Mac 凭证库和来源缓存继续留在原机，云端资料由现役 iPhone 重采。
+
+验收使用合成明细走真实多用户 Host 的设备入口和 Agent 读取回执。测试覆盖合法明细持久化、重启读取、重复事件、跨用户拒绝、权限或字段非法拒绝、撤权清理、摘要兼容和报告准确性。云端升级后，先前失败且已停用的连接可在现有 App 从原目标重新连接。
 
 ## 原生专用入口
 
