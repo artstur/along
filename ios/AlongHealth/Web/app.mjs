@@ -629,8 +629,11 @@ function taskHeading(task) {
   // 旧任务常把说明塞在括号里，里面也可能有冒号或分号。先识别附注，再找标题边界。
   if (source.length<=24) return source;
   const main=source.replace(/[（(]([^（）()]+)[）)]/gu,(note,body,offset)=>{
+    if (/前提|仅限|只在|除非|只有|必须|不得|禁止/u.test(body)) return note;
     if (/^(?:约\s*\d|预计用时|是否|(?:候选|备选|备注|已确认|[^：；，（）]{0,4}路线)[：:])/u.test(body)) return '';
-    if (body.startsWith('只读账户') && source.slice(0,offset).includes('只读账户')) return '';
+    // 有些附注重复了标题里的对象，再以分号列出它的说明。
+    const repeated=body.match(/^(\p{Script=Han}{4})[^；;]*[；;]/u);
+    if (repeated && source.slice(0,offset).includes(repeated[1])) return '';
     return note;
   });
   const boundary=/[：；;。，,]|:\s+/.exec(main);
@@ -641,7 +644,8 @@ function taskHeading(task) {
   const elaborates=/^[：:]/u.test(boundary[0]);
   // 分号和逗号也可能连接两个必做动作。只将明确的附注或操作细节折入详情。
   const logistics=/^(?:[^，。；（）]{2,10}(?:时|前|后)(?:选|查询|自查|检查)|若已|备选[：:]|备注[：:])/u.test(extra);
-  if (elaborates || logistics || !extra || (main!==source && boundary[0]==='。' && extra.startsWith('不要在聊天里'))) return action;
+  const caution=boundary[0]==='。' && main!==source && /^(?:注意|请勿|切勿|不要在)/u.test(extra);
+  if (elaborates || logistics || caution || !extra) return action;
   return main.trim()||source;
 }
 function incompleteHeading(text) {
