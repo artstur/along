@@ -4,10 +4,10 @@ import {readFileSync} from 'node:fs';
 import {installDomStub} from './dom-stub.mjs';
 import {recommendation} from './recommendation-fixture.mjs';
 const config={baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
-test('home task tabs suppress the default dark touch highlight',()=>{
+test('task tabs and other controls inherit a transparent touch highlight',()=>{
   const css=readFileSync(new URL('../web/style.css',import.meta.url),'utf8');
-  const buttons=css.match(/\.task-tabs button\s*\{([^}]*)\}/)?.[1]??'';
-  assert.match(buttons,/-webkit-tap-highlight-color:\s*transparent\s*;/);
+  const root=css.match(/:root\s*\{([^}]*)\}/)?.[1]??'';
+  assert.match(root,/-webkit-tap-highlight-color:\s*transparent\s*;/);
 });
 let instance=0;
 async function fixture({records=true,typed=false,extraTasks=[]}={}) {
