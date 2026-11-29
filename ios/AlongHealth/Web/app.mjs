@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=129';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=129';
-import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=129';
-import {recommendationCard} from './recommendations.mjs?v=129';
-import {dataSourceProvider} from './data-sources.mjs?v=129';
-import {taskResultBodyRelevant} from './task-results.mjs?v=129';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=129';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=129';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=129';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=130';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=130';
+import {createEventWorkspace, scheduledTasks, historicalTask, occurrenceActions, recurringPlan, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=130';
+import {recommendationCard} from './recommendations.mjs?v=130';
+import {dataSourceProvider} from './data-sources.mjs?v=130';
+import {taskResultBodyRelevant} from './task-results.mjs?v=130';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=130';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=130';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=130';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -729,13 +729,13 @@ function occurrenceCard(task,detail=false) {
   const o=task.occurrence,a=o.arrangement,pending=eventWorkspace.pendingOccurrence(o);
   const title=taskHeading(task);
   const actions=task.status==='open'&&task.trigger?.actor==='user'?occurrenceActions(o,eventWorkspace.taskNow()):[];
-  const stepProgress=o.steps?.value===undefined?'':o.steps.value.toLocaleString('zh-CN')+' / '+o.steps.target.toLocaleString('zh-CN')+' 步';
+  const stepProgress=o.steps?.value===undefined?'':`已有 ${o.steps.value.toLocaleString('zh-CN')} 步，目标 ${o.steps.target.toLocaleString('zh-CN')} 步`;
   const status=o.steps?(o.result==='completed'?'已完成':o.result==='missed'?'未完成':!stepProgress||Date.parse(o.steps.endAt)<=eventWorkspace.taskNow()?'待自动更新':'进行中'):{completed:'已完成',ignored:'已忽略',skipped:'已跳过',unconfirmed:'未确认',pending:Date.parse(a.action_until)<=eventWorkspace.taskNow()?'动作已截止':actions.includes('completed')?'待完成':'待执行'}[o.result];
   const buttons=pending?'提交中':actions.map(action=>`<button class="task-detail-link" data-action="event-occurrence-action" data-choice="${action}" data-task-id="${esc(task.id)}" data-occurrence-id="${esc(o.id)}" data-revision="${o.revision}">${action==='completed'?'完成':'忽略'}</button>`).join('');
   const deadlines=occurrenceDeadlines(o);
   const view=eventWorkspace.view(),issues=view.goals[task.goalId]?.decisionIssues??[];
   const warnings=issues.filter(issue=>issue.occurrenceId===o.id).map(issue=>`<p>${esc(issue.text)}</p>`).join('');
-  const detailLink=detail?'':`<button class="task-detail-link" data-action="event-task-detail" data-occurrence-id="${esc(o.id)}" data-task-id="${esc(task.id)}">查看详情</button>`;
+  const detailLink=detail?'':`<button class="task-detail-link" data-action="event-task-detail" data-occurrence-id="${esc(o.id)}" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button>`;
   return `<article class="task-row event-task-card" id="event-task-${esc(o.id)}"><div><strong>${esc(title)}</strong>${a.route?`<p>路线 · ${esc(a.route)}</p>`:''}${warnings}${suggestionChoices(o.id)}${stepProgress?`<p>${esc(stepProgress)}</p>`:''}${detail?taskRequirements(task,title):''}<p>安排时间 · ${esc(eventTaskStamp(a.scheduled_at,o.timezone))}</p>${deadlines}</div><div class="event-task-meta"><span class="task-row-status">${status}</span><div class="event-task-links">${buttons}${detailLink}</div></div></article>`;
 }
 function occurrenceDeadlines(o) {
@@ -749,19 +749,24 @@ function eventTaskCard(task,pending=new Set()) {
     ?`<button class="task-detail-link" data-action="event-task-complete" data-task-id="${esc(task.id)}">完成</button>`:'';
   return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(taskHeading(task))}</strong><p>执行时间 · ${esc(eventTaskTime(task))}</p></div><div class="event-task-meta"><span class="task-row-status">${task.status==='done'?'已完成':pending.has(task.id)?'提交中':'待完成'}</span><div class="event-task-links">${complete}<button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></div></article>`;
 }
+function taskTabs(current) {
+  const tab=(screenName,action,label)=>`<button type="button" data-action="${action}" ${current===screenName?'aria-current="page"':''}>${label}</button>`;
+  return `<nav class="task-tabs" aria-label="任务分类">${tab('home','event-task-pending','待完成')}${tab('history','event-task-history','已完成')}${tab('automatic','event-automatic-tasks','跟进中')}</nav>`;
+}
 const executionStates={pending:'待执行',scheduled:'已排程',waiting:'等待条件',running:'执行中',settled:'已结束',cancelled:'已取消'};
 function automaticTasksPage(tasks,more) {
   const cards=tasks.map(task=>{
-    const latest=task.execution?.records?.[0];
-    return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(taskHeading(task))}</strong><p>${task.trigger.kind==='time'&&task.status==='open'?'下次执行 · ':''}${esc(eventTaskTime(task))}</p>${task.lastFailure?`<p>执行失败 · ${esc(task.lastFailure.reason)} · ${esc(eventTaskStamp(task.lastFailure.at,task.reminderPlan?.timezone))}</p>`:''}${task.trigger.state==='waiting'?`<p>${esc(task.trigger.label)}</p>`:''}${latest?`<p>上次结果 · ${esc(latest.summary??eventTaskStamp(latest.executedAt,task.reminderPlan?.timezone))}</p>`:''}</div><div class="event-task-meta"><span class="task-row-status">${esc(task.lastFailure?'执行失败':executionStates[task.trigger.state]??'')}</span><button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情</button></div></article>`;
+    const latest=task.execution?.records?.[0],time=eventTaskTime(task);
+    const waitingCondition=task.trigger.state==='waiting'&&task.trigger.label!==time?`<p>${esc(task.trigger.label)}</p>`:'';
+    return `<article class="task-row event-task-card${task.lastFailure?' has-error':''}" id="event-task-${esc(task.id)}"><div><strong>${esc(taskHeading(task))}</strong><p>${task.trigger.kind==='time'&&task.status==='open'?'下次执行 · ':''}${esc(time)}</p>${task.lastFailure?`<p class="task-error">执行失败 · ${esc(task.lastFailure.reason)} · ${esc(eventTaskStamp(task.lastFailure.at,task.reminderPlan?.timezone))}</p>`:''}${waitingCondition}${latest?`<p>上次结果 · ${esc(latest.summary??eventTaskStamp(latest.executedAt,task.reminderPlan?.timezone))}</p>`:''}</div><div class="event-task-meta"><span class="task-row-status">${esc(task.lastFailure?'执行失败':executionStates[task.trigger.state]??'')}</span><button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></article>`;
   });
-  return `${backButton('event-task-history-back','返回动态任务')}<section class="task-section"><div class="section-heading"><h2>自动任务</h2></div><div class="task-list">${cards.join('')||'<p class="agent-empty">暂无自动任务。</p>'}</div>${more?'<button class="minor-action" data-action="event-task-history-more">加载更早的任务</button>':''}</section>`;
+  return `<section class="task-section task-category-panel" aria-label="跟进中"><div class="task-list">${cards.join('')||'<p class="agent-empty">暂无跟进中的任务。</p>'}</div>${more?'<div class="history-more"><button class="minor-action" data-action="event-task-history-more">加载更早的任务</button></div>':''}</section>`;
 }
-// 历史任务入口复用同一份目标快照里的任务，只列 status==='done'；快照之外更早的任务按需翻页取回。
+// 已完成页复用同一份目标快照里的任务，只列 status==='done'；快照之外更早的任务按需翻页取回。
 function eventTaskHistory(goal,pending) {
   const done=(eventWorkspace?eventWorkspace.historyTasks():goal.tasks.filter(task=>task.status==='done')).filter(task=>task.trigger?.actor!=='agent');
   const more=eventWorkspace?!eventWorkspace.historyExhausted():false;
-  return `${backButton('event-task-history-back','返回动态任务')}<section class="task-section"><div class="section-heading"><h2>历史任务</h2></div><div class="task-list">${done.map(task=>eventTaskCard(task,pending)).join('')||'<p class="agent-empty">暂无历史任务。</p>'}</div>${more?'<div class="history-more"><button class="minor-action" data-action="event-task-history-more">加载更早的任务</button></div>':''}</section>`;
+  return `<section class="task-section task-category-panel" aria-label="已完成"><div class="task-list">${done.map(task=>eventTaskCard(task,pending)).join('')||'<p class="agent-empty">暂无已完成任务。</p>'}</div>${more?'<div class="history-more"><button class="minor-action" data-action="event-task-history-more">加载更早的任务</button></div>':''}</section>`;
 }
 // 历史任务翻页：目标快照只带最近 200 条任务，一直翻到找到快照之外的任务或翻到尽头。
 async function loadMoreHistory() {
@@ -864,6 +869,7 @@ function eventWorkspacePage() {
   const goals=Object.values(view.goals).filter(goal=>goal.status==='active');
   const goal=view.goals[view.activeGoalId];
   const chat=screen==='agent'||Boolean(goal&&goal.status!=='active');
+  const newGoal=chat&&!goal;
   const options=goals.map(item=>`<option value="${esc(item.id)}" ${item.id===view.activeGoalId?'selected':''}>${esc(item.title)}</option>`).join('');
   const scopedMessages=view.scopedMessages;
   const messages=view.visibleMessages;
@@ -888,12 +894,16 @@ function eventWorkspacePage() {
   // 等待态由缓存派生（见 event-workspace.mjs 的 awaitingReply），同步与重渲染不会把它冲掉。
   // 等待行只显示三个动态点：状态文字留在 DOM 里但退出视觉布局，读屏仍能播报「Agent 正在回复…」。
   const waiting=view.awaiting?`<div class="agent-message assistant pending" role="status"><div class="agent-thinking"><span aria-hidden="true"><i></i><i></i><i></i></span><p class="agent-thinking-status">Agent 正在回复…</p></div></div>`:'';
-  const content=chat?`${backButton('agent-back','返回目标')}<div class="agent-title"><h1>${esc(goal?.title||'说说你想做什么')}</h1></div><div class="agent-messages" role="log" aria-live="polite">${history}${waiting||(history?'':'<p class="agent-empty">说说你的想法，Along 会和你一起理清下一步。</p>')}</div>`
+  const emptyNewGoal=newGoal&&!history&&!waiting;
+  const conversation=`${newGoal?'':`<div class="agent-title"><h1>${esc(goal?.title||'')}</h1></div>`}<div class="agent-messages" role="log" aria-live="polite">${history}${waiting||(history?'':'<p class="agent-empty">说说你的想法，Along 会和你一起理清下一步。</p>')}</div>`;
+  const goalCard=goal?`<section class="goal-card"><h1>${esc(goal.title)}</h1>${(goal.linkedProgress??[]).map(line=>`<p>${esc(line)}</p>`).join('')}${goalSummary?`<p class="event-goal-summary">${esc(goalSummary)}</p>`:''}${goal.metric?`<p class="goal-note">${esc(goal.metric.target)} ${esc(goal.metric.unit)} · ${esc(goal.metric.period)}</p>`:''}<div class="card-actions"><button class="agent-action" data-action="event-chat">聊聊这个目标</button></div></section>`:'';
+  const taskPanel=screen==='automatic'?automaticTasksPage(automatic,!eventWorkspace.historyExhausted(true))
+    :screen==='history'?eventTaskHistory(goal,pendingCompletions)
+    :`<section class="task-section task-category-panel" aria-label="待完成"><div class="task-list">${openTasks.map(task=>eventTaskCard(task,pendingCompletions)).join('')||'<p class="agent-empty">通过聊天安排下一步。</p>'}</div>${suggestionChoices()}${resultLinks}</section>`;
+  const content=chat?`${backButton('agent-back','返回目标')}${emptyNewGoal?'<div class="new-goal-empty"><h1>说说你想做什么</h1><p>说说你的想法，Along 会和你一起理清下一步。</p></div>':conversation}`
     :goal&&screen==='task'?eventTaskDetail(goal,scopedMessages)
-    :goal&&screen==='automatic'?automaticTasksPage(automatic,!eventWorkspace.historyExhausted(true))
-    :goal&&screen==='history'?eventTaskHistory(goal,pendingCompletions)
-    :goal?`<section class="goal-card"><h1>${esc(goal.title)}</h1>${(goal.linkedProgress??[]).map(line=>`<p>${esc(line)}</p>`).join('')}${goalSummary?`<p class="event-goal-summary">${esc(goalSummary)}</p>`:''}${goal.metric?`<p class="goal-note">${esc(goal.metric.target)} ${esc(goal.metric.unit)} · ${esc(goal.metric.period)}</p>`:''}<div class="card-actions"><button class="agent-action" data-action="event-chat">聊聊这个目标</button></div></section><section class="task-section"><div class="section-heading"><h2>动态任务</h2>${(goal.hasAutomaticTasks||automatic.length)?'<button class="section-link" data-action="event-automatic-tasks">自动任务</button>':''}<button class="section-link" data-action="event-task-history">历史任务</button></div><div class="task-list">${openTasks.map(task=>eventTaskCard(task,pendingCompletions)).join('')||'<p class="agent-empty">通过聊天安排下一步。</p>'}</div>${suggestionChoices()}${resultLinks}</section>${eventDataSources(goal)}`:'';
-  return `<div class="app-shell ${chat?'agent-shell':''}">${topbar()}<main class="content ${chat?'agent-page':goal&&screen==='task'?'event-task-detail':''}"><div class="${chat?'agent-scroll':''}">${goalPicker}${content}</div>${chat?`<div class="agent-composer-dock"><form id="agent-form" class="agent-composer"><textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" data-draft-scope="${esc(view.draftScope)}" required>${esc(eventWorkspace.draft())}</textarea><button class="agent-send" aria-label="发送" ${agentBusy?'disabled':''}>↑</button></form><p class="agent-disclaimer">Along · 一起，慢慢向前</p></div>`:''}</main></div>`;}
+    :goal?`${goalCard}${taskTabs(screen)}${taskPanel}${screen==='home'?eventDataSources(goal):''}`:'';
+  return `<div class="app-shell ${chat?'agent-shell':''}${newGoal?' new-goal-shell':''}${newGoal&&view.awaiting?' is-awaiting':''}">${topbar()}<main class="content ${chat?'agent-page':goal&&screen==='task'?'event-task-detail':''}"><div class="${chat?'agent-scroll':''}">${newGoal?'':goalPicker}${content}</div>${chat?`<div class="agent-composer-dock"><form id="agent-form" class="agent-composer"><textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" data-draft-scope="${esc(view.draftScope)}" required>${esc(eventWorkspace.draft())}</textarea><button class="agent-send" aria-label="发送" ${agentBusy?'disabled':''}>↑</button></form><p class="agent-disclaimer">Along · 一起，慢慢向前</p></div>`:''}</main></div>`;}
 function renderEventUpdate() {
   if (!eventWorkspace) return;
   if (waitingForSavedGoal&&eventWorkspace.view().activeGoalId) {
@@ -1057,8 +1067,8 @@ app.addEventListener('click', async event => {
       }
     } else if (action==='event-automatic-tasks') {screen='automatic';render();void loadMoreHistory();}
     else if (action==='event-task-history') {screen='history';render();void loadMoreHistory();}
+    else if (action==='event-task-pending') {screen='home';eventTaskDetailOrigin='home';render();}
     else if (action==='event-task-history-more') {void loadMoreHistory();}
-    else if (action==='event-task-history-back') {screen='home';eventTaskDetailOrigin='home';render();}
     else if (action==='event-suggestion') {
       const workspace=eventWorkspace,{id,version,choice,option}=actionTarget.dataset;
       try {
