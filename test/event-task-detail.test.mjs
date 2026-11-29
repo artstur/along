@@ -4,7 +4,7 @@ import {installDomStub} from './dom-stub.mjs';
 import {recommendation} from './recommendation-fixture.mjs';
 const config={baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
 let instance=0;
-async function fixture({records=true,typed=false}={}) {
+async function fixture({records=true,typed=false,extraTasks=[]}={}) {
   const goal={id:'goal_detail',domain:'custom',status:'active',revision:1,title:'周末安排',metric:null,context:[],
     dataSources:[{provider:'apple-health',status:'recommended',reason:'使用活动摘要安排周末运动'}],tasks:[
     {id:'research_task',goalId:'goal_detail',status:'open',content:'查天气后推荐周末路线',revision:1,scheduledAt:'2099-01-02T11:00:00Z',
@@ -13,6 +13,7 @@ async function fixture({records=true,typed=false}={}) {
     {id:'outing_task',goalId:'goal_detail',status:'open',content:'实际去徒步',revision:1},
     {id:'dated_task',goalId:'goal_detail',status:'open',content:'有日期的实际行动',revision:1,scheduledAt:'2099-01-03T01:00:00Z'},
   ]};
+  goal.tasks.push(...extraTasks);
   if(typed)goal.tasks.push(
     {id:'calc_task',goalId:goal.id,status:'done',content:'核算预算余额',revision:3,trigger:{version:1,kind:'immediate',actor:'agent',capability:'calculation',state:'settled',label:'立即执行',conditions:[],notifyBefore:false},execution:{version:1,count:1,records:[{id:'calc_exec',kind:'calculation',outcome:'calculated',executedAt:'2026-11-18T00:00:00Z',summary:'计算结果：1990 CNY',calculationReceiptId:'calc_'+'a'.repeat(40)}]}},
     {id:'event_task',goalId:goal.id,status:'open',content:'账户连接后核算差额',revision:1,trigger:{version:1,kind:'event',actor:'agent',capability:'calculation',state:'waiting',label:'数据源连接并可读取后执行',conditions:[{kind:'source_ready',provider:'okx',capability:'trading_account_summary'}],notifyBefore:false}},
@@ -96,4 +97,49 @@ test('typed tasks show their real activation label and completed calculation sum
  assert.match(dom.app.innerHTML,/已记录 1 次执行/);assert.match(dom.app.innerHTML,/计算结果：1990 CNY/);assert.doesNotMatch(dom.app.innerHTML,/周末徒步方案|连接数据源|agent-composer/);
  await dom.click({action:'event-task-back'});
  assert.match(dom.app.innerHTML,/<h2>自动任务<\/h2>/);
+});
+
+
+test('dynamic task headings summarize the action and keep the complete requirements in detail',async()=>{
+  const booking='预约周二瑜伽；开放预约时选择晚间场次，若已约满则加入候补。';
+  const steps='根据当天 Apple 健康同步的累计步数判断今天是否达标，并在数据齐全后更新结果';
+  const arrangement={title:steps,detail:'按当天累计步数核对。',prepare_at:'2020-01-01T00:00:00Z',
+    action_at:'2020-01-01T01:00:00Z',scheduled_at:'2020-01-01T01:00:00Z'};
+  const task=(id,content)=>({id,content,goalId:'goal_detail',status:'open',revision:1});
+  const {dom}=await fixture({extraTasks:[task('booking',booking),{...task('walking',steps),
+    occurrence:{id:'walk_today',taskId:'walking',revision:1,timezone:'Asia/Shanghai',result:'pending',
+      steps:{target:8000,endAt:'2099-01-01T00:00:00Z'},arrangement}}]});
+  assert.ok(dom.app.innerHTML.includes('<strong>预约周二瑜伽</strong>'));
+  assert.ok(dom.app.innerHTML.includes('<strong>走满 8,000 步</strong>'));
+  assert.ok(!dom.app.innerHTML.includes(booking));
+  await dom.click({action:'event-task-detail',taskId:'booking'});
+  assert.ok(dom.app.innerHTML.includes('<h1>预约周二瑜伽</h1>'));
+  assert.ok(dom.app.innerHTML.includes(booking));
+  await dom.click({action:'event-task-back'});
+  await dom.click({action:'event-task-detail',taskId:'walking',occurrenceId:'walk_today'});
+  assert.ok(dom.app.innerHTML.includes(steps));
+  assert.ok(dom.app.innerHTML.includes(arrangement.detail));
+});
+
+
+test('authored action titles survive history and automatic lists, and ambiguous legacy requirements stay intact',async()=>{
+  const task=(id,content,status='open')=>({id,content,goalId:'goal_detail',status,revision:1});
+  const conditional='如果下雨，不去徒步；等天气好转再改期';
+  const {dom}=await fixture({extraTasks:[task('conditional',conditional),
+    task('booked','预约周二瑜伽\n晚间满员时加入候补。','done'),
+    {...task('budget','核对本月餐费\n按本月流水逐笔核对，排除退款。'),trigger:{
+      version:1,kind:'immediate',actor:'agent',capability:'calculation',state:'pending',label:'立即执行',conditions:[],notifyBefore:false}}]});
+  assert.ok(dom.app.innerHTML.includes('<strong>'+conditional+'</strong>'));
+  await dom.click({action:'event-task-history'});
+  assert.ok(dom.app.innerHTML.includes('<strong>预约周二瑜伽</strong>'));
+  assert.ok(!dom.app.innerHTML.includes('晚间满员时'));
+  await dom.click({action:'event-task-detail',taskId:'booked'});
+  assert.ok(dom.app.innerHTML.includes('<p>晚间满员时加入候补。</p>'));
+  await dom.click({action:'event-task-back'});
+  await dom.click({action:'event-task-history-back'});
+  await dom.click({action:'event-automatic-tasks'});
+  assert.ok(dom.app.innerHTML.includes('<strong>核对本月餐费</strong>'));
+  assert.ok(!dom.app.innerHTML.includes('排除退款'));
+  await dom.click({action:'event-task-detail',taskId:'budget'});
+  assert.ok(dom.app.innerHTML.includes('<p>按本月流水逐笔核对，排除退款。</p>'));
 });

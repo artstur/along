@@ -620,8 +620,41 @@ function suggestionChoices(occurrenceId) {
     return `<section class="event-suggestion">${s.title?`<strong>${esc(s.title)}</strong><p>${esc(s.detail)}</p><p>${esc(eventTaskStamp(s.scheduledAt,s.timezone))}</p>`:''}${s.options.map(o=>`<p>${esc(o.title)}${o.reason?' · '+esc(o.reason):''}${o.conditions?.length?' · '+esc(o.conditions.join('，')):''} ${control('accepted','接受',o.id)}</p>`).join('')}${pending?'提交中':control('ignored','忽略')}</section>`;
   }).join('');
 }
+function taskHeading(task) {
+  const occurrence=task.occurrence;
+  if (occurrence?.steps) return `走满 ${occurrence.steps.target.toLocaleString('zh-CN')} 步`;
+  const source=(occurrence?.arrangement.title??task.content).trim();
+  const [firstLine]=source.split(/\r?\n/);
+  if (firstLine!==source) return incompleteHeading(firstLine)?source:firstLine.trim();
+  // 旧任务常把说明塞在括号里，里面也可能有冒号或分号。先识别附注，再找标题边界。
+  if (source.length<=24) return source;
+  const main=source.replace(/[（(]([^（）()]+)[）)]/gu,(note,body)=>{
+    if (/(?:仅限|只在|不得|禁止|除非|only\b|unless\b)/iu.test(body)) return note;
+    return /^(?:约\s*\d|预计|是否|例如)|[：；;]/u.test(body)?'':note;
+  });
+  const [action]=main.split(/[：；;。]|:\s+|[，,]\s*(?=若|如遇|届时|否则|备注|备选)/u);
+  // 分隔符在保留的括号内，或第一段只引出了条件时，保留完整句意。
+  if (!action.trim() || incompleteHeading(action) || /[（(][^（）()]*$/u.test(action)) return source;
+  return action.trim();
+}
+function incompleteHeading(text) {
+  return /^(?:如果|若|当|除非|仅当|只有|因为|为了|根据|首先|先|注意[：:]?|if\b|when\b|unless\b)/iu.test(text)
+    || /(?:[，,:：]|的话|时|之前|之后|前提下)$/u.test(text);
+}
+
+function taskRequirements(task,title) {
+  const arrangement=task.occurrence?.arrangement;
+  const original=arrangement?.title??task.content;
+  const full=task.occurrence?.steps && task.content.startsWith(original)?task.content:original;
+  const lines=full.trim().split(/\r?\n/);
+  const requirements=lines[0]===title?lines.slice(1):[full];
+  if (task.occurrence?.steps && task.content!==full) requirements.push(task.content);
+  if (arrangement) requirements.push(arrangement.detail);
+  return [...new Set(requirements)].filter(line=>line && line!==title).map(line=>`<p>${esc(line)}</p>`).join('');
+}
 function occurrenceCard(task,detail=false) {
   const o=task.occurrence,a=o.arrangement,pending=eventWorkspace.pendingOccurrence(o);
+  const title=taskHeading(task);
   const actions=task.status==='open'&&task.trigger?.actor==='user'?occurrenceActions(o,eventWorkspace.taskNow()):[];
   const stepProgress=o.steps?.value===undefined?'':o.steps.value.toLocaleString('zh-CN')+' / '+o.steps.target.toLocaleString('zh-CN')+' 步';
   const status=o.steps?(o.result==='completed'?'已完成':o.result==='missed'?'未完成':!stepProgress||Date.parse(o.steps.endAt)<=eventWorkspace.taskNow()?'待自动更新':'进行中'):{completed:'已完成',ignored:'已忽略',skipped:'已跳过',unconfirmed:'未确认',pending:Date.parse(a.action_until)<=eventWorkspace.taskNow()?'动作已截止':actions.includes('completed')?'待完成':'待执行'}[o.result];
@@ -630,7 +663,7 @@ function occurrenceCard(task,detail=false) {
   const view=eventWorkspace.view(),issues=view.goals[task.goalId]?.decisionIssues??[];
   const warnings=issues.filter(issue=>issue.occurrenceId===o.id).map(issue=>`<p>${esc(issue.text)}</p>`).join('');
   const detailLink=detail?'':`<button class="task-detail-link" data-action="event-task-detail" data-occurrence-id="${esc(o.id)}" data-task-id="${esc(task.id)}">查看详情</button>`;
-  return `<article class="task-row event-task-card" id="event-task-${esc(o.id)}"><div><strong>${esc(a.title)}</strong>${a.route?`<p>路线 · ${esc(a.route)}</p>`:''}${warnings}${suggestionChoices(o.id)}${stepProgress?`<p>${esc(stepProgress)}</p>`:''}${detail?`<p>${esc(a.detail)}</p>`:''}<p>安排时间 · ${esc(eventTaskStamp(a.scheduled_at,o.timezone))}</p>${deadlines}</div><div class="event-task-meta"><span class="task-row-status">${status}</span><div class="event-task-links">${buttons}${detailLink}</div></div></article>`;
+  return `<article class="task-row event-task-card" id="event-task-${esc(o.id)}"><div><strong>${esc(title)}</strong>${a.route?`<p>路线 · ${esc(a.route)}</p>`:''}${warnings}${suggestionChoices(o.id)}${stepProgress?`<p>${esc(stepProgress)}</p>`:''}${detail?taskRequirements(task,title):''}<p>安排时间 · ${esc(eventTaskStamp(a.scheduled_at,o.timezone))}</p>${deadlines}</div><div class="event-task-meta"><span class="task-row-status">${status}</span><div class="event-task-links">${buttons}${detailLink}</div></div></article>`;
 }
 function occurrenceDeadlines(o) {
   return [['动作截止',o.arrangement.action_until],['确认截止',o.arrangement.confirm_until]].filter(([,at])=>at)
@@ -641,13 +674,13 @@ function eventTaskCard(task,pending=new Set()) {
   // 完成键只出现在 open 任务上；已入队待发的完成反馈期间不再重复提供（服务端按事件号幂等）。
   const complete=task.status==='open'&&task.trigger?.actor!=='agent'&&!pending.has(task.id)
     ?`<button class="task-detail-link" data-action="event-task-complete" data-task-id="${esc(task.id)}">完成</button>`:'';
-  return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(task.content)}</strong><p>执行时间 · ${esc(eventTaskTime(task))}</p><div class="event-task-footer">${isEventTimedTask(task)?'<span class="task-schedule-tag">定时任务</span>':''}</div></div><div class="event-task-meta"><span class="task-row-status">${task.status==='done'?'已完成':pending.has(task.id)?'提交中':'待完成'}</span><div class="event-task-links">${complete}<button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></div></article>`;
+  return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(taskHeading(task))}</strong><p>执行时间 · ${esc(eventTaskTime(task))}</p><div class="event-task-footer">${isEventTimedTask(task)?'<span class="task-schedule-tag">定时任务</span>':''}</div></div><div class="event-task-meta"><span class="task-row-status">${task.status==='done'?'已完成':pending.has(task.id)?'提交中':'待完成'}</span><div class="event-task-links">${complete}<button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></div></article>`;
 }
 const executionStates={pending:'待执行',scheduled:'已排程',waiting:'等待条件',running:'执行中',settled:'已结束',cancelled:'已取消'};
 function automaticTasksPage(tasks,more) {
   const cards=tasks.map(task=>{
     const latest=task.execution?.records?.[0];
-    return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(task.content)}</strong><p>${task.trigger.kind==='time'&&task.status==='open'?'下次执行 · ':''}${esc(eventTaskTime(task))}</p>${task.lastFailure?`<p>执行失败 · ${esc(task.lastFailure.reason)} · ${esc(eventTaskStamp(task.lastFailure.at,task.reminderPlan?.timezone))}</p>`:''}${task.trigger.state==='waiting'?`<p>${esc(task.trigger.label)}</p>`:''}${latest?`<p>上次结果 · ${esc(latest.summary??eventTaskStamp(latest.executedAt,task.reminderPlan?.timezone))}</p>`:''}</div><div class="event-task-meta"><span class="task-row-status">${esc(task.lastFailure?'执行失败':executionStates[task.trigger.state]??'')}</span><button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情</button></div></article>`;
+    return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(taskHeading(task))}</strong><p>${task.trigger.kind==='time'&&task.status==='open'?'下次执行 · ':''}${esc(eventTaskTime(task))}</p>${task.lastFailure?`<p>执行失败 · ${esc(task.lastFailure.reason)} · ${esc(eventTaskStamp(task.lastFailure.at,task.reminderPlan?.timezone))}</p>`:''}${task.trigger.state==='waiting'?`<p>${esc(task.trigger.label)}</p>`:''}${latest?`<p>上次结果 · ${esc(latest.summary??eventTaskStamp(latest.executedAt,task.reminderPlan?.timezone))}</p>`:''}</div><div class="event-task-meta"><span class="task-row-status">${esc(task.lastFailure?'执行失败':executionStates[task.trigger.state]??'')}</span><button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情</button></div></article>`;
   });
   return `${backButton('event-task-history-back','返回动态任务')}<section class="task-section"><div class="section-heading"><h2>自动任务</h2></div><div class="task-list">${cards.join('')||'<p class="agent-empty">暂无自动任务。</p>'}</div>${more?'<button class="minor-action" data-action="event-task-history-more">加载更早的任务</button>':''}</section>`;
 }
@@ -722,11 +755,12 @@ function eventTaskDetail(goal,messages) {
   if (!task) return `${backButton('event-task-back',eventTaskDetailOrigin==='automatic'?'返回自动任务':eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card"><h1>任务已更新</h1><p>请返回查看最新安排。</p></section>`;
   const o=task.occurrence;
   if (o?.weekly||o?.steps||o?.arrangement.route||o&&suggestionChoices(o.id)) return `${backButton('event-task-back',eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}${occurrenceCard(task,true)}`;
+  const title=taskHeading(task);
   const candidates=messages.filter(m=>m.goalId===goal.id&&m.taskId===task.id&&(m.recommendation||taskResultBodyRelevant(m,goal,task)));
   const result=candidates.find(m=>m.eventId===focusedEventRecommendation)??candidates.at(-1);
   const execution=task.execution;
   const history=execution?.records??[];
-  return `${backButton('event-task-back',eventTaskDetailOrigin==='automatic'?'返回自动任务':eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card" tabindex="-1" id="event-task-${esc(task.id)}"><p class="goal-note">${esc(goal.title)}</p><h1>${esc(o?.arrangement.title??task.content)}</h1>${o?`<p>${esc(o.arrangement.detail)}</p><p>安排时间 · ${esc(eventTaskStamp(o.arrangement.scheduled_at,o.timezone))}</p>${occurrenceDeadlines(o)}`:`<p>执行时间 · ${esc(eventTaskTime(task))}</p>`}${isEventTimedTask(task)?'<span class="task-schedule-tag">定时任务</span>':''}${taskReminderLine(task)}</section>${result?`<section class="task-section" id="event-message-${esc(result.notificationEventId??result.eventId)}">${result.recommendation?recommendationCard(result.recommendation,{eventId:result.eventId}):taskResultCard(result)}</section>`:''}<section class="task-section"><div class="section-heading"><h2>已记录 ${execution?.count??0} 次执行</h2></div>${history.length?`<ol class="task-execution-list">${history.map(record=>`<li><strong>${esc(record.summary??(record.kind==='research'?'已整理推荐方案':record.kind==='calculation'?'已完成计算':'已确认完成'))}</strong><p>${esc(eventTaskStamp(record.executedAt,task.reminderPlan?.timezone))}</p></li>`).join('')}</ol>`:'<p class="goal-note">暂无可核实的执行记录</p>'}${(execution?.failures??[]).map(f=>`<p>执行失败 · ${esc(f.reason)} · ${esc(eventTaskStamp(f.at,task.reminderPlan?.timezone))}</p>`).join('')}</section>`;
+  return `${backButton('event-task-back',eventTaskDetailOrigin==='automatic'?'返回自动任务':eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card" tabindex="-1" id="event-task-${esc(task.id)}"><p class="goal-note">${esc(goal.title)}</p><h1>${esc(title)}</h1>${taskRequirements(task,title)}${o?`<p>安排时间 · ${esc(eventTaskStamp(o.arrangement.scheduled_at,o.timezone))}</p>${occurrenceDeadlines(o)}`:`<p>执行时间 · ${esc(eventTaskTime(task))}</p>`}${isEventTimedTask(task)?'<span class="task-schedule-tag">定时任务</span>':''}${taskReminderLine(task)}</section>${result?`<section class="task-section" id="event-message-${esc(result.notificationEventId??result.eventId)}">${result.recommendation?recommendationCard(result.recommendation,{eventId:result.eventId}):taskResultCard(result)}</section>`:''}<section class="task-section"><div class="section-heading"><h2>已记录 ${execution?.count??0} 次执行</h2></div>${history.length?`<ol class="task-execution-list">${history.map(record=>`<li><strong>${esc(record.summary??(record.kind==='research'?'已整理推荐方案':record.kind==='calculation'?'已完成计算':'已确认完成'))}</strong><p>${esc(eventTaskStamp(record.executedAt,task.reminderPlan?.timezone))}</p></li>`).join('')}</ol>`:'<p class="goal-note">暂无可核实的执行记录</p>'}${(execution?.failures??[]).map(f=>`<p>执行失败 · ${esc(f.reason)} · ${esc(eventTaskStamp(f.at,task.reminderPlan?.timezone))}</p>`).join('')}</section>`;
 }
 function recommendationValidity(view) {
   const now=eventWorkspace.taskNow();
@@ -742,7 +776,7 @@ function refreshRecommendationValidity() {
 }
 function eventGoalSummary(goal,openTasks) {
   if (goal.summary) return goal.summary;
-  const briefTasks=openTasks.map(task=>task.content.trim()).filter(text=>text.length<=36&&!/[\r\n]/.test(text));
+  const briefTasks=openTasks.map(taskHeading).filter(text=>text.length<=36&&!/[\r\n]/.test(text));
   const examples=[...new Set(briefTasks)].slice(0,2).map(text=>`「${text}」`);
   return examples.length?`目前从${examples.join('和')}着手。`:'';
 }
