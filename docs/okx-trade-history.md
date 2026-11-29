@@ -2,6 +2,8 @@
 
 Primary data/client; downstream agent/release. Fresh baselines: Along330920c, Agent196dc92. User requests read-only iPhone collection of actual fills/bills, useful strategy review, committed/merged code, and original-phone delivery preserving data/pairing. Acceptance: refresh existing connection, fresh scoped history read, saved original-goal analysis with actual window/fees/PnL facts and explicit strategy/coverage limitations. No fake formal chat/data.
 
+Cloud-paired iPhone builds collect and publish the account summary. The history wire contract below applies to Mac Host development and isolated testing. See [cloud OKX connection](device-data-sources.md).
+
 ## Device wire
 
 Existing publish summary unchanged; optional private `history` included in same atomic grant/sequence/event/digest. No history in status/browser/source-event metadata. History exact shape `{version:1,windowStart,windowEnd,streams,fills,bills}`. ISO8601 fixed begin/end, last three calendar months, at most90days; pagination uses generation timestamp ts, not fillTime. Streams exactly six fills instTypes SPOT/MARGIN/SWAP/FUTURES/OPTION/EVENTS and one bills instType ALL. Each `{kind,instType,status,reason,pages}`; status complete/truncated/unavailable, reason none/page_limit/api_unavailable. A failed regional endpoint is unavailable, never empty-complete. Page100, fills max5pages/type, bills max20pages;450ms spacing. Dedup billId as string; cursor strictly advances older, repeated cursor/malformed response cannot claim complete. Maximum3000fills/2000bills, history JSON2MiB.

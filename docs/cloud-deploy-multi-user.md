@@ -415,7 +415,7 @@ secrets:
 
 7. **发码配对**：TLS 及新 App 就绪后，同端原 token 有效则先迁移验证；确需新配对时才对该用户 `docker exec along-host node host/pair-code.mjs u_xxx`，私下交付「`https://<域名>` + 8 位一次性码」（15 分钟）。根摘要在安装阶段核验，不作为 App 叶指纹输入。
 8. **切换前旧端收尾**：在 iPhone 上连旧 Mac 服务打开 App，等健康/事件同步清空待发队列，旧 Mac 服务可停可不停。
-9. **iPhone 迁移/配对**：两台新版本 App 按 CA 方案 §5 切换；云端 DNS 不填写叶指纹。只有真正换端或原 token 失效才重新配对，Keychain 保存成功后启用。分别确认前后台连接、聊天修改目标自动生效及用户隔离；真正换端按原规则重新授权，同根同端换叶不误撤授权。**向两位用户说明 OKX 采集口径**：云端使用期间 iPhone 的 OKX 连接保持「仅账户摘要」，勿开启成交/账单明细采集——多用户形态 gateway 拒收明细，且明细与摘要在同一次原子发布里，开启后发布会持续失败、连接无法就绪；需明细复盘时在 Mac 本地模式操作（`docs/cloud-security-hardening.md` §3.5）。
+9. **iPhone 迁移/配对**：两台新版本 App 按 CA 方案 §5 切换；云端 DNS 不填写叶指纹。只有真正换端或原 token 失效才重新配对，Keychain 保存成功后启用。分别确认前后台连接、聊天修改目标自动生效及用户隔离；真正换端按原规则重新授权，同根同端换叶不误撤授权。**向两位用户说明 OKX 采集口径**：云端版 iPhone 自动只采集账户摘要。多用户形态 gateway 继续拒收成交和账单明细。旧版会将明细和摘要一并发送，导致连接一直待接收，需更新 App 后再连。见 [OKX 连接修复](device-data-sources.md)。
 10. **观察与轮换**：观察 24 小时。同根同域换叶后原配对继续使用。证书材料按第 6 步切换。Tier 1 执行 `docker compose -f deploy/docker-compose.yml up -d --no-deps --force-recreate host`。Tier 2 按 §6.5 保留叠加文件重建。旧自签材料 `/opt/along/data/host/cert.pem` 与 `/opt/along/data/host/key.pem` 可离线备份到 0700 目录。换域名按换端处理。验证失败时恢复上一可信叶版本并按当前形态重建 Host，或让用户切回 Mac。根失窃按 CA 方案逐台撤根。
 
 <a id="tier2-runbook"></a>
