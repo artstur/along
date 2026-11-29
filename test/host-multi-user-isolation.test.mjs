@@ -92,7 +92,8 @@ async function stubAlongAgent() {
     const record={path:url.pathname,url:req.url,method:req.method,headers:req.headers,body:raw?JSON.parse(raw):undefined};
     calls.push(record);
     let body={};
-    if (record.path==='/along-source/api/events') body={status:'accepted',event_id:record.body?.event_id};
+    if (record.path==='/along-source/api/profile') body={nickname:record.body.nickname??null,revision:0};
+    else if (record.path==='/along-source/api/events') body={status:'accepted',event_id:record.body?.event_id};
     else if (record.path==='/along-source/api/sync'||record.path==='/along-source/api/goals') body={items:[]};
     else if (record.path==='/along-source/api/source-reads') body={requests:[]};
     res.writeHead(200,{'content-type':'application/json'});
@@ -189,6 +190,14 @@ test('多用户隔离全链路：回环身份头与通知分文件',async t=>{
   assert.equal(syncs().at(-1).headers['x-along-user'],USER_B,'B 的 /sync 带自己的身份头');
   assert.equal(syncs().at(-2).headers['x-along-user'],USER_A,'A 的 /sync 带自己的身份头');
   assert.equal(syncs().at(-2).url.includes(`user_id=${USER_A}`),true,'/sync 查询参数同样来自请求者绑定');
+
+  assert.deepEqual((await call(tokenA,'/profile',{nickname:'昵称 A',revision:0})).json,{nickname:'昵称 A',revision:0});
+  assert.deepEqual((await call(tokenB,'/profile',{})).json,{nickname:null,revision:0});
+  assert.equal((await call(tokenA,'/profile',{user_id:USER_B,nickname:'伪造名字',revision:0})).status,400);
+  assert.equal((await call(null,'/profile',{})).status,401);
+  const profiles=agent.calls.filter(item=>item.path==='/along-source/api/profile');
+  assert.deepEqual(profiles.map(item=>item.headers['x-along-user']),[USER_A,USER_B]);
+  assert.deepEqual(profiles.map(item=>item.body),[{nickname:'昵称 A',revision:0},{}]);
 
   // /events 同理：转发头按请求者绑定；A 的事件不会挂在 B 名下。
   assert.deepEqual((await call(tokenA,'/events',{event_id:'evt-a'})).json,{status:'accepted',event_id:'evt-a'});

@@ -21,7 +21,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
-	<string>108</string>
+	<string>109</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>仅在你选择并确认后读取步数、健身、活动消耗、体重、静息心率、手腕温度和睡眠；开启情境评估后可包含运动关联心率、距离、用力程度和睡眠分期摘要，用于理解目标和调整任务。</string>
 	<key>NSHealthUpdateUsageDescription</key>
