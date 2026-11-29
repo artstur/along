@@ -47,7 +47,7 @@ test('goal cards summarize synced and cached goals without exposing historical c
   document.visibilityState='visible';
   installEventBridge({syncItems});
   await import('../web/app.mjs?goal-card-summary');await settle();
-  const select=(page,id)=>page.app.dispatch('change',{target:{id:'event-goal-select',value:id}});
+  const select=(page,id)=>page.click({action:'goal-option',goalPicker:'event-goal-select',goalId:id});
   const card=page=>page.app.innerHTML.match(/<section class="goal-card">([\s\S]*?)<\/section>/)?.[1]??'';
   await select(dom,healthId);
   const assertHealthCard=(page,expected)=>{
@@ -355,7 +355,7 @@ test('archiving a goal while chatting still lets the user return to the goal hom
   const bridge={syncItems:[{seq:1,userId:'u_app_b',kind:'goal_updated',goalId:'g_archive',payload:{snapshot}}]};
   installEventBridge(bridge);
   await import(`../web/app.mjs?event-archive=${Date.now()}`);await settle();
-  await dom.app.dispatch('change',{target:{id:'event-goal-select',value:'g_archive'}});
+  await dom.click({action:'goal-option',goalPicker:'event-goal-select',goalId:'g_archive'});
   await dom.click({action:'event-chat'});
   assert.match(dom.app.innerHTML,/agent-composer/);
   const archived=structuredClone(snapshot);
@@ -394,7 +394,7 @@ test('a draft in the real composing element never migrates from an archived goal
   const bridge={syncItems:[{seq:1,userId:'u_app_b',kind:'goal_updated',goalId:'g_draft',payload:{snapshot}}]};
   const requests=installEventBridge(bridge);
   await import(`../web/app.mjs?event-draft-scope=${Date.now()}`);await settle();
-  await dom.app.dispatch('change',{target:{id:'event-goal-select',value:'g_draft'}});
+  await dom.click({action:'goal-option',goalPicker:'event-goal-select',goalId:'g_draft'});
   await dom.click({action:'event-chat'});
   const submit=async()=>{
     await dom.app.dispatch('submit',{target:{id:'agent-form',fields:{message:composing().value},querySelector:()=>composing(),reset(){},setAttribute(){}},preventDefault(){}});
@@ -740,7 +740,7 @@ test('switching goals keeps the request, the original message and the waiting ro
   await dom.click({action:'event-chat'});
   await submitChat(dom,'目标 A 的原话');await settle();
   assert.match(dom.app.innerHTML,/Agent 正在回复…/,'提交后立即显示等待');
-  await dom.app.dispatch('change',{target:{id:'event-goal-select',value:goalB.id}});
+  await dom.click({action:'goal-option',goalPicker:'event-goal-select',goalId:goalB.id});
   await dom.click({action:'event-chat'});
   assert.doesNotMatch(dom.app.innerHTML,/目标 A 的原话|Agent 正在回复…/,'旧目标的原话和等待不留在新目标里');
   await submitChat(dom,'目标 B 的原话');await settle();
@@ -752,7 +752,7 @@ test('switching goals keeps the request, the original message and the waiting ro
     '新目标的原话不并入旧目标的会话');
   assert.match(dom.app.innerHTML,/目标 B 的原话/,'新目标显示自己的原话');
   assert.match(dom.app.innerHTML,/Agent 正在回复…/,'新目标显示自己的等待行');
-  await dom.app.dispatch('change',{target:{id:'event-goal-select',value:goalA.id}});
+  await dom.click({action:'goal-option',goalPicker:'event-goal-select',goalId:goalA.id});
   await dom.click({action:'event-chat'});
   assert.doesNotMatch(dom.app.innerHTML,/目标 B 的原话/,'旧目标不显示别人的原话');
   assert.match(dom.app.innerHTML,/Agent 正在回复…/,'旧目标仍显示自己的等待行');
