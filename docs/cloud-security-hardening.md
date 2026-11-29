@@ -173,6 +173,8 @@ RUN npm ci --prefix deploy/agent-dsh --omit=dev --ignore-scripts --no-fund --no-
 
 ### 3.5 M5 `cloud-source-guard`：云端形态拒收 OKX 明细
 
+以下为当时的加固决策。2026-11-29 私用云端改为按现有配对和目标授权接收合法明细，当前行为见 [云端 OKX 明细](device-data-sources.md)。
+
 改动在 `host/device-source-gateway.mjs`。`createDeviceSourceGateway`（`host/device-source-gateway.mjs:27`）在创建时判定多用户形态：父状态目录（`resolve(dir,'..')`）存在 `users.json` 即 cloud（与 `host/agent-host.mjs:34` 的形态判定同源；测试直构时无 users.json → Mac 语义原样）。cloud 形态下：
 
 - `publish` 输入含 `history` 键（`host/device-source-gateway.mjs:92` 的 `validOkxHistory` 放行处）→ 一律 `invalid_request`（400）——iPhone 原生采集的 ≤2MB 成交/账单明细不再可能落 `device-sources/<hash>.json`，云端只收三字段摘要（tradingEquityUsd/assetCount/positionCount），与部署设计 §3.3 的隐私口径一致（该行文档同步修订，M6）。

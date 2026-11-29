@@ -29,7 +29,7 @@ import {failLimitFromEnv, stateDir} from '../host/pairing.mjs';
 //   D1 原条目未被改写（不含云端内容）。
 // - 安全加固同步（docs/cloud-security-hardening.md，M6 docs-sync）：部署设计 §3.1/§3.2/§6.2/
 //   §3.3/§6.4 与 deploy/README.md 的按来源失败窗口、应用内限流数值、不拷贝上云清单、
-//   trading_history 云端拒收、密钥安全写入、DNS 只配 A 记录与 OKX 明细采集指引；
+//   云端 OKX 明细授权、密钥安全写入、DNS 只配 A 记录与 OKX 明细采集指引；
 // 断言全部用子串/行为核对（includes 与实现函数），不用长正则字面量：文档断言以逐字口径为准。
 // 不在本测试断言、需要真实 Docker/真机的部分：compose up 后横幅实读（test/deploy-orchestration.test.mjs
 // 与 Runbook §6.4 第 5 步手动执行覆盖）、真机端到端（验收 #7）。
@@ -203,7 +203,7 @@ test('设计文档 §4-M7 施工记录：SD-6 确认与遗留点已记录',()=>{
 
 // 安全加固（docs/cloud-security-hardening.md v2，M6 docs-sync）对部署设计与 deploy/README.md
 // 的口径修订（G-1/G-3/G-4/G-9/G-12/G-19/G-21）：逐字断言新口径、并负断言被替换的旧措辞。
-test('部署设计安全加固口径：限流在应用内、按来源失败窗口、不拷贝清单与 trading_history 拒收',()=>{
+test('部署设计安全加固口径：限流在应用内、按来源失败窗口、不拷贝清单与云端 OKX 明细授权',()=>{
   // §3.1：不做反代，但限流落在 host/runner 应用内（SD-H1 修订）。
   assert.ok(design.includes('限流在 host/runner 应用内实现（连接上限、超时、`/pair` 按来源失败窗口与运行链路限流，见 `docs/cloud-security-hardening.md`）'),'§3.1 限流应用内口径缺失');
   assert.ok(!design.includes('单一服务也不需要虚拟主机/限流'),'§3.1 旧「不需要限流」措辞残留');
@@ -222,8 +222,8 @@ test('部署设计安全加固口径：限流在应用内、按来源失败窗�
   }
   assert.ok(migration.includes('**不拷贝上云**'),'§6.2 「拷贝不移动」未改为「不拷贝上云」');
   assert.ok(!migration.includes('**拷贝不移动**'),'§6.2 旧「拷贝不移动」措辞残留');
-  // §3.3 OKX 行：多用户形态 gateway 拒收 trading_history 明细（G-19 文档半）。
-  assert.ok(design.includes('多用户形态 gateway 拒收 `trading_history` 成交/账单明细'),'§3.3 trading_history 云端拒收口径缺失');
+  // §3.3 OKX 明细通过配对和目标范围准入。
+  assert.ok(design.includes('云端 Host 按配对、用户和目标授权接收摘要及规范化成交、账单明细'),'§3.3 云端 OKX 明细授权口径缺失');
 });
 
 test('Runbook 安全加固步骤：密钥安全写入、DNS 只配 A 记录与 OKX 明细采集指引',()=>{
@@ -237,8 +237,9 @@ test('Runbook 安全加固步骤：密钥安全写入、DNS 只配 A 记录与 O
   assert.ok(runbook.includes('不配 AAAA'),'§6.4 第 6 步缺「不配 AAAA」口径');
   assert.ok(runbook.includes('源 IP 退化为网关地址'),'§6.4 第 6 步缺 IPv6 源 IP 退化理由');
   // §6.4 第 9 步：OKX 明细采集用户指引（G-19 连带影响）。
-  assert.ok(runbook.includes('保持「仅账户摘要」'),'Runbook 缺 OKX 仅账户摘要指引');
-  assert.ok(runbook.includes('发布会持续失败、连接无法就绪'),'Runbook 缺开启明细的后果说明');
+  assert.ok(runbook.includes('iPhone 只读采集账户摘要和有界成交、账单明细'),'Runbook 缺手机只读采集范围');
+  assert.ok(runbook.includes('云端按配对和目标授权接收并生成复盘报告'),'Runbook 缺云端明细授权范围');
+  assert.ok(runbook.includes('云端更新后在原目标重新连接'),'Runbook 缺旧连接恢复指引');
 });
 
 test('deploy/README.md 凭证红线段安全写入形态与 agent-dsh 锁文件再生成说明（G-21）',()=>{
