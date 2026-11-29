@@ -157,6 +157,23 @@ test('completed Agent research is accessible from follow-up and absent from pend
 });
 
 
+test('a bedtime card waits for data and has no manual completion in list or detail',async()=>{
+  const taskId='bedtime';
+  const {dom}=await fixture({extraTasks:[{
+    id:taskId,goalId:'goal_detail',status:'open',content:'23:00 前入睡',revision:1,
+    occurrence:{id:'current_night',taskId,revision:1,timezone:'Asia/Shanghai',result:'pending',
+      sleep:{before:'23:00',endAt:'2099-01-02T10:00:00Z'},
+      arrangement:{title:'23:00 前入睡',detail:'根据当夜睡眠摘要判定。',prepare_at:'2020-01-01T10:00:00Z',
+        action_at:'2020-01-01T10:00:00Z',scheduled_at:'2020-01-01T15:00:00Z'}},
+  }]});
+  const row=dom.app.innerHTML.split('id="event-task-current_night"')[1].split('</article>')[0];
+  assert.match(row,/待自动更新/);
+  assert.doesNotMatch(row,/event-task-complete|event-occurrence-action/);
+  await dom.click({action:'event-task-detail',taskId,occurrenceId:'current_night'});
+  assert.match(dom.app.innerHTML,/根据当夜睡眠摘要判定/);
+  assert.doesNotMatch(dom.app.innerHTML,/event-task-complete|event-occurrence-action/);
+});
+
 test('dynamic task headings summarize the action and keep the complete requirements in detail',async()=>{
   const booking='预约周二瑜伽，开放预约时选晚间场次，若已约满则加入候补。';
   const steps='根据当天 Apple 健康同步的累计步数判断今天是否达标，并在数据齐全后更新结果';
