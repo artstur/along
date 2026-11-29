@@ -274,6 +274,45 @@ function taskKey(task) {
 export function scheduledTasks(tasks) {
   return tasks.flatMap(task=>[task,...(task.additionalOccurrences??[]).map(occurrence=>({...task,occurrence}))]);
 }
+export function waitingTaskPrerequisites(task,goalTasks) {
+  const trigger=task.trigger;
+  if (task.status!=='open'||!['pending','scheduled','waiting'].includes(trigger?.state)) return [];
+  const prerequisites=trigger.conditions.filter(condition=>condition.kind==='task_completed').map(condition=>condition.task_id);
+  // An event reminder can return to waiting after dispatch. The activation time and
+  // default condition label distinguish that state from a new wait reported by the server.
+  if (trigger.kind==='event'&&task.scheduledAt&&trigger.label.split('，').includes('前置任务完成后执行')) return [];
+  // A timed trigger can be scheduled both before evaluation and after the reminder fires.
+  if (trigger.state==='scheduled'&&prerequisites.every(id=>{
+    const prerequisite=goalTasks.find(item=>item.id===id);
+    return prerequisite?.status==='done'&&prerequisite.completedFeedbackEventId;
+  })) return [];
+  return prerequisites;
+}
+export function sortPendingTasks(tasks,goalTasks) {
+  const sortTime=task=>{
+    const at=Date.parse(task.occurrence?.arrangement.scheduled_at??task.scheduledAt);
+    return Number.isFinite(at)?at:Number.MAX_SAFE_INTEGER;
+  };
+  const sorted=[];
+  let waiting=[];
+  for (const task of [...tasks].sort((a,b)=>sortTime(a)-sortTime(b))) {
+    const prerequisites=waitingTaskPrerequisites(task,goalTasks);
+    if (prerequisites.length) waiting.push({task,prerequisites});
+    else sorted.push(task);
+  }
+  while (waiting.length) {
+    const remainingIds=new Set(waiting.map(({task})=>task.id));
+    const next=[];
+    for (const entry of waiting) {
+      if (entry.prerequisites.some(id=>remainingIds.has(id))) next.push(entry);
+      else sorted.push(entry.task);
+    }
+    // An inconsistent snapshot must still show all cards.
+    if (next.length===waiting.length) return sorted.concat(next.map(({task})=>task));
+    waiting=next;
+  }
+  return sorted;
+}
 // One task of a goal, cleaned by the same rules the goal snapshot uses.
 function cleanGoalTask(task,goalId,seen) {
   if (!record(task)||!id(task.id)||(seen!==undefined&&seen.has(task.id))||task.goalId!==goalId||!text(task.content,120)||!version(task.currentRevision)||
@@ -293,6 +332,7 @@ function cleanGoalTask(task,goalId,seen) {
     });
   }
   return {id:task.id,goalId:goalId,content:task.content,status:task.status,revision:task.currentRevision,
+    ...(id(task.completedFeedbackEventId)?{completedFeedbackEventId:task.completedFeedbackEventId}:{}),
     ...(failure?{lastFailure:{reason:failure.reason,at:failure.at}}:{}),...(additionalOccurrences?{additionalOccurrences}:{}),...cleanOccurrence(task),...cleanTaskReminder(task),...cleanTaskExecution(task.execution),...cleanTaskTrigger(task.trigger)};
 }
 // One page of a goal's tasks (history): same task rules, same goal identity as the snapshot.
@@ -791,6 +831,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const goalId=state.activeGoalId, task=taskById(goalId,taskId,occurrenceId), o=task?.occurrence;
     if (!o||o.id!==occurrenceId||o.revision!==revision||task.status!=='open'||task.trigger?.actor!=='user'||
         !occurrenceActions(o,taskNow()).includes(action)) throw Error('本次安排已更新，请重新选择');
+    if (waitingTaskPrerequisites(task,state.goals[goalId].tasks).length) throw Error('等待前置任务完成');
     if (pendingOccurrence(o)) throw Error('本次操作正在提交');
     const kind='task.'+action;
     const receipt=await queueEvent(config,{event_type:'along.message',kind,goal_id:goalId,task_id:taskId,
@@ -809,6 +850,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const goalId=state.activeGoalId, goal=goalId?state.goals[goalId]:undefined;
     const task=goal?.tasks.find(item=>item.id===taskId);
     if (!goal||!task||task.occurrence||task.status!=='open'||task.trigger?.actor==='agent') throw Error('该任务当前不可完成');
+    if (waitingTaskPrerequisites(task,goal.tasks).length) throw Error('等待前置任务完成');
     if (pendingTaskCompletions().has(taskId)) throw Error('完成反馈已提交');
     const completedAt=new Date().toISOString();
     const assembled=assembleEnvelope({event_type:'along.message',kind:'task.completed',occurred_at:completedAt,
