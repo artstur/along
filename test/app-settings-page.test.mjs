@@ -63,8 +63,41 @@ test('the settings page is reachable from the app and shows the three functions 
   assert.match(dom.app.innerHTML,/昵称/,'设置页要有昵称');
   assert.match(dom.app.innerHTML,/数据源/,'设置页要有数据源');
   assert.match(dom.app.innerHTML,/Along 服务/,'设置页要有服务端配对');
-  assert.match(dom.app.innerHTML,/u_12345678/,'设置页要显示当前身份');
+  assert.doesNotMatch(dom.app.innerHTML,/当前身份|settings-note/,'已配对时昵称下不显示 UID 或额外身份说明');
+  assert.doesNotMatch(dom.app.innerHTML,/topbar-caption/,'页头不重复显示设置小字');
+  assert.match(dom.app.innerHTML,/settings-header/,'返回与标题使用紧凑页头');
   assert.doesNotMatch(dom.app.innerHTML,/data-action="workspace-reset"/);
+});
+
+test('pairing is collapsed for a paired user and immediately available for an unpaired user',async()=>{
+  const paired=await app({paired:true});
+  await paired.click({action:'open-settings'});
+  assert.match(paired.app.innerHTML,/data-settings-pair/);
+  assert.doesNotMatch(paired.app.innerHTML,/data-settings-pair open/,'已配对默认收起重新配对');
+  const unpaired=await app();
+  await unpaired.click({action:'open-settings'});
+  assert.match(unpaired.app.innerHTML,/data-settings-pair open/,'未配对直接展开配对表单');
+  assert.match(unpaired.app.innerHTML,/昵称先保存在本机/,'未配对仍说明昵称的本机归属');
+});
+
+test('an expanded pairing panel keeps its open state and unsent code across a redraw',async()=>{
+  const dom=await app({paired:true});
+  await dom.click({action:'open-settings'});
+  const originalQuery=dom.app.querySelector.bind(dom.app);
+  const field={name:'code',value:'123456',form:{id:'pair-form'}};
+  const panel={open:true,querySelectorAll:()=>[field]};
+  const nextInput={value:'',focus(){}};
+  const nextPanel={open:false,querySelector:selector=>selector.includes('[name="code"]')?nextInput:null};
+  dom.app.querySelector=selector=>{
+    if(selector==='[data-settings-pair][open]'||selector==='[data-agent-connection][open]')return panel;
+    if(selector==='[data-agent-connection]')return nextPanel;
+    return originalQuery(selector);
+  };
+  await dom.click({action:'settings-retry-connection'});
+  await settle();
+  assert.match(dom.app.innerHTML,/data-settings-pair open/,'重画后仍保留展开状态');
+  assert.equal(nextPanel.open,true,'重画不能关掉用户正在填写的面板');
+  assert.equal(nextInput.value,'123456','重画不能清空未提交的一次性连接码');
 });
 
 test('workspace reset confirms once, reuses a lost receipt, and opens an empty workspace',async()=>{

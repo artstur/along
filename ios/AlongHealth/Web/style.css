@@ -208,15 +208,60 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 
 /* 顶部栏的个人入口：显示昵称（没有就显示身份标识或「设置」），点进去是设置页。 */
 .topbar-side { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.topbar-profile { flex: none; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 12px; border: 1px solid #e5e5e4; border-radius: 999px; background: #fff; color: #444; font-size: var(--text-caption); }
+.topbar-profile { flex: none; min-height: 44px; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 12px; border: 1px solid #e5e5e4; border-radius: 999px; background: #fff; color: #444; font-size: var(--text-caption); }
 
-/* 设置页：昵称、数据源、Along 服务三段，各自一件主要任务。 */
-.settings-content h1 { margin: 6px 0 4px; font-size: 26px; letter-spacing: -.6px; }
-.settings-section { margin-top: 30px; }
-.settings-form { display: flex; gap: 10px; margin-top: 4px; }
-.settings-form input { flex: 1; min-width: 0; padding: 12px; border: 1px solid #dededd; border-radius: 10px; background: #fff; color: #222; font: inherit; font-size: 16px; }
-.settings-note { margin-top: 10px; color: #8d8d8d; font-size: var(--text-caption); }
-.settings-section .agent-setup { margin-top: 12px; }
+/* 设置页：保留三段任务，压缩重复标题，把低频管理操作降为次级入口。 */
+.app-shell > .settings-content { padding-top: 16px; }
+.settings-header { display: flex; align-items: center; gap: 5px; min-height: 44px; }
+.settings-header h1 { margin: 0; font-size: 26px; line-height: 1.25; letter-spacing: -.6px; }
+.settings-header .back-button.icon-only { justify-content: center; margin: 0 0 0 -11px; }
+.settings-content .settings-section { margin-top: 21px; }
+.settings-content .section-heading { margin-bottom: 11px; }
+.settings-form { display: flex; gap: 10px; margin-top: 0; }
+.settings-form input { flex: 1; min-width: 0; min-height: 44px; padding: 10px 13px; border: 1px solid #dededd; border-radius: 11px; background: #fff; color: #222; font: inherit; font-size: 16px; }
+.settings-form .button { min-height: 44px; }
+.settings-note { margin-top: 7px; color: #666; font-size: var(--text-caption); line-height: 1.5; }
+.settings-content .source-tag { background: #f2f2f1; color: #666; }
+.settings-content .source-tag.real { background: #e7f4ec; color: #397454; }
+.settings-content .source-tag.pending, .settings-content .source-tag.demo { background: #fff3d9; color: #8b6727; }
+.settings-content .source-tag.error { background: #fae9e6; color: #9d4e43; }
+.settings-content .settings-source-card { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; grid-template-areas: "icon heading action" "icon detail detail"; column-gap: 10px; row-gap: 2px; padding: 12px 14px; border-color: #e6e6e5; border-radius: 16px; }
+.settings-content .settings-source-card + .settings-source-card { margin-top: 10px; }
+.settings-content .settings-source-card .connection-symbol { grid-area: icon; align-self: start; margin-top: 3px; }
+.settings-content .settings-source-card .connection-copy { display: contents; }
+.settings-content .settings-source-card .connection-name { grid-area: heading; align-self: center; flex-wrap: nowrap; min-height: 44px; }
+.settings-content .settings-source-card .connection-name strong { white-space: nowrap; }
+.settings-content .settings-source-card .connection-copy p { grid-area: detail; min-width: 0; margin-top: 0; color: #666; line-height: 1.55; overflow-wrap: anywhere; }
+.settings-content .settings-source-card .connection-agent-action { grid-area: action; align-self: center; }
+.settings-content .settings-manage-action { min-width: 54px; min-height: 44px; margin-right: -8px; padding: 0 8px; border: 0; background: transparent; color: #555; font-size: 14px; font-weight: 520; }
+.settings-content .settings-manage-action:active { background: #f4f4f3; }
+.settings-action-chevron { margin-left: 3px; color: #888; font-size: 17px; }
+.settings-service-card { padding: 12px 14px; border: 1px solid #e6e6e5; border-radius: 16px; background: #fff; }
+.settings-service-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.settings-service-status { display: flex; align-items: center; gap: 8px; color: #666; font-size: var(--text-body); }
+.settings-service-status i { width: 8px; height: 8px; flex: none; border-radius: 50%; background: #b9b9b9; }
+.settings-service-status.real { color: #397454; }
+.settings-service-status.real i { background: #77c69a; box-shadow: 0 0 0 4px #77c69a20; }
+.settings-service-status.pending { color: #8b6727; }
+.settings-service-status.pending i { background: #e2a13e; box-shadow: 0 0 0 4px #e2a13e1c; }
+.settings-service-status.error { color: #9d4e43; }
+.settings-service-status.error i { background: #d77b6d; box-shadow: 0 0 0 4px #d77b6d20; }
+.settings-service-card > p { margin-top: 2px; color: #666; font-size: var(--text-caption); line-height: 1.55; overflow-wrap: anywhere; }
+.settings-note, .settings-content .settings-source-card .connection-copy p, .settings-service-card > p { text-wrap: pretty; }
+.settings-content .settings-retry-action { min-width: 84px; min-height: 44px; padding: 10px 13px; border-color: #d8d8d7; background: #fff; color: #444; font-size: 14px; font-weight: 560; }
+.settings-content .settings-pair { margin-top: 3px; padding: 0 2px; border: 0; background: transparent; }
+.settings-pair summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; color: #666; font-size: 14px; list-style: none; cursor: pointer; }
+.settings-pair summary::-webkit-details-marker { display: none; }
+.settings-pair summary::after { content: '›'; color: #999; font-size: 19px; }
+.settings-pair[open] summary::after { transform: rotate(90deg); }
+.settings-content .settings-pair[open] { margin-top: 12px; padding: 12px 14px 14px; border: 1px solid #e3e3e2; border-radius: 16px; background: #fff; }
+.settings-pair[open] summary { margin-bottom: 8px; }
+.settings-content .settings-pair form { margin-top: 8px; }
+.settings-pair input, .settings-pair .button { min-height: 44px; }
+.settings-pair .button { width: 100%; }
+.settings-content .settings-reset-section { margin-top: 18px; }
+.settings-content .settings-reset-button { width: 100%; min-height: 46px; padding: 10px 16px; border-radius: 12px; color: #555; font-size: 14px; font-weight: 560; }
+.settings-content .settings-reset-button:active { background: #f0f0ef; }
 
 .button { border: 1px solid #222; border-radius: 10px; padding: 10px 15px; background: #222; color: #fff; font-size: var(--text-body); font-weight: 580; }
 .button.secondary { border-color: #dedede; background: #fff; color: #333; }
