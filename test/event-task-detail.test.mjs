@@ -36,15 +36,42 @@ test('the three home modules keep sources last and put plans only inside the bou
   assert.ok(html.indexOf('周末安排')<html.indexOf('动态任务'));
   assert.ok(html.indexOf('动态任务')<html.indexOf('连接数据源'));
   assert.doesNotMatch(html,/recommendation-card|依据来源|已记录 2 次执行/);
-  assert.match(html,/执行时间/);assert.match(html,/定时任务/);assert.match(html,/class="task-detail-link" data-action="event-task-detail" data-task-id="research_task"/);
+  assert.match(html,/执行时间/);
+  assert.doesNotMatch(html,/task-schedule-tag/);
+  assert.match(html,/class="task-detail-link" data-action="event-task-detail" data-task-id="research_task"/);
   await dom.click({action:'event-task-detail',taskId:'research_task'});
   assert.match(dom.app.innerHTML,/class="content event-task-detail"/);
   assert.match(dom.app.innerHTML,/已记录 2 次执行/);assert.match(dom.app.innerHTML,/已整理路线方案/);
   assert.match(dom.app.innerHTML,/周末徒步方案/);assert.match(dom.app.innerHTML,/依据来源/);
+  assert.match(dom.app.innerHTML,/Agent 安排[^<]*每周五/);
+  assert.doesNotMatch(dom.app.innerHTML,/task-schedule-tag/);
   assert.doesNotMatch(dom.app.innerHTML,/不属于这项任务的方案|连接数据源|agent-composer/);
   await dom.click({action:'event-task-back'});
   assert.match(dom.app.innerHTML,/动态任务/);assert.doesNotMatch(dom.app.innerHTML,/recommendation-card/);
   assert.equal(calls.some(r=>r.path==='/events'),false,'read-only details never send a user event');
+});
+test('user reminders keep their clock and completion action while scheduled Agent details keep the tag',async()=>{
+  const schedule={goalId:'goal_detail',status:'open',revision:1,scheduledAt:'2099-01-02T11:00:00Z',
+    reminderPlan:{state:'scheduled',source:'user',repeat:'weekly',weekday:5,timezone:'Asia/Shanghai',explanation:'周五晚提醒'}};
+  const trigger={version:1,kind:'time',state:'scheduled',label:'按计划时间执行',conditions:[]};
+  const {dom}=await fixture({extraTasks:[
+    {...schedule,id:'user_reminder',content:'预约周末活动',trigger:{...trigger,actor:'user',capability:'reminder',notifyBefore:true}},
+    {...schedule,id:'agent_scheduled',content:'核查周末活动地点',trigger:{...trigger,actor:'agent',capability:'research',notifyBefore:false}}
+  ]});
+  const row=dom.app.innerHTML.split('id="event-task-user_reminder"')[1].split('</article>')[0];
+  assert.match(row,/执行时间 · [^<]*19:00/);
+  assert.match(row,/data-action="event-task-complete"[^>]*>完成<\/button>/);
+  await dom.click({action:'event-task-detail',taskId:'user_reminder'});
+  assert.match(dom.app.innerHTML,/你指定的提醒[^<]*每周五/);
+  assert.doesNotMatch(dom.app.innerHTML,/task-schedule-tag/);
+  assert.doesNotMatch(row,/task-schedule-tag/);
+  await dom.click({action:'event-task-back'});
+  await dom.click({action:'event-automatic-tasks'});
+  assert.match(dom.app.innerHTML,/下次执行 · [^<]*19:00/);
+  assert.doesNotMatch(dom.app.innerHTML,/event-task-complete/);
+  await dom.click({action:'event-task-detail',taskId:'agent_scheduled'});
+  assert.match(dom.app.innerHTML,/class="task-schedule-tag">定时任务<\/span>/);
+  assert.match(dom.app.innerHTML,/执行安排[^<]*每周五/);
 });
 test('untimed life tasks are not scheduled tasks and no execution evidence is not completion',async()=>{
   const {dom}=await fixture({records:false});
