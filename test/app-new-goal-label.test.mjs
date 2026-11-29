@@ -24,7 +24,7 @@ function existingGoalStorage() {
   return {'along.agent.v1':JSON.stringify(config),'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)};
 }
 
-// 目标下拉框里那个空值选项就是「新建目标」的入口：它把用户带进新目标的对话流程，
+// 自定义目标菜单里的空值选项就是「新建目标」入口：它把用户带进新目标的对话流程，
 // 所以文案必须说「新目标」，不能还说「新对话」——那会把人引向一条没有目标的普通对话。
 test('the empty goal option in the goal picker is labelled 新目标, not 新对话',async()=>{
   const dom=installDomStub({storage:existingGoalStorage()});
@@ -33,8 +33,9 @@ test('the empty goal option in the goal picker is labelled 新目标, not 新对
   await import(`../web/app.mjs?new-goal-label=${Date.now()}`);
   await settle();
   const html=dom.app.innerHTML;
-  assert.match(html,/<option value=""[^>]*>新目标<\/option>/,'目标下拉框的空值项必须显示「新目标」');
-  assert.doesNotMatch(html,/新对话/,'这一处不该再出现「新对话」');
+  assert.match(html,/aria-haspopup="menu" aria-expanded="false"/);
+  assert.match(html,/data-goal-id="" role="menuitemradio" aria-checked="false" tabindex="-1"><span>新目标<\/span>/,'目标菜单的空值项必须显示「新目标」');
+  assert.doesNotMatch(html,/<select|<option|新对话/,'使用自定义菜单，且这一处不该再出现「新对话」');
   await dom.click({action:'event-chat'});
   assert.match(dom.app.innerHTML,/<div class="agent-title"><h1>已有目标<\/h1><\/div>/);
   assert.doesNotMatch(dom.app.innerHTML,/new-goal-shell|new-goal-empty/,'已有目标聊天不采用新建目标空态');
@@ -46,10 +47,10 @@ test('picking the empty goal option starts the new-goal conversation with its em
   installEventBridge();
   await import(`../web/app.mjs?new-goal-flow=${Date.now()}`);
   await settle();
-  await dom.click({action:'new-goal'});
+  await dom.click({action:'goal-option',goalPicker:'event-goal-select',goalId:''});
   await settle();
   const html=dom.app.innerHTML;
-  assert.match(html,/agent-composer/,'点「新建」后仍要进入新建对话流程');
+  assert.match(html,/agent-composer/,'点菜单里的「新目标」后仍要进入新建对话流程');
   assert.match(html,/data-action="agent-back"/,'新建对话仍要有返回入口');
   assert.match(html,/app-shell agent-shell new-goal-shell/);
   assert.match(html,/<div class="new-goal-empty"><h1>说说你想做什么<\/h1><p>说说你的想法，Along 会和你一起理清下一步。<\/p><\/div>/);
