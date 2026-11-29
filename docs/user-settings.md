@@ -57,7 +57,7 @@ Along iPhone App 缺一个统一入口：用户要设置昵称、查看并管理
 
 ### 2.1 工单使用当前昵称
 
-升级后，App 在既有配对连接就绪时同步昵称。Host 从配对凭据获取身份并转发给 Along Agent。Along Agent 将昵称写入 `along.sqlite` 的 `user.name`。App 离线时仍可保存和清空，下次连接重试。App 里已有的昵称只会补进尚未设置昵称的账号。保存时带上 App 上次确认的昵称版本，服务端仅在版本匹配时更新。版本不匹配时，App 接收服务端当前值并提示重新保存。主动清空会留下空值，旧设备的本机昵称不能自动补回。
+配对连接就绪后，App 向 Host 的 `POST /profile` 发送 `{}` 读取昵称和版本，发送 `{nickname, revision}` 保存或清空昵称。Host 用配对身份转发请求。Along Agent 将昵称写入 `along.sqlite` 的 `user.name`。App 离线时仍可保存和清空，下次连接重试。App 里已有的昵称只会补进尚未设置昵称的账号。保存时带上 App 上次确认的昵称版本，服务端仅在版本匹配时更新。版本不匹配时，App 接收服务端当前值并提示重新保存。主动清空会留下空值，旧设备的本机昵称不能自动补回。
 
 Along 工单读取列表和详情时按工单用户 ID 查询当前昵称。已有工单随改名更新，筛选仍按用户 ID。未设置昵称的工单沿用历史显示名，主动清空后显示用户 ID。
 
@@ -207,7 +207,7 @@ HTTP 状态码由原生桥透传到网页层（`AgentBridgeError.httpStatus` →
 
 接口沿用事件协议 1，通过 `workspaceReset: 1` 声明支持。客户端通过 `POST /workspace/reset` 提交 `request_id` 和 `workspace_version`，`/sync` 返回当前版本和起点，工作区消息由客户端携带版本。原生健康汇总及授权记录沿用现有协议。
 
-发布时 Along Host 与 Along Agent 必须都支持重置，App 内置页面为 120，iPhone 为 Build 101。首次执行重置后，部署回退也须保留工作区版本校验。已配对的旧版 App 下次检查连接时会提示升级。
+重置需 Along Host 和 Along Agent 同时支持。App 首次提供重置入口的是 Web v120 / iPhone Build 101。历史工单清理还需包含 [Along Agent PR #52](https://github.com/artstur/along-superagent/pull/52) 的服务端版本。首次执行重置后，部署回退也须保留工作区版本校验。已配对的旧版 App 下次检查连接时会提示升级。
 
 ### 8.3 实现方案
 

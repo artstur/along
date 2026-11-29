@@ -19,7 +19,7 @@
 <p align="center">
   <a href="#快速开始">快速开始</a> ·
   <a href="#它是怎么工作的">工作原理</a> ·
-  <a href="#连接-agent">连接 Agent</a> ·
+  <a href="#和-iphone-配对">和 iPhone 配对</a> ·
   <a href="ios/README.md">iPhone App</a> ·
   <a href="#开发与发布">开发与发布</a>
 </p>
@@ -38,13 +38,13 @@ Along 把一个目标拆成三样东西，并让它们保持联动：
 | **动态任务** | 根据进度算出来的下一步 | 「本周只差 35 分钟，找一个活动时段」 |
 | **连接数据源** | 页面底部与目标有关的真实数据 | Apple Health 的本周健身记录 |
 
-任务卡展示执行时间、定时任务标记和查看详情。推荐方案归入对应任务详情，详情显示可核实的执行次数与记录；提醒排队不等于实际动作完成。实现与验收见 [动态任务详情](docs/task-detail-layout.md)。
+目标卡展示简介，有经过核实且仍有效的重要进展时，再显示最新一条。任务按「待完成」「已完成」「跟进中」查看。打开对应任务的详情，可以读推荐方案和有证据的执行记录。[动态任务](docs/dynamic-task-design.md) · [任务详情](docs/task-detail-layout.md)
 
 新架构中，来源变化先更新事实，足以影响安排时才交给 Agent 判断；目标与任务经程序校验后自动生效，你通过聊天纠正。普通变化只在目标里展示，需要你回答、近期安排有实质变化或执行受阻时才通知。
 
 ## 新架构与实现状态
 
-阶段 C 已接入健康事件自动跟进：在目标页授权所选 Apple Health 摘要后，iPhone 在前台及系统允许的后台机会自动补传；服务端按目标筛选变化并建立评估工单，经校验调整任务。无须再发聊天，也无采用步骤。原始样本仍留在手机。设计与验收见 [阶段 C](docs/stage-c-tech-design.md)。
+阶段 C 已接入健康事件自动跟进：在目标页授权所选 Apple Health 摘要后，iPhone 在前台及系统允许的后台机会自动补传；服务端按目标筛选变化，Router 判断需要采取具体行动时才派工，任务调整经校验后生效。无须再发聊天，也无采用步骤。原始样本仍留在手机。设计与验收见 [阶段 C](docs/stage-c-tech-design.md)。
 
 Along Host 负责配对与协议代理，Along Agent（基于 DSH Super Agent）保存业务状态并执行编排；iPhone 提供聊天、授权摘要、离线缓存和待同步队列。新事件链路可在 Mac 本机或云端栈运行。两种形态及验收入口见[架构与开发入口](docs/agent-architecture.md)。
 
@@ -99,14 +99,14 @@ flowchart LR
 
 ### 本地运行
 
-真机连接新架构，在仓库根目录执行：
+在 Mac 上开发事件协议时，将两个仓库相邻检出。在 Along 根目录运行：
 
 ```sh
 npm install
 npm run activate
 ```
 
-它会构建相邻的 `../along-superagent` 和 App 内置页面，首次创建独立的 `along-phone` DSH profile，初始化新链路并启动 DSH 与 Along Host。优先复用桌面 DSH 的模型设置；缺少模型配置或 API Key 时在终端询问，Key 隐藏输入并仅保存在 Mac 的 0600 凭证文件中，后续免输。Ctrl+C 关闭本次服务。数据在 `~/.along/phone-test/`，重跑沿用原数据。iPhone 当前版本通过下文的云端入口配对。首次需要本机已有 DSH、Node/npm 与 pnpm，且 Along 已运行 `npm install`。详情见[一条命令激活](docs/stage-b-tech-design.md#一条命令激活本机服务2026-11-16)。
+它会构建相邻的 `../along-superagent` 和 App 内置页面，首次创建独立的 `along-phone` DSH profile，初始化新链路并启动 DSH 与 Along Host。优先复用桌面 DSH 的模型设置；缺少模型配置或 API Key 时在终端询问，Key 隐藏输入并仅保存在 Mac 的 0600 凭证文件中，后续免输。Ctrl+C 关闭本次服务。数据在 `~/.along/phone-test/`，重跑沿用原数据。本机需安装 DSH、Node/npm 和 pnpm。详情见[一条命令激活](docs/stage-b-tech-design.md#一条命令激活本机服务2026-11-16)。
 
 ```sh
 npm install        # 会安装项目自带的 Node 22.23.4
@@ -123,7 +123,7 @@ iPhone App 的签名、安装与 HealthKit 读取口径见 [ios/README.md](ios/R
 
 ## 配置
 
-所有变量都有默认值，一般无需设置。服务端状态目录：直接 `npm run agent-host` 在 `~/.along/agent-host/`，`npm run activate` 在 `~/.along/phone-test/`，云端部署在挂载卷 `/opt/along/data/host`（云端部署变量见 `deploy/env.example` 与 [云端部署与多用户](docs/cloud-deploy-multi-user.md)）。
+本地网页可直接使用默认配置。Host 接入 Along Agent 需要桥接凭证。服务端状态目录：直接 `npm run agent-host` 在 `~/.along/agent-host/`，`npm run activate` 在 `~/.along/phone-test/`，云端部署在挂载卷 `/opt/along/data/host`（云端部署变量见 `deploy/env.example` 与 [云端部署与多用户](docs/cloud-deploy-multi-user.md)）。
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
@@ -184,11 +184,12 @@ npm run build   # 产出 dist/（GitHub Pages）与 ios/AlongHealth/Web/（App �
 
 新增前端文件或更新资源版本时，按[项目约定](AGENTS.md)第 2 节同步构建白名单、离线缓存与 iOS 壳。第 3 节列出 CI 检查的范围。
 
-**推送 `main` 不会自动部署：**
+各端发布方式如下。
 
 - GitHub Pages：手动触发工作流（GitHub Actions → Deploy GitHub Pages → Run workflow，或 `gh workflow run pages.yml --ref main`），依次执行 `npm ci`、`npm run check`、`npm run build` 并发布 `dist/`。
   工作流固定使用 `macos-15-intel`，在 ARM macOS 队列容量不足时保留真实 Swift/Keychain 回归。执行机排队或分配失败不代表页面已部署；以 Pages 成功回执与线上资源比对为验收依据。
-- iPhone：先 `npm run build`，再在 Xcode 里重新构建并安装。
+- iPhone：配置好设备和签名后，运行 `./tools/install-ios.sh` 构建、安装并核对 Build 号。[真机安装](ios/README.md#一键安装到真机)
+- Linux 云端：Multica 每小时触发部署器检查两个仓库的主干。查当前运行版本用部署机上的 `/usr/local/libexec/along/auto-deploy.sh status`。[部署手册](deploy/README.md#日常操作)
 
 ## 新协议任务通知与到期复查
 
@@ -223,7 +224,7 @@ Host 逐事件保存待发记录。APNs 拒收或短时失败后，已授权 iPh
 
 ### 目标聊天与后台编排
 
-“聊聊这个目标”只显示用户本人的直接对话和 Agent 的直接答复。提醒补齐、健康跟进、续排和开发执行留在后台；需要用户回答的必要问题仍按原目标交互。后台生成的推荐在目标已有推荐区展示，点通知回到方案，选择“聊聊这个方案”后可向 Agent 反馈。内部工作记录不会伪装成用户发言。
+“聊聊这个目标”只显示用户本人的直接对话和 Agent 的直接答复。提醒补齐、健康跟进、续排和开发执行留在后台；需要用户回答的必要问题仍按原目标交互。后台生成的推荐在对应任务详情展示，点通知打开该详情，选择“聊聊这个方案”后可向 Agent 反馈。内部工作记录不会伪装成用户发言。
 
 宿主按真实来源维护消息 audience；旧客户端升级后首次前台同步会分页补齐历史分类，保留目标、任务、原提醒与草稿。离线旧缓存不做猜测删除；已存内部记录在完成该同步后从 chat 移除。开发与验收只使用隔离身份，正式维护沿宿主内部 ChangeSet 或健康/到期通道执行，不经正式用户聊天代发消息。
 
