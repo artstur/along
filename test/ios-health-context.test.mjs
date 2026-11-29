@@ -96,7 +96,9 @@ test('native context sends bounded aggregate fields and preserves legacy missing
   assert.ok(sleep, 'sleep aggregate context must be present');
   assert.ok(workout, 'workout aggregate context must be present');
   assert.ok(Object.keys(sleep).every(key => ['windowDays', 'daysWithData', 'averageThroughAt', 'latestWindowOpen',
-    'averageMinutes', 'latestNightMinutes', 'previousNightMinutes', 'latestSleepStartAt', 'latestWakeAt'].includes(key)));
+    'averageMinutes', 'latestNightMinutes', 'previousNightMinutes', 'latestSleepStartAt', 'latestWakeAt',
+    'latestAsleepSegmentCount'].includes(key)));
+  assert.equal(sleep.latestAsleepSegmentCount, 1);
   assert.equal(workout.patterns.length, 40);
   assert.equal(workout.patterns[0].activity, 'yoga');
   for (const activity of ['strength_training', 'hiit', 'functional_strength_training', 'healthkit_activity_123']) {
