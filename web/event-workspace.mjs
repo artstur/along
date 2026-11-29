@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=120';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=120';
-import {validateGoalReply} from './goal-agent-core.mjs?v=120';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=120';
-import {safeRecommendation} from './recommendations.mjs?v=120';
-import {safeDataSources} from './data-sources.mjs?v=120';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=120';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=120';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=121';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=121';
+import {validateGoalReply} from './goal-agent-core.mjs?v=121';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=121';
+import {safeRecommendation} from './recommendations.mjs?v=121';
+import {safeDataSources} from './data-sources.mjs?v=121';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=121';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=121';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -233,7 +233,7 @@ function cleanOccurrence(task) {
   if (o===undefined) return {};
   const a=o?.arrangement;
   if (!record(o)||!id(o.id)||o.taskId!==task.id||!version(o.revision)||o.revision<1||
-      !['pending','completed','ignored','unconfirmed'].includes(o.result)||!record(a)||
+      (o.weekly!==undefined&&o.weekly!==true)||(o.rolloverAt!==undefined&&(!o.weekly||!absoluteTime(o.rolloverAt)))||!(o.weekly?['pending','completed','skipped','unconfirmed']:['pending','completed','ignored','unconfirmed']).includes(o.result)||!record(a)||
       !text(a.title,60)||!text(a.detail,1200)||!text(o.timezone,100)||
       ![a.prepare_at,a.action_at,a.scheduled_at].every(absoluteTime)||
       [a.action_until,a.confirm_until].some(at=>at!==undefined&&!absoluteTime(at))||
@@ -241,33 +241,56 @@ function cleanOccurrence(task) {
       Date.parse(a.action_until)<=Date.parse(a.action_at)||Date.parse(a.confirm_until)<=Date.parse(a.action_at)||
       Date.parse(a.action_until)>Date.parse(a.confirm_until)) throw Error('本次安排格式不正确');
   new Intl.DateTimeFormat('zh-CN',{timeZone:o.timezone});
-  return {occurrence:{id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
+  return {occurrence:{...(o.weekly?{weekly:true}:{}),...(o.rolloverAt?{rolloverAt:o.rolloverAt}:{}),id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
     arrangement:{title:a.title,detail:a.detail,prepare_at:a.prepare_at,action_at:a.action_at,scheduled_at:a.scheduled_at,
       action_until:a.action_until,confirm_until:a.confirm_until}}};
 }
 export function occurrenceActions(o,now=Date.now()) {
   if (o.result==='unconfirmed') return ['completed'];
   const a=o.arrangement;
-  if (o.result!=='pending'||Date.parse(a.prepare_at)>now||Date.parse(a.confirm_until)<=now) return [];
+  if (o.result!=='pending'||Date.parse(o.rolloverAt)<=now||Date.parse(a.prepare_at)>now||Date.parse(a.confirm_until)<=now) return [];
   if (Date.parse(a.action_at)<=now&&!(Date.parse(a.action_until)<=now)) return ['completed','ignored'];
   return ['ignored'];
 }
 export function historicalTask(task) {
-  return task.status==='done'||task.occurrence?.result==='ignored'||task.status==='open'&&task.occurrence?.result==='unconfirmed';
+  return task.status==='done'||['completed','ignored','skipped'].includes(task.occurrence?.result)||task.status==='open'&&task.occurrence?.result==='unconfirmed';
+}
+function taskKey(task) {
+  return task.occurrence ? JSON.stringify([task.id,task.occurrence.id]) : task.id;
+}
+export function scheduledTasks(tasks) {
+  return tasks.flatMap(task=>[task,...(task.additionalOccurrences??[]).map(occurrence=>({...task,occurrence}))]);
 }
 // One task of a goal, cleaned by the same rules the goal snapshot uses.
 function cleanGoalTask(task,goalId,seen) {
   if (!record(task)||!id(task.id)||(seen!==undefined&&seen.has(task.id))||task.goalId!==goalId||!text(task.content,120)||!version(task.currentRevision)||
       !['open','done','cancelled'].includes(task.status)) throw Error('任务同步格式不正确');
   seen?.add(task.id);
+  let additionalOccurrences;
+  if (task.additionalOccurrences!==undefined) {
+    if (!task.occurrence?.weekly||!Array.isArray(task.additionalOccurrences)) throw Error('周期安排格式不正确');
+    const ids=new Set([task.occurrence.id]);
+    additionalOccurrences=task.additionalOccurrences.map(item=>{
+      const {occurrence}=cleanOccurrence({id:task.id,occurrence:item});
+      if (!occurrence?.weekly||ids.has(occurrence.id)) throw Error('周期安排归属不正确');
+      ids.add(occurrence.id);
+      return occurrence;
+    });
+  }
   return {id:task.id,goalId:goalId,content:task.content,status:task.status,revision:task.currentRevision,
-    ...cleanOccurrence(task),...cleanTaskReminder(task),...cleanTaskExecution(task.execution),...cleanTaskTrigger(task.trigger)};
+    ...(additionalOccurrences?{additionalOccurrences}:{}),...cleanOccurrence(task),...cleanTaskReminder(task),...cleanTaskExecution(task.execution),...cleanTaskTrigger(task.trigger)};
 }
 // One page of a goal's tasks (history): same task rules, same goal identity as the snapshot.
 function safeTaskPage(items,goal) {
   if (!Array.isArray(items)||items.length>200) throw Error('历史任务同步格式不正确');
   const seen=new Set();
-  return items.map(item=>cleanGoalTask(item,goal.id,seen));
+  return items.map(item=>{
+    const task=cleanGoalTask(item,goal.id);
+    const key=taskKey(task);
+    if (seen.has(key)) throw Error('历史任务重复');
+    seen.add(key);
+    return task;
+  });
 }
 
 // Wire snapshots are validated before entering the cache; layouts are deterministic projections, not model HTML.
@@ -710,7 +733,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       occurrence_action_closed:'本次操作窗口已关闭',workspace_version_changed:'工作区已更新'})[failure.reason]??'本次操作未受理';
   }
   async function actOnOccurrence(taskId,occurrenceId,revision,action) {
-    const goalId=state.activeGoalId, task=taskById(goalId,taskId), o=task?.occurrence;
+    const goalId=state.activeGoalId, task=taskById(goalId,taskId,occurrenceId), o=task?.occurrence;
     if (!o||o.id!==occurrenceId||o.revision!==revision||task.status!=='open'||task.trigger?.actor!=='user'||
         !occurrenceActions(o).includes(action)) throw Error('本次安排已更新，请重新选择');
     if (pendingOccurrence(o)) throw Error('本次操作正在提交');
@@ -815,11 +838,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const pageTasks=safeTaskPage(tasksPage.items,goal);
     const cursor=typeof tasksPage.nextCursor==='string'&&tasksPage.nextCursor.length>0?tasksPage.nextCursor:undefined;
     // 已经看得见的（快照里的已完成任务 + 已翻过的页）不算新增：翻页要一直翻到出现新的历史任务为止。
-    const visible=new Set([...goal.tasks.filter(task=>useAutomatic?task.trigger?.actor==='agent':historicalTask(task)).map(task=>task.id),
-      ...current.tasks.map(task=>task.id)]);
-    const fresh=pageTasks.filter(task=>!visible.has(task.id));
-    const known=new Set(current.tasks.map(task=>task.id));
-    const tasks=[...current.tasks,...fresh.filter(task=>!known.has(task.id))];
+    const keyFor=useAutomatic?task=>task.id:taskKey;
+    const visible=new Set([...goal.tasks.filter(task=>useAutomatic?task.trigger?.actor==='agent':historicalTask(task)),...current.tasks].map(keyFor));
+    const fresh=pageTasks.filter(task=>!visible.has(keyFor(task)));
+    const tasks=[...(entry?.tasks??[]),...fresh.filter(task=>!entry?.tasks.some(existing=>keyFor(existing)===keyFor(task)))];
     const next={...state,[cacheKey]:{goalId,tasks,cursor,exhausted:cursor===undefined}};
     try { save(next); } catch { state=next; }
     onChange();
@@ -832,8 +854,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const base=goal.tasks.filter(historicalTask);
     const history=historyOf(state.history);
     if (!history||history.goalId!==goal.id) return base;
-    const seen=new Set(goal.tasks.map(task=>task.id));
-    return [...base,...history.tasks.filter(task=>!seen.has(task.id))];
+    const seen=new Set(scheduledTasks(goal.tasks).map(taskKey));
+    return [...base,...history.tasks.filter(task=>!seen.has(taskKey(task)))];
   }
   /** 历史任务是否已翻到尽头（没翻过时保守当作还有更早的，翻页确认后才收口）。 */
   function historyExhausted(automatic=false) {
@@ -857,9 +879,13 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     return [...base,...other.filter(task=>!seen.has(task.id))]
       .filter(task=>task.goalId===goal.id && task.trigger?.actor==='agent' && task.status!=='cancelled');
   }
-  function taskById(goalId,taskId) {
+  function taskById(goalId,taskId,occurrenceId) {
     const goal=goalId?state.goals[goalId]:undefined;
     if (!goal||!id(taskId)) return undefined;
+    if (occurrenceId!==undefined) {
+      const matches=task=>task.id===taskId&&task.occurrence?.id===occurrenceId;
+      return scheduledTasks(goal.tasks).find(matches)??(state.history?.goalId===goalId?state.history.tasks.find(matches):undefined);
+    }
     const found=goal.tasks.find(task=>task.id===taskId);
     if (found) return found;
     const automatic=historyOf(state.automaticPage);
@@ -1084,6 +1110,17 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
           for (const task of goal.tasks) {
             const o=task.occurrence;
             if (o && next.occurrenceReceipts?.[o.id]<o.revision) delete next.occurrenceReceipts[o.id];
+          }
+          if (item.payload.changed_task!==undefined) {
+            const changed=cleanGoalTask(item.payload.changed_task,goal.id);
+            const o=changed.occurrence;
+            if (!o||o.id!==item.payload.occurrence_id||changed.id!==item.taskId) throw Error('期次更新关联不正确');
+            if (next.occurrenceReceipts?.[o.id]<o.revision) delete next.occurrenceReceipts[o.id];
+            if (next.history?.goalId===goal.id) {
+              const rows=next.history.tasks.filter(task=>taskKey(task)!==taskKey(changed));
+              if (historicalTask(changed)) rows.unshift(changed);
+              next.history={...next.history,tasks:rows};
+            }
           }
           if (goal.id!==item.goalId) throw Error('目标同步关联不正确');
           if (!next.goals[goal.id]||goal.revision>=next.goals[goal.id].revision) next.goals[goal.id]=goal;
