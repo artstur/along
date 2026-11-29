@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=139';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=139';
-import {validateGoalReply} from './goal-agent-core.mjs?v=139';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=139';
-import {safeRecommendation} from './recommendations.mjs?v=139';
-import {safeDataSources} from './data-sources.mjs?v=139';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=139';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=139';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=140';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=140';
+import {validateGoalReply} from './goal-agent-core.mjs?v=140';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=140';
+import {safeRecommendation} from './recommendations.mjs?v=140';
+import {safeDataSources} from './data-sources.mjs?v=140';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=140';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=140';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -156,6 +156,14 @@ function cleanTaskReminder(task) {
 
 export const recurringPlan = task => task.reminderPlan?.state==='scheduled'&&task.reminderPlan.timezone&&['daily','weekly'].includes(task.reminderPlan.repeat);
 
+export function activeAgentTask(task) {
+  return task.status==='open'&&task.trigger?.actor==='agent'&&!['settled','cancelled'].includes(task.trigger.state);
+}
+
+export function followingAgentTask(task) {
+  return activeAgentTask(task)&&task.trigger.kind==='time'&&Boolean(recurringPlan(task));
+}
+
 function isActiveGoal(value, goalId) {
   return goalId != null && value.goals[goalId]?.status === 'active';
 }
@@ -225,7 +233,8 @@ function historyOf(value) {
     if (!record(task)||!id(task.id)||!text(task.content,120)||!version(task.revision)) continue;
     tasks.push(task);
   }
-  return {goalId:value.goalId,tasks,cursor:typeof value.cursor==='string'&&value.cursor.length>0?value.cursor:undefined,exhausted:value.exhausted===true};
+  return {goalId:value.goalId,tasks,cursor:typeof value.cursor==='string'&&value.cursor.length>0?value.cursor:undefined,
+    exhausted:value.exhausted===true,...(value.includesAgent===true?{includesAgent:true}:{})};
 }
 
 function cleanOccurrence(task) {
@@ -596,6 +605,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
         if (!page) {delete saved[key];continue;}
         try {
           page.tasks=page.tasks.map(task=>cleanGoalTask({...task,currentRevision:task.revision},page.goalId));
+          if (key==='history'&&saved.occurrenceContract===1&&!page.includesAgent) {
+            page.cursor=undefined;
+            page.exhausted=false;
+          }
           saved[key]=page;
         } catch { delete saved[key]; }
       }
@@ -913,8 +926,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
    * 返回本次新增的任务数与是否已到尽头。
    */
   async function loadHistoryPage(automatic=false) {
-    const useAutomatic=automatic && state.occurrenceContract===1;
-    const cacheKey=useAutomatic?'automaticPage':'history';
+    if (automatic&&state.occurrenceContract!==1) return {added:0,exhausted:true};
+    const cacheKey=automatic?'automaticPage':'history';
     const goalId=state.activeGoalId, goal=goalId?state.goals[goalId]:undefined;
     if (!goalId||!goal) throw Error('没有选中目标');
     const history=historyOf(state[cacheKey]);
@@ -924,7 +937,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     // 记住发起请求时的那一批（游标）、序号与会话：响应只能写回同一目标、同一批次、同一会话。
     const batch=current.cursor, seq=++historySeq, session=historySession;
     const page=await agentCall(config,'/sync',{after_seq:state.cursor,limit:1,conversation_version:1,...protocol(),
-      tasks_page:{goal_id:goalId,...(useAutomatic?{actor:'agent'}:{status:'done',...(state.occurrenceContract===1?{history:true}:{})}),limit:50,...(current.cursor?{cursor:current.cursor}:{})}});
+      tasks_page:{goal_id:goalId,...(automatic?{actor:'agent',status:'open'}:{status:'done',...(state.occurrenceContract===1?{history:true}:{})}),limit:50,...(current.cursor?{cursor:current.cursor}:{})}});
     // 迟到的响应（换了目标导致会话作废、期间换了目标、同目标已翻到别的批次，或已有更新的批次落地）直接丢弃：
     // 它不得改写当前目标的卡片、游标与「加载更早的任务」收口状态。
     if (!canRequest()||session!==historySession) return {added:0,exhausted:true};
@@ -940,30 +953,38 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const pageTasks=safeTaskPage(tasksPage.items,goal);
     const cursor=typeof tasksPage.nextCursor==='string'&&tasksPage.nextCursor.length>0?tasksPage.nextCursor:undefined;
     // 已经看得见的（快照里的已完成任务 + 已翻过的页）不算新增：翻页要一直翻到出现新的历史任务为止。
-    const keyFor=useAutomatic?task=>task.id:taskKey;
-    const visible=new Set([...goal.tasks.filter(task=>useAutomatic?task.trigger?.actor==='agent':historicalTask(task,taskNow())),...current.tasks].map(keyFor));
-    const fresh=pageTasks.filter(task=>!visible.has(keyFor(task)));
-    const tasks=[...(entry?.tasks??[]),...fresh.filter(task=>!entry?.tasks.some(existing=>keyFor(existing)===keyFor(task)))];
-    const next={...state,[cacheKey]:{goalId,tasks,cursor,exhausted:cursor===undefined}};
+    const keyFor=automatic?task=>task.id:taskKey;
+    const snapshot=automatic?state.goals[goalId].tasks:scheduledTasks(state.goals[goalId].tasks).filter(task=>historicalTask(task,taskNow()));
+    const visible=new Set([...snapshot,...(entry?.tasks??[])].map(keyFor));
+    const fresh=pageTasks.filter(task=>!visible.has(keyFor(task))&&(!automatic||followingAgentTask(task)));
+    const tasks=[...(entry?.tasks??[]),...fresh];
+    const next={...state,[cacheKey]:{goalId,tasks,cursor,exhausted:cursor===undefined,...(automatic?{}:{includesAgent:true})}};
     try { save(next); } catch { state=next; }
     onChange();
     return {added:fresh.length,exhausted:cursor===undefined};
   }
-  /** 历史任务列表：目标快照里的已完成任务，加上按需翻页取回的那部分（按 id 去重）。 */
+  /** 历史任务列表：快照、历史分页及旧版已缓存的 Agent 完成记录（按任务或期次去重）。 */
   function historyTasks() {
     const goal=state.activeGoalId?state.goals[state.activeGoalId]:undefined;
     if (!goal) return [];
-    const base=scheduledTasks(goal.tasks).filter(task=>historicalTask(task,taskNow()));
+    const snapshot=scheduledTasks(goal.tasks);
+    const base=snapshot.filter(task=>historicalTask(task,taskNow()));
     const history=historyOf(state.history);
-    if (!history||history.goalId!==goal.id) return base;
-    const seen=new Set(scheduledTasks(goal.tasks).map(taskKey));
-    return [...base,...history.tasks.filter(task=>!seen.has(taskKey(task)))];
+    const legacy=state.automaticPage?.goalId===goal.id?state.automaticPage.tasks.filter(task=>task.status==='done'):[];
+    const seen=new Set(snapshot.map(taskKey));
+    for (const task of [...(history?.goalId===goal.id?history.tasks:[]),...legacy]) {
+      const key=taskKey(task);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      base.push(task);
+    }
+    return base;
   }
   /** 历史任务是否已翻到尽头（没翻过时保守当作还有更早的，翻页确认后才收口）。 */
   function historyExhausted(automatic=false) {
     const goal=state.activeGoalId?state.goals[state.activeGoalId]:undefined;
-    if (!goal) return true;
-    const history=historyOf(automatic && state.occurrenceContract===1?state.automaticPage:state.history);
+    if (!goal||(automatic&&state.occurrenceContract!==1)) return true;
+    const history=historyOf(automatic?state.automaticPage:state.history);
     if (!history||history.goalId!==goal.id) return false;
     return history.exhausted;
   }
@@ -977,9 +998,11 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const cached=historyOf(state.automaticPage);
     const base=goal.tasks;
     const seen=new Set(base.map(t=>t.id));
-    const other=state.occurrenceContract===1?(cached?.goalId===goal.id?cached.tasks:[]):historyTasks();
-    return [...base,...other.filter(task=>!seen.has(task.id))]
-      .filter(task=>task.goalId===goal.id && task.trigger?.actor==='agent' && task.status!=='cancelled');
+    const other=cached?.goalId===goal.id?cached.tasks:[];
+    const history=state.history?.goalId===goal.id?state.history.tasks:[];
+    const completed=new Map(history.filter(task=>task.status==='done').map(task=>[task.id,task.revision]));
+    return [...base,...other.filter(task=>!seen.has(task.id)&&!(completed.get(task.id)>=task.revision))]
+      .filter(task=>task.goalId===goal.id&&followingAgentTask(task));
   }
   async function loadOccurrence(goalId,taskId,occurrenceId) {
     if (!canRequest()||!isActiveGoal(state,goalId)||!id(taskId)||!id(occurrenceId)) return;
@@ -1002,11 +1025,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const found=goal.tasks.find(task=>task.id===taskId);
     if (found) return found;
     const automatic=historyOf(state.automaticPage);
-    const paged=automatic?.goalId===goalId&&automatic.tasks.find(task=>task.id===taskId&&task.goalId===goalId);
-    if (paged) return paged;
+    const paged=automatic?.goalId===goalId?automatic.tasks.find(task=>task.id===taskId&&task.goalId===goalId):undefined;
     const history=historyOf(state.history);
-    if (!history||history.goalId!==goal.id) return undefined;
-    return history.tasks.find(task=>task.id===taskId);
+    const historical=history?.goalId===goalId?history.tasks.find(task=>task.id===taskId):undefined;
+    return paged&&(!historical||paged.revision>historical.revision)?paged:historical;
   }
   /**
    * 旧缓存里的完成条目（更早的客户端写的，没有 outcome）：结果不明。
