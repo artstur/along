@@ -27,3 +27,11 @@ test('the web page keeps a scrollable document', () => {
   assert.match(css, /\.along-native #app\s*\{[^}]*overflow-y:\s*auto/,
     'the native shell scrolls inside #app, not by locking the document');
 });
+
+test('the conversation hides its scrollbar and still allows vertical scrolling', () => {
+  const css = read('../web/style.css');
+  const chat = css.match(/\.agent-scroll\s*\{([^}]+)\}/)?.[1] ?? '';
+  assert.match(chat, /overflow-y:\s*auto\b/);
+  assert.match(chat, /scrollbar-width:\s*none\b/);
+  assert.match(css, /\.agent-scroll::-webkit-scrollbar\s*\{[^}]*display:\s*none\b/);
+});
