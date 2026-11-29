@@ -55,20 +55,29 @@ ${pure}
   let closedEnd = date.date(from:"2026-11-15T00:00:00Z")!
   summary.closedSleep = sleep.mostRecentClosedSummary([DateInterval(start:closedStart,end:closedEnd)],stages:[])
   let closedRow = summary.closedSleepSummary(calendar:calendar)!
+  precondition(summary.closedEnergySummary(calendar:calendar)==nil)
+  summary.previousActiveEnergyKcal=381
+  let energy = summary.closedEnergySummary(calendar:calendar)!
+  var unselected=HealthSummary(selected:[.steps],capturedAt:now)
+  unselected.previousActiveEnergyKcal=381
+  precondition(unselected.closedEnergySummary(calendar:calendar)==nil)
   let envelope:[String:Any]=["event_id":"health-closed-fixture","event_type":"along.health_summary_updated","schema_version":"1",
     "occurred_at":date.string(from:now),"timezone":"Asia/Shanghai",
-    "payload":["event_type":"along.health_summary_updated","summaries":[closedRow]]]
+    "payload":["event_type":"along.health_summary_updated","summaries":[closedRow,energy]]]
   print(String(data:try JSONSerialization.data(withJSONObject:envelope),encoding:.utf8)!)
  }
 }`.replace('precondition(try HealthEventOutbox.content(rows)==HealthEventOutbox.content(repeated))','let a=try HealthEventOutbox.content(rows), b=try HealthEventOutbox.content(repeated);precondition(a==b)'));
   execFileSync('swiftc',['-parse-as-library',fileURLToPath(new URL('../ios/AlongHealth/Sources/DeviceEventQueue.swift',import.meta.url)),fileURLToPath(new URL('../ios/AlongHealth/Sources/HealthModels.swift',import.meta.url)),join(dir,'Check.swift'),'-o',join(dir,'check')],{timeout:30000});
   const closed=JSON.parse(execFileSync(join(dir,'check'),{encoding:'utf8',timeout:10000}));
   assert.equal(validateEnvelope(closed),null);
-  const [sleep]=closed.payload.summaries;
+  const [sleep,energy]=closed.payload.summaries;
   assert.equal(sleep.context.latestAsleepSegmentCount,1);
   assert.equal(sleep.context.latestSleepStartAt,'2026-11-14T16:00:00Z');
   assert.equal(sleep.context.latestWindowOpen,false);
   assert.equal(sleep.window.end,'2026-11-15T10:00:00.000Z');
+  assert.equal(energy.type,'active_energy');
+  assert.equal(energy.value,381);
+  assert.deepEqual(energy.window,{start:'2026-11-14T16:00:00.000Z',end:'2026-11-15T16:00:00.000Z'});
  } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -106,7 +115,7 @@ enum AgentBridgeError:Error {case invalidConfiguration; case receipt([String:Any
  func updateBackgroundDelivery(_ s:Set<HealthMetric>){}
  func read(_ s:Set<HealthMetric>,requestPermission:Bool,includeContext:Bool)async throws->HealthSummary {
   precondition(!requestPermission&&includeContext);Self.reads+=1
-  return HealthSummary(selected:Array(s),capturedAt:Date(),steps:Self.steps)
+  return HealthSummary(selected:HealthMetric.allCases.filter { s.contains($0) },capturedAt:Date(),steps:Self.steps)
  }
 }
 @MainActor enum AlongWebView {enum Coordinator {

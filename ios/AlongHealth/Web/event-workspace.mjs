@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=137';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=137';
-import {validateGoalReply} from './goal-agent-core.mjs?v=137';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=137';
-import {safeRecommendation} from './recommendations.mjs?v=137';
-import {safeDataSources} from './data-sources.mjs?v=137';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=137';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=137';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=138';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=138';
+import {validateGoalReply} from './goal-agent-core.mjs?v=138';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=138';
+import {safeRecommendation} from './recommendations.mjs?v=138';
+import {safeDataSources} from './data-sources.mjs?v=138';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=138';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=138';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -231,7 +231,12 @@ function historyOf(value) {
 function cleanOccurrence(task) {
   const o=task.occurrence;
   if (o===undefined) return {};
-  const a=o?.arrangement,steps=o?.steps,sleep=o?.sleep;
+  const a=o?.arrangement,steps=o?.steps,sleep=o?.sleep,health=o?.health;
+  if (health!==undefined&&(!record(health)||steps||sleep||o.weekly||o.rolloverAt||
+      !absoluteTime(health.endAt)||Date.parse(health.endAt)<=Date.parse(a?.scheduled_at)||
+      (health.observation!==undefined&&!text(health.observation,100))||
+      !['pending','completed','unconfirmed'].includes(o.result)||(o.result!=='pending'&&!health.observation)))
+    throw Error('健康任务期次格式不正确');
   if (sleep!==undefined&&(!record(sleep)||steps||o.weekly||o.rolloverAt||
       typeof sleep.before!=='string'||!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(sleep.before)||!absoluteTime(sleep.endAt)||
       Date.parse(sleep.endAt)<=Date.parse(a?.scheduled_at)||
@@ -251,12 +256,12 @@ function cleanOccurrence(task) {
       Date.parse(a.action_until)<=Date.parse(a.action_at)||Date.parse(a.confirm_until)<=Date.parse(a.action_at)||
       Date.parse(a.action_until)>Date.parse(a.confirm_until)) throw Error('本次安排格式不正确');
   new Intl.DateTimeFormat('zh-CN',{timeZone:o.timezone});
-  return {occurrence:{...(sleep?{sleep:{before:sleep.before,endAt:sleep.endAt,observedAt:sleep.observedAt}}:{}),...(steps?{steps:{target:steps.target,value:steps.value,endAt:steps.endAt}}:{}),...(o.weekly?{weekly:true}:{}),...(o.rolloverAt?{rolloverAt:o.rolloverAt}:{}),id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
+  return {occurrence:{...(health?{health:{endAt:health.endAt,observation:health.observation}}:{}),...(sleep?{sleep:{before:sleep.before,endAt:sleep.endAt,observedAt:sleep.observedAt}}:{}),...(steps?{steps:{target:steps.target,value:steps.value,endAt:steps.endAt}}:{}),...(o.weekly?{weekly:true}:{}),...(o.rolloverAt?{rolloverAt:o.rolloverAt}:{}),id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
     arrangement:{title:a.title,detail:a.detail,...(a.route?{route:a.route}:{}),prepare_at:a.prepare_at,action_at:a.action_at,scheduled_at:a.scheduled_at,
       action_until:a.action_until,confirm_until:a.confirm_until,...(a.remind_at?{remind_at:a.remind_at}:{})}}};
 }
 export function occurrenceActions(o,now=Date.now()) {
-  if (o.steps||o.sleep) return [];
+  if (o.steps||o.sleep||o.health) return [];
   if (o.result==='unconfirmed') return ['completed'];
   const a=o.arrangement;
   if (o.result!=='pending'||Date.parse(o.rolloverAt)<=now||Date.parse(a.prepare_at)>now||Date.parse(a.confirm_until)<=now) return [];
@@ -264,7 +269,7 @@ export function occurrenceActions(o,now=Date.now()) {
   return ['ignored'];
 }
 export function historicalTask(task,now=Date.now()) {
-  const data=task.occurrence?.steps??task.occurrence?.sleep;
+  const data=task.occurrence?.steps??task.occurrence?.sleep??task.occurrence?.health;
   if (data) return Date.parse(data.endAt)<=now;
   return task.status==='done'||['completed','ignored','skipped'].includes(task.occurrence?.result)||task.status==='open'&&task.occurrence?.result==='unconfirmed';
 }

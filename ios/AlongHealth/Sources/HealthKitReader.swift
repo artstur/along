@@ -54,7 +54,13 @@ final class HealthKitReader {
             result.closedSleep = sleep.closed
             result.recentHistory["sleep"] = sleep.history
         }
-        if selection.contains(.activeEnergy) { result.activeEnergyKcal = try await todayActiveEnergy(now: now) }
+        if selection.contains(.activeEnergy) {
+            let day = Calendar.current.startOfDay(for: now)
+            result.activeEnergyKcal = try await activeEnergy(from: day, until: now)
+            if includeContext, let previous = Calendar.current.date(byAdding: .day, value: -1, to: day) {
+                result.previousActiveEnergyKcal = try? await activeEnergy(from: previous, until: day)
+            }
+        }
         if selection.contains(.restingHeartRate) { result.restingHeartRate = try await latestRestingHeartRate(now: now) }
         if selection.contains(.wristTemperature) { result.wristTemperatureC = try await latestWristTemperature(now: now) }
         result.readingDates = readingDates
@@ -140,10 +146,9 @@ final class HealthKitReader {
         return max(0, Int(count.rounded(.down)))
     }
 
-    private func todayActiveEnergy(now: Date) async throws -> Int? {
+    private func activeEnergy(from start: Date, until end: Date) async throws -> Int? {
         let type = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned)!
-        let start = Calendar.current.startOfDay(for: now)
-        let predicate = HKQuery.predicateForSamples(withStart: start, end: now, options: .strictStartDate)
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
         let statistics = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HKStatistics?, Error>) in
             let query = HKStatisticsQuery(quantityType: type, quantitySamplePredicate: predicate, options: .cumulativeSum) { _, value, error in
                 if let error, Self.isNoData(error) { continuation.resume(returning: nil) }
@@ -512,6 +517,7 @@ enum ReaderError: LocalizedError {
                   state["user"] as? String == user else { return }
             var batches = [("lastContent", summary.eventSummaries())]
             if let closedDay = summary.previousStepSummary() { batches.append(("lastStepDayContent", [closedDay])) }
+            if let energy = summary.closedEnergySummary() { batches.append(("lastClosedEnergyContent", [energy])) }
             if let closedNight = summary.closedSleepSummary() { batches.append(("lastClosedSleepContent", [closedNight])) }
             for (key, summaries) in batches {
                 let content = try HealthEventOutbox.content(summaries)
