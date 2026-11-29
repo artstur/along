@@ -879,13 +879,6 @@ function eventWorkspacePage() {
   const openTasks=scheduledTasks(goal?.tasks??[]).filter(task=>task.status==='open'&&task.trigger?.actor!=='agent'&&
     (task.occurrence?(task.occurrence.steps?Date.parse(task.occurrence.steps.endAt)>eventWorkspace.taskNow():task.occurrence.result==='pending')&&!(Date.parse(task.occurrence.rolloverAt)<=eventWorkspace.taskNow())&&Date.parse(task.occurrence.arrangement.prepare_at)<=eventWorkspace.taskNow():!acceptedCompletions.has(task.id)))??[];
   const automatic=eventWorkspace.automaticTasks();
-  const resultLinks=(goal?.tasks??[]).filter(task=>task.trigger?.actor==='agent'&&task.status!=='cancelled').flatMap(task=>{
-    const result=task.execution?.records?.[0];
-    const message=result?.recommendationEventId&&messages.find(m=>m.eventId===result.recommendationEventId&&m.taskId===task.id);
-    const summary=message?.recommendation?.summary??result?.summary;
-    return summary&&['research','calculation'].includes(result.kind)
-      ?[`<p><button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">${esc(summary)}</button></p>`]:[];
-  }).join('');
   const goalProgress=visibleGoalProgress(goal,eventWorkspace.taskNow());
   const goalPicker=`<div class="goal-switch"><label for="event-goal-select">当前目标</label><div class="goal-switch-actions"><div class="select-wrap"><select id="event-goal-select" aria-label="切换目标"><option value="" ${!view.activeGoalId?'selected':''}>新目标</option>${options}</select></div><button class="goal-add-button" data-action="new-goal">新建</button></div></div>`;
   const timeline=chatTimeline(messages);
@@ -898,7 +891,7 @@ function eventWorkspacePage() {
   const goalCard=goal?`<section class="goal-card"><h1>${esc(goal.title)}</h1>${goal.summary?`<p class="event-goal-summary">${esc(goal.summary)}</p>`:''}${goalProgress?`<p class="event-goal-summary event-goal-progress">${esc(goalProgress)}</p>`:''}${goal.metric?`<p class="goal-note">${esc(goal.metric.target)} ${esc(goal.metric.unit)} · ${esc(goal.metric.period)}</p>`:''}<div class="card-actions"><button class="agent-action" data-action="event-chat">聊聊这个目标</button></div></section>`:'';
   const taskPanel=screen==='automatic'?automaticTasksPage(automatic,!eventWorkspace.historyExhausted(true))
     :screen==='history'?eventTaskHistory(goal,pendingCompletions)
-    :`<section class="task-section task-category-panel" aria-label="待完成">${(goal?.linkedProgress??[]).map(line=>`<p class="goal-note">${esc(line)}</p>`).join('')}<div class="task-list">${openTasks.map(task=>eventTaskCard(task,pendingCompletions)).join('')||'<p class="agent-empty">通过聊天安排下一步。</p>'}</div>${suggestionChoices()}${resultLinks}</section>`;
+    :`<section class="task-section task-category-panel" aria-label="待完成">${(goal?.linkedProgress??[]).map(line=>`<p class="goal-note">${esc(line)}</p>`).join('')}<div class="task-list">${openTasks.map(task=>eventTaskCard(task,pendingCompletions)).join('')||'<p class="agent-empty">通过聊天安排下一步。</p>'}</div>${suggestionChoices()}</section>`;
   const content=chat?`${backButton('agent-back','返回目标')}${emptyNewGoal?'<div class="new-goal-empty"><h1>说说你想做什么</h1><p>说说你的想法，Along 会和你一起理清下一步。</p></div>':conversation}`
     :goal&&screen==='task'?eventTaskDetail(goal,scopedMessages)
     :goal?`${goalCard}${taskTabs(screen)}${taskPanel}${screen==='home'?eventDataSources(goal):''}`:'';
