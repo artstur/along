@@ -197,8 +197,8 @@ async function ensurePairingRegistered(who) {
 }
 // 启动即登记既有绑定（每用户各一条；多用户形态下每个绑定都单独注册）。
 for (const entry of pairings) ensurePairingRegistered({userId:entry.user_id,deviceId:entry.device_id});
-function readSyncPage(who,afterSeq,limit) {
-  return upstream(()=>bridge.call(`/along-source/api/sync?user_id=${encodeURIComponent(who.userId)}&after_seq=${afterSeq}&limit=${limit}&conversation_version=1&workspace_protocol=1`,{method:'GET',identity:who}));
+function readSyncPage(who,afterSeq,limit,options) {
+  return upstream(()=>bridge.call(`/along-source/api/sync?user_id=${encodeURIComponent(who.userId)}&after_seq=${afterSeq}&limit=${limit}&conversation_version=1&workspace_protocol=1${options?.dynamic_tasks===1?'&dynamic_tasks=1':''}${options?.notification_plan===1?'&notification_plan=1':''}`,{method:'GET',identity:who}));
 }
 // 通知登记按用户各一份实例（M2）：notification-device.<userId>.json 互不覆盖；
 // 后台泵按绑定表逐用户派发。
@@ -270,7 +270,7 @@ async function handleAlongNewLink(req,res,path) {
   if (path==='/sync') {
     const afterSeq=Number.isInteger(input?.after_seq)&&input.after_seq>=0?input.after_seq:0;
     const limit=Number.isInteger(input?.limit)?Math.min(Math.max(input.limit,1),200):50;
-    const result=await readSyncPage(who,afterSeq,limit);
+    const result=await readSyncPage(who,afterSeq,limit,input);
     if (!stillPaired(who)) throw new HostError('配对已变更',403);
     if (result.workspace?.version>0&&input?.workspace_protocol!==1) throw new HostError('请更新 Along App 后继续同步',426);
     await reconcileOkxSources(result,who,{
@@ -295,6 +295,10 @@ async function handleAlongNewLink(req,res,path) {
       const query=new URLSearchParams({user_id:who.userId,goal_id:goalId,limit:String(pageLimit)});
       if (result.workspace) query.set('workspace_version',String(result.workspace.version));
       if (status) query.set('status',status);
+      if (request.occurrence_id!==undefined || request.task_id!==undefined) {
+        if (![request.task_id,request.occurrence_id].every(v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(v))) throw new HostError('期次请求无效',400);
+        query.set('occurrence_id',request.occurrence_id);query.set('task_id',request.task_id);
+      }
       if (request.actor==='agent') query.set('actor','agent');
       if (request.history===true) query.set('history','1');
       if (cursor) query.set('cursor',cursor);
