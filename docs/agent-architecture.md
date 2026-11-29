@@ -8,7 +8,7 @@ Along 提供 iPhone、Web 和 Host；相邻 `../along-superagent/` 是 Along Age
 | --- | --- |
 | A：业务基座 | 存储、配对、事件队列与版本机制已实现；[阶段 A 设计](stage-a-tech-design.md)与[集成记录](https://github.com/artstur/along-superagent/blob/main/docs/along/005-phase-a-integration.md) |
 | B：聊天闭环 | 最小聊天、自动建目标与聊天纠正已实现；[阶段 B 实施与启动](stage-b-tech-design.md) |
-| C：健康跟进 | 前后台摘要队列、逐目标筛选、自动派工与任务调整已实现；[阶段 C](stage-c-tech-design.md)；需重新安装 App，真机后台机会仍待验收 |
+| C：健康跟进 | 前后台队列补传摘要。新观测由 Router 逐目标判断，接受后才建立 Worker 工单。定时复查沿用已保存的计划。见[健康派工规则](https://github.com/artstur/along-superagent/blob/main/docs/along/024-proactive-health-and-results.md#router-admission-for-health-observations)、[阶段 C](stage-c-tech-design.md)；需重新安装 App，真机后台机会仍待验收 |
 | D：长期记忆 | Runtime、工具与 SQLite 降级已接通；[记忆实施](https://github.com/artstur/along-superagent/blob/main/docs/along/006-memory-implementation.md)；扩大质量集与长期稳定性待验收 |
 | E：批量作业 | [定时记忆维护](https://github.com/artstur/along-superagent/blob/main/docs/along/008-scheduled-maintenance.md)已接通，可配置 `alongMaintenanceTime`；完整复盘、Skill 自动发布及回退待实现 |
 | 运行拓扑 | 本机用 `npm run activate`。云端见[部署入口](../deploy/README.md)。Host 代理 `/events`、`/sync` 和 `/sync/ack`，Along Agent 是目标、任务和对话的持久写端。 |
@@ -36,7 +36,7 @@ App 仅连接声明 `eventProtocol: 1` 的服务。离线工作区校验绑定�
 
 多目标冲突优先遵守用户明确的优先级和硬约束，其余由 Agent 自动协调，无法同时满足硬约束时才询问。首期不做额外的健康授权撤回及关联历史数据清理流程，不设应用侧每日预算或累计模型用量上限。
 
-目标通过聊天改变，沿用校验后自动生效的事件流程。
+配对后的账号操作由 Host 代理。`POST /profile` 读取或按版本保存昵称。`POST /workspace/reset` 使用请求 ID 和确认时的工作区版本重置整个账号的工作区，其他设备在同步后切换版本。清理范围与兼容要求见[用户设置页](user-settings.md#8-重置目标和任务)。
 
 ## Agent 提醒计划与统一通知通道（2026-11-16）
 

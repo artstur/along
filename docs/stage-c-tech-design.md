@@ -2,7 +2,7 @@
 
 2026-11-16。用户明确要求：健康数据变化后，无需聊天，自动触发 Agent 跟进。本文为实现前设计；文末分别登记自动测试、真实模型与真机证据。
 
-下文的同 Mac 换址是早期实现记录。现行连接规则见[用户设置页](user-settings.md#云端连接收敛2026-11-28)。
+下文记录早期 Mac 连接和健康派工的实现。现行 iPhone 使用[云端配对](user-settings.md#云端连接收敛2026-11-28)。新健康观测先由 Router 逐目标决定是否派工，定时复查沿用既有计划。见 [Along Agent 健康派工规则](https://github.com/artstur/along-superagent/blob/main/docs/along/024-proactive-health-and-results.md#router-admission-for-health-observations)。
 
 ## 目标与范围
 
