@@ -75,7 +75,7 @@ private actor Fixture{
   return(try JSONSerialization.data(withJSONObject:["code":"0","data":rows,"msg":"must-not-persist"]),HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:nil)!)
  }
 }
-private func collect(_ mode:String)async throws->(OKXDeviceObservation,Fixture){let f=Fixture(mode);let c=OKXDeviceClient(transport:{request,limit in try await f.request(request,limit)},now:{clock},historyDelayNanoseconds:0);return(try await c.collect(site:.global,credentials:credentials),f)}
+private func collect(_ mode:String)async throws->(OKXDeviceObservation,Fixture){let f=Fixture(mode);let c=OKXDeviceClient(transport:{request,limit in try await f.request(request,limit)},now:{clock},includeHistory:true,historyDelayNanoseconds:0);return(try await c.collect(site:.global,credentials:credentials),f)}
 @main private struct Check{
  static func main()async throws{
   let(empty,fixture)=try await collect("empty");let h=empty.history!;precondition(h.streams.count==7&&h.streams.allSatisfy{$0.status=="complete"&&$0.pages==1}&&h.fills.isEmpty&&h.bills.isEmpty)
@@ -92,7 +92,7 @@ private func collect(_ mode:String)async throws->(OKXDeviceObservation,Fixture){
   let(truncated,_)=try await collect("truncated");precondition(truncated.history!.fills.count==500&&truncated.history!.streams[0].status=="truncated"&&truncated.history!.streams[0].pages==5)
   for mode in ["repeated","unordered","malformed","too-many","unavailable","conflicting-duplicate"]{let(value,_)=try await collect(mode);precondition(value.summary.tradingEquityUsd==42.01&&value.history!.streams.contains{$0.status=="unavailable"},"history failure cannot fabricate complete-empty or destroy summary")}
   let(budget,_)=try await collect("budget");let budgetData=try JSONEncoder().encode(budget.history!);let budgetObject=try budget.history!.dictionary();precondition(budgetData.count<=2*1024*1024&&budget.history!.fills.count+budget.history!.bills.count<5000&&OKXDeviceHistory.decode(budgetObject) != nil)
-  let f=Fixture("cancel"),c=OKXDeviceClient(transport:{request,limit in try await f.request(request,limit)},now:{clock},historyDelayNanoseconds:0)
+  let f=Fixture("cancel"),c=OKXDeviceClient(transport:{request,limit in try await f.request(request,limit)},now:{clock},includeHistory:true,historyDelayNanoseconds:0)
   let task=Task{try await c.collect(site:.global,credentials:credentials)}
   for _ in 0..<200{if await f.isWaiting(){break};try await Task.sleep(nanoseconds:1_000_000)}
   task.cancel();do{_=try await task.value;fatalError("cancelled history must not commit summary/history as connected")}catch{precondition(error as?OKXDeviceClientError == .cancelled)}

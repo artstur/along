@@ -161,12 +161,12 @@ actor OKXDeviceClient {
     private let now: @Sendable () -> Date
     private let timeout: TimeInterval
     private let maxResponseBytes: Int
-    private let includeHistory: Bool
+    nonisolated let includeHistory: Bool
     private let historyDelayNanoseconds: UInt64
     private static let paths: Set<String> = ["/api/v5/public/time", "/api/v5/account/config", "/api/v5/account/balance", "/api/v5/account/positions", "/api/v5/trade/fills-history", "/api/v5/account/bills-archive"]
 
     init(transport: Transport? = nil, now: @escaping @Sendable () -> Date = { Date() },
-         timeout: TimeInterval = 10, maxResponseBytes: Int = 512 * 1024, includeHistory: Bool = true, historyDelayNanoseconds: UInt64 = 450_000_000) {
+         timeout: TimeInterval = 10, maxResponseBytes: Int = 512 * 1024, includeHistory: Bool = false, historyDelayNanoseconds: UInt64 = 450_000_000) {
         self.transport = transport ?? { request, limit in
             try await OKXDeviceHTTPTransfer.perform(request: request, maxBytes: limit)
         }

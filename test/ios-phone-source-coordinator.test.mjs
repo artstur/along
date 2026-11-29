@@ -15,7 +15,7 @@ test('phone source coordinator recovers durable intents, scopes secrets and fail
 import Foundation
 import CryptoKit
 
-enum AgentBridgeError: Error { case receipt([String:Any]); case server(String) }
+enum AgentBridgeError: Error { case receipt([String:Any]); case server(String); case httpStatus(Int,String) }
 @MainActor enum AlongConnectionStore {
  static let systemTrustPolicy="system-pki-v1"
  static func load() -> [String:String]? { nil }
@@ -98,6 +98,7 @@ private actor API {
     var records=[String:Remote](),requests=[[String:Any]](),rotations=0
     var statusVersion:Any=1,statusUser="u_fixture"
     var offline=false,loseOpenOnce=false,wrongReceiptOnce=false,terminal:String?
+    var rejectsHistory=false,rejectsGoal=false,terminalReason:String?
     var suspendNextPublish=false,publishWaiting=false,publishContinuation:CheckedContinuation<Void,Never>?
     var suspendContext=false,contextWaiting=false,contextContinuation:CheckedContinuation<Void,Never>?
     func releaseContext(){contextWaiting=false;contextContinuation?.resume();contextContinuation=nil}
@@ -116,6 +117,7 @@ private actor API {
         requests.append(body)
         if offline{throw AgentBridgeError.server("synthetic-secret")}
         if action=="context"{
+            if rejectsGoal{throw AgentBridgeError.httpStatus(403,"这个目标当前无法连接 OKX，请同步目标后重试")}
             let result:[String:Any]=["provider":"okx","goalId":goal,"userId":"u_fixture","deviceId":"d_fixture","currentGrantId":records[goal]?.grant as Any? ?? NSNull()]
             if suspendContext{suspendContext=false;contextWaiting=true;await withCheckedContinuation{contextContinuation=$0}}
             return result
@@ -142,9 +144,16 @@ private actor API {
         let id=body["eventId"]as!String
         if action=="publish"{
             onPublish?(body)
+            if rejectsHistory && body["history"] != nil {
+                throw AgentBridgeError.receipt(["event_id":id,"status":"rejected","reason":"invalid_request"])
+            }
             if suspendNextPublish{suspendNextPublish=false;publishWaiting=true;await withCheckedContinuation{publishContinuation=$0}}
         }
-        if let terminal{return["event_id":id,"status":terminal]}
+        if let terminal{
+            var receipt=["event_id":id,"status":terminal]
+            receipt["reason"]=terminalReason
+            return receipt
+        }
         guard var r=records[goal],r.grant==body["grantId"]as?String else{return["event_id":id,"status":"stale"]}
         let encoded=try JSONSerialization.data(withJSONObject:body,options:[.sortedKeys])
         let status:String
@@ -158,8 +167,14 @@ private actor API {
 @MainActor private final class World {
     let clock=Clock(),pair=Pair(),api:API,keys:Keys,storage:Records,host:Host
     init(keys:Keys?=nil,storage:Records?=nil,host:Host?=nil){self.keys=keys ?? Keys();self.storage=storage ?? Records();self.host=host ?? Host();api=API(clock)}
-    func coordinator(history:Bool=false)->PhoneSourceCoordinator{
-        let client=OKXDeviceClient(transport:{[api]request,limit in try await api.response(request,limit)},now:{[clock]in clock.now()},includeHistory:history,historyDelayNanoseconds:0)
+    func coordinator(history:Bool?=nil)->PhoneSourceCoordinator{
+        let transport:OKXDeviceClient.Transport = {[api] request,limit in try await api.response(request,limit)}
+        let now:@Sendable () -> Date = {[clock] in clock.now()}
+        let client = if let history {
+            OKXDeviceClient(transport:transport,now:now,includeHistory:history,historyDelayNanoseconds:0)
+        } else {
+            OKXDeviceClient(transport:transport,now:now,historyDelayNanoseconds:0)
+        }
         return PhoneSourceCoordinator(client:client,transport:{[host]in try await host.call($0)},keychain:keys,storage:storage,connection:{[pair]in pair.current},protectedDataAvailable:{[pair]in pair.unlocked},now:{[clock]in clock.now()})
     }
 }
@@ -177,6 +192,48 @@ private actor API {
 
 @main private struct Check {
     @MainActor static func main()async throws{
+        // A current iPhone connects to cloud with summary only, including on refresh.
+        let cloud=World(),cloudCoordinator=cloud.coordinator()
+        cloud.host.rejectsHistory=true
+        do { check(try await connected(cloudCoordinator),"connected","received") }
+        catch { fatalError("Cloud connection should accept the default iPhone observation: \(error.localizedDescription)") }
+        check(try await cloudCoordinator.refresh(goalID:"g_fixture"),"connected","received")
+        let cloudCalls=await cloud.api.count()
+        precondition(cloudCalls==8,"connect and refresh each read only time, permissions, balance and positions")
+        precondition(cloud.host.requests.filter{$0["action"]as?String=="publish"}.allSatisfy{$0["history"]==nil})
+
+        // A previously queued history-bearing observation is replaced before any cloud publish.
+        let legacy=World()
+        legacy.host.wrongReceiptOnce=true
+        check(try await connected(legacy.coordinator(history:true)),"connected","pending")
+        let oldEvent=(legacy.storage.record()["pending"]as![[String:Any]]).first!["body"]as![String:Any]
+        let oldKeychain=Set(legacy.keys.values.keys)
+        let oldCalls=await legacy.api.count()
+        legacy.host.rejectsHistory=true
+        legacy.host.requests.removeAll()
+        legacy.host.wrongReceiptOnce=true
+        check(try await legacy.coordinator().status(goalID:"g_fixture"),"connected","pending")
+        check(try await legacy.coordinator().status(goalID:"g_fixture"),"connected","received")
+        let sent=legacy.host.requests.filter{$0["action"]as?String=="publish"}
+        precondition(sent.count==2 && sent.allSatisfy{$0["history"]==nil},"legacy detail must never be sent by the cloud client")
+        let newEvent=sent[0]
+        precondition(newEvent["eventId"]as?String != oldEvent["eventId"]as?String && newEvent["eventId"]as?String == sent[1]["eventId"]as?String)
+        precondition(newEvent["sequence"]as?Int == 2 && newEvent["observedAt"]as?String == oldEvent["observedAt"]as?String)
+        precondition(newEvent["grantId"]as?String == oldEvent["grantId"]as?String && legacy.host.rotations==1)
+        let legacyCalls=await legacy.api.count()
+        precondition(legacyCalls==oldCalls && Set(legacy.keys.values.keys)==oldKeychain && legacy.storage.record()["history"]==nil)
+
+        // A matched 400 rejection has different UI text from a 403 on the goal.
+        let badData=World();badData.host.rejectsHistory=true
+        do { _=try await connected(badData.coordinator(history:true));fatalError("invalid event should be rejected") }
+        catch { precondition(error.localizedDescription=="Along 服务未接受 OKX 数据，请重新连接后重试。") }
+        let revoked=World();revoked.host.terminal="rejected";revoked.host.terminalReason="authorization_denied"
+        do { _=try await connected(revoked.coordinator());fatalError("revoked publish should be rejected") }
+        catch { precondition(error.localizedDescription=="目标或授权已变化，请重新打开连接页面。") }
+        let badGoal=World();badGoal.host.rejectsGoal=true
+        do { _=try await connected(badGoal.coordinator());fatalError("unauthorized goal should be rejected") }
+        catch { precondition(error.localizedDescription=="目标或授权已变化，请重新打开连接页面。") }
+
         // A context reply from an older coordinator must not overwrite the
         // record written by a newer one while the old operation was suspended.
         let race=World(),older=race.coordinator();race.host.suspendContext=true
@@ -266,7 +323,7 @@ private actor API {
         check(try await hc.status(goalID:"g_fixture"),"disconnected","received");precondition(h.keys.values.isEmpty)
         for terminal in ["stale","rejected","conflict"]{
             let w=World(),co=w.coordinator();w.host.terminal=terminal
-            do{_=try await connected(co);fatalError("terminal receipt should stop grant")}catch{precondition(error as?PhoneSourceCoordinatorError == .authorizationChanged)}
+            do{_=try await connected(co);fatalError("terminal receipt should stop grant")}catch{precondition(error.localizedDescription == (terminal=="stale" ? "目标或授权已变化，请重新打开连接页面。" : "Along 服务未接受 OKX 数据，请重新连接后重试。"))}
             let calls=await w.api.count();check(try await co.status(goalID:"g_fixture"),"disconnected","none")
             let later=await w.api.count();precondition(calls==later && w.keys.values.isEmpty && !(w.storage.record()["held"]as![[String:Any]]).isEmpty)
         }

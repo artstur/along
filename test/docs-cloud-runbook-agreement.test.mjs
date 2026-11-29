@@ -237,8 +237,8 @@ test('Runbook 安全加固步骤：密钥安全写入、DNS 只配 A 记录与 O
   assert.ok(runbook.includes('不配 AAAA'),'§6.4 第 6 步缺「不配 AAAA」口径');
   assert.ok(runbook.includes('源 IP 退化为网关地址'),'§6.4 第 6 步缺 IPv6 源 IP 退化理由');
   // §6.4 第 9 步：OKX 明细采集用户指引（G-19 连带影响）。
-  assert.ok(runbook.includes('保持「仅账户摘要」'),'Runbook 缺 OKX 仅账户摘要指引');
-  assert.ok(runbook.includes('发布会持续失败、连接无法就绪'),'Runbook 缺开启明细的后果说明');
+  assert.ok(runbook.includes('云端版 iPhone 自动只采集账户摘要'),'Runbook 缺 OKX 仅账户摘要指引');
+  assert.ok(runbook.includes('需更新 App 后再连'),'Runbook 缺受影响 App 的更新指引');
 });
 
 test('deploy/README.md 凭证红线段安全写入形态与 agent-dsh 锁文件再生成说明（G-21）',()=>{

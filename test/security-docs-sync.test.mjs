@@ -150,17 +150,17 @@ test('§6.4 第 3 步（验收 1）：密钥安全写入命令规范完整落地
 
 // ---- 验收 1：§6.4 第 6 步 DNS 口径与第 9 步 OKX 明细采集指引（SD-H16/G-19 连带影响） ---------------
 
-test('§6.4 第 6/9 步（验收 1）：DNS 只配 A 记录不配 AAAA 与 IPv6 源 IP 退化理由、OKX 仅账户摘要指引与开启明细的后果',()=>{
+test('§6.4 第 6/9 步（验收 1）：DNS 只配 A 记录不配 AAAA 与 IPv6 源 IP 退化理由、OKX 摘要范围与旧版更新指引',()=>{
   // 第 6 步：A 记录口径 + 源 IP 退化理由 + 对分桶/连接上限的影响。
   assert.ok(runbook.includes('域名**只配 A 记录**指向 ECS 公网 IPv4，**不配 AAAA**'),'§6.4 第 6 步缺只配 A 记录口径');
   assert.ok(runbook.includes('IPv6 客户端经 docker-proxy 会让源 IP 退化为网关地址'),'§6.4 第 6 步缺 IPv6 源 IP 退化理由');
   assert.ok(runbook.includes('`/pair` 按来源失败分桶与单 IP 连接上限都会失效'),'§6.4 第 6 步缺对分桶与连接上限的影响');
   assert.ok(runbook.includes('`docs/cloud-security-hardening.md` §3.1-(3)'),'§6.4 第 6 步缺 hardening 指向');
   // 第 9 步：OKX 采集口径用户指引（G-19 连带影响：明细与摘要同一次原子发布）。
-  assert.ok(runbook.includes('云端使用期间 iPhone 的 OKX 连接保持「仅账户摘要」'),'§6.4 第 9 步缺 OKX 仅账户摘要指引');
-  assert.ok(runbook.includes('勿开启成交/账单明细采集'),'§6.4 第 9 步缺勿开明细告诫');
-  assert.ok(runbook.includes('明细与摘要在同一次原子发布里，开启后发布会持续失败、连接无法就绪'),'§6.4 第 9 步缺开启明细的后果说明');
-  assert.ok(runbook.includes('需明细复盘时在 Mac 本地模式操作'),'§6.4 第 9 步缺明细复盘走 Mac 的出口');
+  assert.ok(runbook.includes('云端版 iPhone 自动只采集账户摘要'),'§6.4 第 9 步缺 OKX 仅账户摘要指引');
+  assert.ok(runbook.includes('多用户形态 gateway 继续拒收成交和账单明细'),'§6.4 第 9 步缺云端拒收明细说明');
+  assert.ok(runbook.includes('旧版会将明细和摘要一并发送，导致连接一直待接收'),'§6.4 第 9 步缺旧版未能接收的说明');
+  assert.ok(runbook.includes('需更新 App 后再连'),'§6.4 第 9 步缺旧版 App 更新指引');
 });
 
 // ---- 验收 1：deploy/README.md 凭证红线写入形态与 agent-dsh 锁文件再生成（§3.6 修订点 4） ----------

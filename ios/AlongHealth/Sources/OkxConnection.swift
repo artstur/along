@@ -41,7 +41,7 @@ struct OKXConnectionSheet: View {
                             LabeledContent("资产种类", value: String(summary.assetCount))
                             LabeledContent("持仓数量", value: String(summary.positionCount))
                         }
-                        Button(busy ? "正在读取摘要、成交与账单…" : "刷新摘要、成交与账单") { start(.refresh) }
+                        Button(busy ? "正在读取账户摘要…" : "刷新账户摘要") { start(.refresh) }
                             .disabled(busy)
                         Button("断开连接", role: .destructive) { start(.disconnect) }
                             .disabled(busy)
@@ -72,7 +72,7 @@ struct OKXConnectionSheet: View {
                     } header: {
                         Text("连接只读账户")
                     } footer: {
-                        Text("在 OKX 仅勾选读取权限，完成后回到 Along 填写三项凭证。iPhone 会核实实际权限，只读采集账户摘要和近三个月成交、账单。历史分页达到上限或接口不可用时，会明确保留覆盖限制。凭证只存本机钥匙串，数据经原配对连接发送至 Along 服务，供 Agent 按目标读取。")
+                        Text("在 OKX 仅勾选读取权限，完成后回到 Along 填写三项凭证。iPhone 会核实实际权限，只读取交易账户权益、资产种类和持仓数量。凭证只存本机钥匙串，摘要经原配对连接发送至 Along 服务，供 Agent 按目标读取。")
                     }
                     .disabled(busy)
                 }
@@ -176,7 +176,7 @@ struct OKXConnectionSheet: View {
                     errorMessage = safe.localizedDescription
                 }
                 else if let safe = error as? PhoneSourceCoordinatorError {
-                    if [.credentialDeletionFailed, .storageUnavailable, .authorizationChanged].contains(safe) { snapshot = nil }
+                    if [.credentialDeletionFailed, .storageUnavailable, .authorizationChanged, .dataRejected].contains(safe) { snapshot = nil }
                     errorMessage = safe.localizedDescription
                 }
                 else { errorMessage = action.failureMessage(for: error) }

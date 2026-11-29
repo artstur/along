@@ -7,12 +7,13 @@ import UIKit
 #endif
 
 enum PhoneSourceCoordinatorError: String, LocalizedError {
-    case busy, pairingUnavailable, authorizationChanged, hostUnavailable, invalidResponse, storageUnavailable, credentialsUnavailable, credentialDeletionFailed, protectedDataUnavailable, cancelled
+    case busy, pairingUnavailable, authorizationChanged, dataRejected, hostUnavailable, invalidResponse, storageUnavailable, credentialsUnavailable, credentialDeletionFailed, protectedDataUnavailable, cancelled
     var errorDescription: String? {
         switch self {
         case .busy: "当前连接操作尚未完成，请稍后重试。"
         case .pairingUnavailable: "请先连接 Along 服务。"
         case .authorizationChanged: "目标或授权已变化，请重新打开连接页面。"
+        case .dataRejected: "Along 服务未接受 OKX 数据，请重新连接后重试。"
         case .hostUnavailable: "Along 服务暂时未能接收设备数据，已保存的数据会保留并重试。"
         case .invalidResponse: "连接状态无法验证，请稍后重试。"
         case .storageUnavailable: "iPhone 无法安全保存连接状态，请稍后重试。"
@@ -303,10 +304,15 @@ enum PhoneSourceCoordinatorError: String, LocalizedError {
         do { result = try await transport(input) }
         catch {
             try check(operation)
-            if case let AgentBridgeError.receipt(receipt) = error { return receipt }
-            if case let AgentBridgeError.server(message) = error,
-               ["目标或配对已变化，请重新连接。", "配对已变更", "配对已变化", "配对已变化，请重新打开连接", "请先配对 Along 服务", "这个目标当前无法连接 OKX，请同步目标后重试"].contains(message) {
-                throw PhoneSourceCoordinatorError.authorizationChanged
+            if let bridgeError = error as? AgentBridgeError {
+                switch bridgeError {
+                case .receipt(let receipt): return receipt
+                case .server(let message), .httpStatus(403, let message):
+                    if ["目标或配对已变化，请重新连接。", "配对已变更", "配对已变化", "配对已变化，请重新打开连接", "请先配对 Along 服务", "这个目标当前无法连接 OKX，请同步目标后重试"].contains(message) {
+                        throw PhoneSourceCoordinatorError.authorizationChanged
+                    }
+                default: break
+                }
             }
             unavailableOperations.insert(operation.id)
             throw PhoneSourceCoordinatorError.hostUnavailable
@@ -474,8 +480,32 @@ enum PhoneSourceCoordinatorError: String, LocalizedError {
         catch PhoneSourceCoordinatorError.hostUnavailable { unavailableOperations.insert(operation.id) /* Keep committed facts and avoid repeating an unreachable Host within this operation. */ }
         catch PhoneSourceCoordinatorError.authorizationChanged { try stop(&state, operation) }
     }
+    private func migrateLegacyHistory(_ state: inout [String: Any], _ operation: Operation) throws {
+        guard !client.includeHistory, let pending = state["pending"] as? [[String: Any]] else { return }
+        let summaries = pending.filter { ($0["body"] as? [String: Any])?["history"] == nil }
+        guard summaries.count != pending.count || state["history"] != nil else { return }
+        try checkRecord(state, operation)
+        var next = state
+        next.removeValue(forKey: "history")
+        next["pending"] = summaries
+        if state["phase"] as? String == "connected",
+           var latest = pending.last?["body"] as? [String: Any],
+           latest["sequence"] as? Int == state["sequence"] as? Int,
+           latest.removeValue(forKey: "history") != nil {
+            // A summary is a different payload. Only the original bytes may use the old event ID.
+            let id = "source-" + UUID().uuidString.lowercased(), sequence = try Self.nextSequence(state)
+            latest["eventId"] = id
+            latest["sequence"] = sequence
+            next["sequence"] = sequence
+            do { try DeviceEventQueue.append(["event_id": id, "body": latest], to: &next) }
+            catch { throw PhoneSourceCoordinatorError.storageUnavailable }
+        }
+        try save(next, operation)
+        state = next
+    }
     private func drain(_ state: inout [String: Any], _ operation: Operation) async throws {
         try cleanup(&state, operation)
+        try migrateLegacyHistory(&state, operation)
         while let event = (state["pending"] as? [[String: Any]])?.first,
               let body = event["body"] as? [String: Any] {
             try checkRecord(state, operation)
@@ -487,6 +517,10 @@ enum PhoneSourceCoordinatorError: String, LocalizedError {
             if disposition == .held {
                 state = next
                 try stop(&state, operation)
+                let reason = receipt["reason"] as? String
+                if receipt["status"] as? String != "stale", reason != "stale_authorization", reason != "authorization_denied" {
+                    throw PhoneSourceCoordinatorError.dataRejected
+                }
                 return
             }
             next["receivedSequence"] = body["sequence"]
