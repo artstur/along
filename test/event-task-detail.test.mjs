@@ -10,7 +10,7 @@ test('task tabs and other controls inherit a transparent touch highlight',()=>{
   assert.match(root,/-webkit-tap-highlight-color:\s*transparent\s*;/);
 });
 let instance=0;
-async function fixture({records=true,typed=false,extraTasks=[]}={}) {
+async function fixture({records=true,typed=false,extraTasks=[],pages,history,automaticPage}={}) {
   const goal={id:'goal_detail',domain:'custom',status:'active',revision:1,title:'周末安排',metric:null,context:[],
     dataSources:[{provider:'apple-health',status:'recommended',reason:'使用活动摘要安排周末运动'}],tasks:[
     {id:'research_task',goalId:'goal_detail',status:'open',content:'查天气后推荐周末路线',revision:1,scheduledAt:'2099-01-02T11:00:00Z',
@@ -29,10 +29,11 @@ async function fixture({records=true,typed=false,extraTasks=[]}={}) {
   const r=recommendation(),other=recommendation();other.title='不属于这项任务的方案';
   const messages={bound:{eventId:'bound',role:'assistant',goalId:goal.id,taskId:'research_task',text:'后台结果',audience:'background',status:'received',recommendation:r,notificationEventId:'bound'},
     other:{eventId:'other',role:'assistant',goalId:goal.id,taskId:'outing_task',text:'另一项结果',audience:'background',status:'received',recommendation:other}};
-  const saved={version:1,recommendationsVersion:1,conversationVersion:1,userId:'detail_user',cursor:2,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages,drafts:{'goal:goal_detail':'我的草稿'}};
+  const saved={version:1,recommendationsVersion:1,conversationVersion:1,userId:'detail_user',cursor:2,activeGoalId:goal.id,conversationId:null,goals:{[goal.id]:goal},messages,drafts:{'goal:goal_detail':'我的草稿'},
+    ...(pages?{occurrenceContract:1}:{}),...(history?{history}:{}),...(automaticPage?{automaticPage}:{})};
   const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'detail_user',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:detail_user':JSON.stringify(saved)}});
   const calls=[];
-  window.AlongAgentBridge={request:async r=>{calls.push(r);if(r.path==='/connection/status')return {along:true,ready:true,eventProtocol:1,userId:'detail_user'};if(r.path==='/sync')return {items:[]};if(r.path==='/sync/ack')return {acked:0};throw Error(r.path);},notification:async()=>({})};
+  window.AlongAgentBridge={request:async r=>{calls.push(r);if(r.path==='/connection/status')return {along:true,ready:true,eventProtocol:1,userId:'detail_user'};if(r.path==='/sync')return {items:[],...(r.body?.tasks_page?{tasks_page:pages?.(r.body.tasks_page)??{items:[]}}:{})};if(r.path==='/sync/ack')return {acked:0};throw Error(r.path);},notification:async()=>({})};
   await import('../web/app.mjs?task-details='+ ++instance);await new Promise(r=>setTimeout(r,30));
   return {dom,calls,goal};
 }
@@ -109,24 +110,29 @@ test('a prerequisite-triggered task can be completed when the server marks it ru
   assert.match(document.querySelector('#sheet').innerHTML,/确认完成/);
 });
 
-test('user reminders keep their clock and completion action while scheduled Agent details keep the tag',async()=>{
+test('follow-up lists only active recurring Agent schedules and user reminders keep their completion action',async()=>{
   const schedule={goalId:'goal_detail',status:'open',revision:1,scheduledAt:'2099-01-02T11:00:00Z',
     reminderPlan:{state:'scheduled',source:'user',repeat:'weekly',weekday:5,timezone:'Asia/Shanghai',explanation:'周五晚提醒'}};
   const trigger={version:1,kind:'time',state:'scheduled',label:'按计划时间执行',conditions:[]};
+  const research={...trigger,actor:'agent',capability:'research',notifyBefore:false};
   const {dom}=await fixture({extraTasks:[
-    {...schedule,id:'user_reminder',content:'预约周末活动',trigger:{...trigger,actor:'user',capability:'reminder',notifyBefore:true}},
-    {...schedule,id:'agent_scheduled',content:'核查周末活动地点',trigger:{...trigger,actor:'agent',capability:'research',notifyBefore:false}}
+    {...schedule,id:'user_reminder',content:'预约周末活动',reminderPlan:{...schedule.reminderPlan,source:'agent'},trigger:{...trigger,actor:'user',capability:'reminder',notifyBefore:true}},
+    {...schedule,id:'agent_scheduled',content:'核查周末活动地点',trigger:research},
+    {...schedule,id:'agent_once',content:'一次性核查活动地点',trigger:research,
+      reminderPlan:{...schedule.reminderPlan,repeat:'once',weekday:undefined}},
+    {...schedule,id:'agent_inactive',content:'停止核查活动地点',trigger:{...research,state:'settled'}}
   ]});
   const row=dom.app.innerHTML.split('id="event-task-user_reminder"')[1].split('</article>')[0];
   assert.match(row,/<p>(?:\d{4}年)?\d{1,2}月\d{1,2}日[^<]*19:00/);
   assert.match(row,/data-action="event-task-complete"[^>]*>完成<\/button>/);
   await dom.click({action:'event-task-detail',taskId:'user_reminder'});
-  assert.match(dom.app.innerHTML,/你指定的提醒[^<]*每周五/);
+  assert.match(dom.app.innerHTML,/Agent 安排[^<]*每周五/);
   assert.doesNotMatch(dom.app.innerHTML,/task-schedule-tag/);
   assert.doesNotMatch(row,/task-schedule-tag/);
   await dom.click({action:'event-task-back'});
   await dom.click({action:'event-automatic-tasks'});
   assert.match(dom.app.innerHTML,/下次执行 · [^<]*19:00/);
+  assert.deepEqual([...dom.app.innerHTML.matchAll(/id="event-task-([^"]+)"/g)].map(match=>match[1]),['agent_scheduled']);
   assert.doesNotMatch(dom.app.innerHTML,/event-task-complete/);
   await dom.click({action:'event-task-detail',taskId:'agent_scheduled'});
   assert.match(dom.app.innerHTML,/class="task-schedule-tag">定时任务<\/span>/);
@@ -169,25 +175,24 @@ test('independent: mismatched recommendation route cannot navigate to another go
 });
 
 
-test('typed tasks show their real activation label and keep calculation results in follow-up',async()=>{
+test('unfinished Agent one-offs show activation in pending, completed calculations open from history',async()=>{
  const {dom}=await fixture({typed:true});
- assert.doesNotMatch(dom.app.innerHTML,/id="event-task-event_task"/);
  assert.doesNotMatch(dom.app.innerHTML,/计算结果：1990 CNY/);
- await dom.click({action:'event-automatic-tasks'});
- assert.doesNotMatch(dom.app.innerHTML,/event-task-complete/);
- assert.match(dom.app.innerHTML,/data-action="event-automatic-tasks" aria-current="page">跟进中<\/button>/);
  for(const [id,label] of [['event_task','数据源连接并可读取后执行'],['waiting_task','请补充每月可存金额'],['immediate_task','立即执行']]){
-  const row=dom.app.innerHTML.split('id="event-task-'+id+'"')[1].split('</article>')[0];assert.ok(row.includes(label));assert.equal(row.split(label).length-1,1,'等待条件不与执行时间摘要重复');assert.doesNotMatch(row,/待安排|定时任务/);
+  const row=dom.app.innerHTML.split('id="event-task-'+id+'"')[1]?.split('</article>')[0];assert.ok(row?.includes(label),id);assert.equal(row.split(label).length-1,1,'等待条件不与执行时间摘要重复');assert.doesNotMatch(row,/待安排|定时任务|event-task-complete/);
  }
+ await dom.click({action:'event-automatic-tasks'});
+ assert.match(dom.app.innerHTML,/暂无跟进中的任务/);
+ await dom.click({action:'event-task-history'});
  assert.match(dom.app.innerHTML,/<p>计算结果：1990 CNY<\/p>/);
  await dom.click({action:'event-task-detail',taskId:'calc_task'});
  assert.match(dom.app.innerHTML,/已记录 1 次执行/);assert.match(dom.app.innerHTML,/计算结果：1990 CNY/);assert.doesNotMatch(dom.app.innerHTML,/周末徒步方案|连接数据源|agent-composer/);
  await dom.click({action:'event-task-back'});
- assert.match(dom.app.innerHTML,/data-action="event-automatic-tasks" aria-current="page">跟进中<\/button>/);
+ assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已完成<\/button>/);
  assert.doesNotMatch(dom.app.innerHTML,/event-task-history-back/);
 });
 
-test('completed Agent research is accessible from follow-up and absent from pending tasks',async()=>{
+test('completed Agent research opens from history and stays out of pending and follow-up',async()=>{
   const taskId='driving_research';
   const {dom}=await fixture({extraTasks:[{
     id:taskId,goalId:'goal_detail',status:'done',content:'调研学车流程与费用',revision:2,
@@ -198,11 +203,42 @@ test('completed Agent research is accessible from follow-up and absent from pend
   assert.match(dom.app.innerHTML,/data-action="event-task-complete" data-task-id="outing_task"/);
   assert.doesNotMatch(dom.app.innerHTML,/data-task-id="driving_research"|已生成研究方案/);
   await dom.click({action:'event-automatic-tasks'});
+  assert.doesNotMatch(dom.app.innerHTML,/data-task-id="driving_research"|已生成研究方案/);
+  await dom.click({action:'event-task-history'});
   assert.match(dom.app.innerHTML,/<p>已生成研究方案<\/p>/);
   assert.match(dom.app.innerHTML,/data-action="event-task-detail" data-task-id="driving_research"/);
   await dom.click({action:'event-task-detail',taskId});
   assert.match(dom.app.innerHTML,/<h1>调研学车流程与费用<\/h1>/);
   assert.match(dom.app.innerHTML,/<strong>已生成研究方案<\/strong>/);
+});
+
+test('task pages recover completed Agent history after upgrade and apply follow-up filters to paged tasks',async()=>{
+  const trigger={version:1,kind:'time',actor:'agent',capability:'research',state:'scheduled',label:'按计划查资料',conditions:[],notifyBefore:false};
+  const task={goalId:'goal_detail',status:'open',content:'定期查资料',currentRevision:1,scheduledAt:'2099-01-02T11:00:00Z',
+    reminderPlan:{state:'scheduled',source:'agent',repeat:'daily',timezone:'Asia/Shanghai',explanation:'按时更新'},trigger};
+  const oldUserTask={id:'old_user',goalId:task.goalId,status:'done',content:'旧版已查看的事项',revision:1};
+  const oldAgentTask={id:'old_agent',goalId:task.goalId,status:'done',content:'较早的一次性研究',currentRevision:2,
+    trigger:{...trigger,kind:'immediate',state:'settled'}};
+  const staleAgentTask={...task,id:oldAgentTask.id,content:'研究的旧排程',revision:1};
+  const {dom,calls}=await fixture({history:{goalId:task.goalId,tasks:[oldUserTask],cursor:'old-cursor',exhausted:true},
+    automaticPage:{goalId:task.goalId,tasks:[staleAgentTask]},
+    pages:page=>page.actor?{items:[{...task,id:'paged_recurring'},
+      {...task,id:'paged_once',reminderPlan:{...task.reminderPlan,repeat:'once'}},oldAgentTask]}
+      :{items:[oldAgentTask,{...oldUserTask,currentRevision:1}]}});
+  await dom.click({action:'event-task-history'});
+  await new Promise(resolve=>setTimeout(resolve,30));
+  const historyRequest=calls.find(call=>call.body?.tasks_page?.history)?.body.tasks_page;
+  assert.ok(historyRequest);
+  assert.equal(historyRequest.cursor,undefined);
+  assert.match(dom.app.innerHTML,/event-task-old_user/);
+  assert.match(dom.app.innerHTML,/event-task-old_agent/);
+  await dom.click({action:'event-task-detail',taskId:'old_agent'});
+  assert.match(dom.app.innerHTML,/<h1>较早的一次性研究<\/h1>/);
+  await dom.click({action:'event-task-back'});
+  await dom.click({action:'event-automatic-tasks'});
+  await new Promise(resolve=>setTimeout(resolve,30));
+  assert.equal(calls.find(call=>call.body?.tasks_page?.actor)?.body.tasks_page.status,'open');
+  assert.deepEqual([...dom.app.innerHTML.matchAll(/id="event-task-([^"]+)"/g)].map(match=>match[1]),['paged_recurring']);
 });
 
 
@@ -272,8 +308,9 @@ test('authored action titles survive history and automatic lists, and ambiguous 
   const conditional='如果下雨，不去徒步；等天气好转再改期';
   const {dom}=await fixture({extraTasks:[task('conditional',conditional),
     task('booked','预约周二瑜伽\n晚间满员时加入候补。','done'),
-    {...task('budget','核对本月餐费\n按本月流水逐笔核对，排除退款。'),trigger:{
-      version:1,kind:'immediate',actor:'agent',capability:'calculation',state:'pending',label:'立即执行',conditions:[],notifyBefore:false}}]});
+    {...task('budget','核对本月餐费\n按本月流水逐笔核对，排除退款。'),scheduledAt:'2099-01-02T11:00:00Z',
+      reminderPlan:{state:'scheduled',source:'agent',repeat:'daily',timezone:'Asia/Shanghai',explanation:'定时核对'},trigger:{
+      version:1,kind:'time',actor:'agent',capability:'calculation',state:'scheduled',label:'按时执行',conditions:[],notifyBefore:false}}]});
   assert.ok(dom.app.innerHTML.includes('<strong>'+conditional+'</strong>'));
   await dom.click({action:'event-task-history'});
   assert.ok(dom.app.innerHTML.includes('<strong>预约周二瑜伽</strong>'));
