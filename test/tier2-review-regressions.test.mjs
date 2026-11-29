@@ -139,7 +139,7 @@ test('P1-4：启动脚本读模型密钥并按 0600 校验（权限过宽拒绝�
 test('P2-5：就绪只探一次，且严格只认 200 + 契约 body',()=>{
   assert.ok(!hostSrc.includes("bridge.call('/along-source/api/goals/along-status-probe'"),
     '就绪判定之后不得再对同一路径发第二次请求——持续 404 会被第二个请求判成 502');
-  assert.ok(hostSrc.includes('bridge.readyStrict({identity:who})'),'必须走真实就绪判定');
+  assert.ok(hostSrc.includes('bridge.readyStrict({identity:who,capabilities:true})'),'必须走真实就绪判定');
   assert.ok(bridgeSrc.includes('response.status!==200'),'只认 200');
   assert.ok(!bridgeSrc.includes('response.status===404'),'404 不得再被当成就绪');
   assert.ok(bridgeSrc.includes("body.service!=='along-source'"),'body 必须校验 service');

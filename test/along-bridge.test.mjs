@@ -179,7 +179,8 @@ function newLinkContext(overrides={}) {
     authorized:overrides.identity===null?()=>null:()=>({user_id:USER_A,device_id:DEVICE_A,hash:'x'.repeat(64)}),
     pairings:[{hash:'x'.repeat(64),user_id:USER_A,device_id:DEVICE_A}],
     createApnsProvider:()=>null,
-    taskNotifications:()=>({decorate:(_,page)=>page}),setInterval:()=>({unref(){}}),reconcileOkxSources,
+    taskNotifications:()=>({decorate:(_,page)=>page,advanceWorkspace:overrides.advanceWorkspace??(()=>{})}),
+    sourceEvents:{pump:()=>{}},setInterval:()=>({unref(){}}),reconcileOkxSources,
     HostError,
     respond:(res,status,data)=>{const outcome={status,data:JSON.parse(JSON.stringify(data))};respondLog.push(outcome);return outcome;},
     body:async req=>req.input,
@@ -238,19 +239,35 @@ test('配对身份幂等注册：启动/首次调用都会把 {user_id,device_id
   const outcome=await retry.run('/sync',{after_seq:2,limit:10});
   assert.deepEqual(outcome,{status:200,data:{items:[]}});
   assert.equal(retry.calls.filter(item=>item.path.includes('/pairing')).length,2,'失败后下一次新端点调用会再试一次');
-  assert.equal(retry.calls.at(-1).path,'/along-source/api/sync?user_id=u_aaaa1111&after_seq=2&limit=10&conversation_version=1');
+  assert.equal(retry.calls.at(-1).path,'/along-source/api/sync?user_id=u_aaaa1111&after_seq=2&limit=10&conversation_version=1&workspace_protocol=1');
   assert.equal(retry.calls.at(-1).options.method,'GET');
 });
 
 test('/sync 与 /sync/ack 把绑定身份带进回环调用，ack 序号非法按 400 拒绝',async()=>{
   const link=newLinkContext({env:{ALONG_EVENT_INGEST:'on'}});
   await link.run('/sync',{});
-  assert.equal(link.calls.at(-1).path,'/along-source/api/sync?user_id=u_aaaa1111&after_seq=0&limit=50&conversation_version=1','缺省游标走 0/50');
+  assert.equal(link.calls.at(-1).path,'/along-source/api/sync?user_id=u_aaaa1111&after_seq=0&limit=50&conversation_version=1&workspace_protocol=1','缺省游标走 0/50');
   await assert.rejects(()=>link.run('/sync/ack',{seqs:[1,'x']}),/同步确认序号无效/);
   await assert.rejects(()=>link.run('/sync/ack',{seqs:[]}),/同步确认序号无效/);
   await link.run('/sync/ack',{seqs:[3,4]});
   assert.deepEqual(link.calls.at(-1),{path:'/along-source/api/sync/ack',
     options:{value:{seqs:[3,4]},identity:{userId:USER_A,deviceId:DEVICE_A}}});
+});
+
+test('reset proxies the bound identity and advances only the matching notification state',async()=>{
+  const workspace={version:1,afterSeq:12};
+  const request={request_id:'reset-one',workspace_version:0};
+  let seen;
+  const link=newLinkContext({
+    bridgeReceipt:()=>({status:200,result:{request_id:request.request_id,workspace}}),
+    advanceWorkspace:(who,afterSeq)=>{seen={who:{...who},afterSeq};},
+  });
+  assert.equal((await link.run('/workspace/reset',{...request,user_id:'u_forged'})).status,400);
+  assert.equal(link.calls.some(call=>call.path.endsWith('/workspace/reset')),false);
+  assert.deepEqual(await link.run('/workspace/reset',request),{status:200,data:{request_id:request.request_id,workspace}});
+  const who={userId:USER_A,deviceId:DEVICE_A};
+  assert.deepEqual(link.calls.at(-1),{path:'/along-source/api/workspace/reset',options:{value:request,identity:who}});
+  assert.deepEqual(seen,{who,afterSeq:12});
 });
 
 // 配对逻辑收敛进 host/pairing.mjs 后可直接 import 断言，不再需要 VM 源码切片。

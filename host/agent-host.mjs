@@ -157,7 +157,7 @@ function authorized(req) {
   refreshPairings();
   return findPairing(pairings,token);
 }
-const newLinkPaths = new Set(['/events', '/sync', '/sync/ack', '/notifications/device', '/notifications/scheduled']);
+const newLinkPaths = new Set(['/events', '/sync', '/sync/ack', '/workspace/reset', '/notifications/device', '/notifications/scheduled']);
 function requireBridgeCredential() {
   if (!bridgeToken) throw new HostError('未配置桥接凭证：设置 ALONG_BRIDGE_TOKEN_FILE 后重启 Along 服务',503);
 }
@@ -198,7 +198,7 @@ async function ensurePairingRegistered(who) {
 // 启动即登记既有绑定（每用户各一条；多用户形态下每个绑定都单独注册）。
 for (const entry of pairings) ensurePairingRegistered({userId:entry.user_id,deviceId:entry.device_id});
 function readSyncPage(who,afterSeq,limit) {
-  return upstream(()=>bridge.call(`/along-source/api/sync?user_id=${encodeURIComponent(who.userId)}&after_seq=${afterSeq}&limit=${limit}&conversation_version=1`,{method:'GET',identity:who}));
+  return upstream(()=>bridge.call(`/along-source/api/sync?user_id=${encodeURIComponent(who.userId)}&after_seq=${afterSeq}&limit=${limit}&conversation_version=1&workspace_protocol=1`,{method:'GET',identity:who}));
 }
 // 通知登记按用户各一份实例（M2）：notification-device.<userId>.json 互不覆盖；
 // 后台泵按绑定表逐用户派发。
@@ -247,6 +247,17 @@ async function handleAlongNewLink(req,res,path) {
   if (path==='/notifications/device') return respond(res,200,notificationService(who.userId).register(who,input));
   await ensurePairingRegistered(who);
   if (!registeredUsers.has(who.userId)) throw new HostError('配对身份尚未登记到 Along，请稍后重试',503);
+  if (!stillPaired(who)) throw new HostError('配对已变更',403);
+  if (path==='/workspace/reset') {
+    const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/workspace/reset',{value:input,identity:who}));
+    if (!stillPaired(who)) throw new HostError('配对已变更',403);
+    if (status===200) {
+      notificationService(who.userId).advanceWorkspace(who,result?.workspace?.afterSeq);
+      void sourceEvents.pump(who);
+      return respond(res,status,result);
+    }
+    return respond(res,status,{error:status===409?'工作区已更新，请同步后重新确认':'重置请求无效'});
+  }
   if (path==='/events') {
     const eventType=input?.payload?.event_type??input?.event_type;
     if(typeof eventType==='string'&&eventType.startsWith('along.source_')) {
@@ -260,6 +271,8 @@ async function handleAlongNewLink(req,res,path) {
     const afterSeq=Number.isInteger(input?.after_seq)&&input.after_seq>=0?input.after_seq:0;
     const limit=Number.isInteger(input?.limit)?Math.min(Math.max(input.limit,1),200):50;
     const result=await readSyncPage(who,afterSeq,limit);
+    if (!stillPaired(who)) throw new HostError('配对已变更',403);
+    if (result.workspace?.version>0&&input?.workspace_protocol!==1) throw new HostError('请更新 Along App 后继续同步',426);
     await reconcileOkxSources(result,who,{
       isCurrent:()=>stillPaired(who),
       status:goalId=>sourceConnections.handle({userId:who.userId,goalId,input:{action:'status'}}),
@@ -273,11 +286,14 @@ async function handleAlongNewLink(req,res,path) {
       if (typeof request!=='object'||request===null||Array.isArray(request)) throw new HostError('历史任务请求无效',400);
       const goalId=typeof request.goal_id==='string'?request.goal_id:'';
       if (!goalId) throw new HostError('缺少目标',400);
+      if (result.workspace?.version>0&&input.workspace_version!==result.workspace.version)
+        throw new HostError('工作区已更新，请同步后重试',409);
       const status=request.status===undefined||request.status===null?'':String(request.status);
       if (status!==''&&!['open','done','cancelled'].includes(status)) throw new HostError('任务状态无效',400);
       const pageLimit=Number.isInteger(request.limit)?Math.min(Math.max(request.limit,1),200):50;
       const cursor=typeof request.cursor==='string'&&request.cursor.length>0?request.cursor:'';
       const query=new URLSearchParams({user_id:who.userId,goal_id:goalId,limit:String(pageLimit)});
+      if (result.workspace) query.set('workspace_version',String(result.workspace.version));
       if (status) query.set('status',status);
       if (cursor) query.set('cursor',cursor);
       result.tasks_page=await upstream(()=>bridge.call(`/along-source/api/tasks?${query.toString()}`,{method:'GET',identity:who}));
@@ -371,9 +387,11 @@ const server=createServer(proxySocket?{}:{key:tlsKey,cert:tlsCert},async(req,res
       requireBridgeCredential();
       await ensurePairingRegistered(who);
       if (!registeredUsers.has(who.userId)) throw new HostError('配对身份尚未登记到 Along，请稍后重试',503);
-      await upstream(()=>bridge.readyStrict({identity:who}));
+      const capabilities=await upstream(()=>bridge.readyStrict({identity:who,capabilities:true}));
       if (!stillPaired(who)) throw new HostError('配对已变化',403);
-      return respond(res,200,{along:true,ready:true,eventProtocol:1,userId:who.userId});
+      if (capabilities.workspaceVersion>0&&req.headers['x-along-workspace-protocol']!=='1')
+        throw new HostError('请更新 Along App 后继续同步',426);
+      return respond(res,200,{along:true,ready:true,eventProtocol:1,userId:who.userId,workspaceReset:capabilities.workspaceReset});
     }
     if (req.method==='POST'&&newLinkPaths.has(path)) return await handleAlongNewLink(req,res,path);
     return respond(res,404,{error:'未找到接口'});

@@ -134,7 +134,12 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     return state.seen.some(s=>s.id===n.event_id)||state.queue.some(q=>q.route.eventId===n.event_id)||
       (active(who)&&Date.parse(item.createdAt)>=state.enabledAt);
   }
+  function advanceWorkspace(who,afterSeq) {
+    if (!ownsState(who)||!Number.isSafeInteger(afterSeq)||afterSeq<=(state.workspaceAfterSeq??0)) return;
+    save({...state,workspaceAfterSeq:afterSeq,cursor:Math.max(state.cursor,afterSeq),queue:[],scheduled:[]});
+  }
   function decorate(who,page,input={}) {
+    advanceWorkspace(who,page.workspace?.afterSeq);
     let fallback=[];
     if (input.notificationFallback===true&&ownsState(who)) {
       const ids=input.notificationReceipts??[];
@@ -157,6 +162,7 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
       items:page.items.map(item=>item.payload?.notification?{...item,remoteNotifications:owns(who,item)}:item)};
   }
   function ingest(page,who) {
+    advanceWorkspace(who,page.workspace?.afterSeq);
     let {cursor}=state;
     let queue=state.queue.filter(q=>q.expires>now());
     const seen=state.seen.filter(s=>s.expires>now());
@@ -205,5 +211,5 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
       }
     } catch {afterFailure=now()+3000;} finally {busy=false;inFlight=null;}
   }
-  return {active,register,scheduled,decorate,dispatch};
+  return {active,register,scheduled,decorate,dispatch,advanceWorkspace};
 }

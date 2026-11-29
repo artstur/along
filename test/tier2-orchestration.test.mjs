@@ -165,7 +165,7 @@ test('host：真实就绪探针走 along-status-probe 契约（200 + ready:true�
   assert.ok(bridgeSrc.includes('readyStrict'),'桥接侧必须有严格就绪判定');
   assert.ok(bridgeSrc.includes('body.ready!==true'),'body.ready 不为 true 必须判为未就绪');
   assert.ok(bridgeSrc.includes("body.service!=='along-source'"),'body.service 不是 along-source 必须判为未就绪');
-  assert.ok(hostSrc.includes('bridge.readyStrict({identity:who})'),
+  assert.ok(hostSrc.includes('bridge.readyStrict({identity:who,capabilities:true})'),
     'Host 的连接检查必须走真实就绪判定，并带上绑定身份');
   // 404 **不再**按「旧版没有契约路径」容忍成就绪（审查 P2-5）：
   // 旧版探针恒答 200 {ready:true}，Host 侦测不到装错版本；容忍 404 等于把

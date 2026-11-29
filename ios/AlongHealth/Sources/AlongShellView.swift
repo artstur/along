@@ -397,7 +397,7 @@ enum AlongConnectionStore {
 
 struct AlongWebView: UIViewRepresentable {
     @ObservedObject var bridge: AlongBridgeModel
-    private let site = URL(string: "along://app/index.html?build=118")!
+    private let site = URL(string: "along://app/index.html?build=119")!
 
     func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
 
@@ -645,7 +645,11 @@ struct AlongWebView: UIViewRepresentable {
                 return await EventTaskNotifications.shared.readOnlyInventory()
             case "eventTaskSync", "eventTaskOpened":
                 guard let value = input["value"] as? [String:Any] else { throw AgentBridgeError.invalidConfiguration }
-                if input["action"] as? String == "eventTaskSync" { return try await EventTaskNotifications.shared.synchronize(value) }
+                if input["action"] as? String == "eventTaskSync" {
+                    let result = try await EventTaskNotifications.shared.synchronize(value)
+                    if let version = value["workspaceVersion"] as? Int { PhoneSourceCoordinator.shared.reconcileWorkspace(version: version) }
+                    return result
+                }
                 EventTaskNotifications.shared.opened(value)
                 return [:]
             case "enable":
@@ -702,7 +706,7 @@ struct AlongWebView: UIViewRepresentable {
                   components.user == nil, components.password == nil,
                   components.path.isEmpty, components.query == nil, components.fragment == nil,
                   let path = input["path"] as? String,
-                  (["/pair", "/connection/status", "/events", "/sync", "/sync/ack"].contains(path) || (privateNotificationRequest && ["/notifications/device","/notifications/scheduled"].contains(path)) || (privateSourceRequest && path == "/sources/device")),
+                  (["/pair", "/connection/status", "/events", "/sync", "/sync/ack", "/workspace/reset"].contains(path) || (privateNotificationRequest && ["/notifications/device","/notifications/scheduled"].contains(path)) || (privateSourceRequest && path == "/sources/device")),
                   let body = input["body"] as? [String: Any],
                   let url = URL(string: base + path)
             else { throw AgentBridgeError.invalidConfiguration }
@@ -711,6 +715,7 @@ struct AlongWebView: UIViewRepresentable {
             request.httpMethod = "POST"
             request.timeoutInterval = background ? 8 : (path == "/sources/device" ? 12 : 120)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if path == "/connection/status" { request.setValue("1", forHTTPHeaderField: "X-Along-Workspace-Protocol") }
             if let token = input["token"] as? String, !token.isEmpty {
                 request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             }
