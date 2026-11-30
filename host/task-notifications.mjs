@@ -38,17 +38,22 @@ function validRecurrence(row) {
 }
 function coversOccurrence(receipt,route) {
   if (sameOccurrence(receipt,route)) return true;
-  if (route.occurrenceId||!receipt.repeat||receipt.goalId!==route.goalId||receipt.taskId!==route.taskId||
+  if (route.occurrenceId&&(route.legacySchedule?.repeat!==receipt.repeat||route.legacySchedule?.timezone!==receipt.timezone)) return false;
+  if (!receipt.repeat||receipt.goalId!==route.goalId||receipt.taskId!==route.taskId||
       Date.parse(route.scheduledAt)<Date.parse(receipt.scheduledAt)) return false;
+  if (receipt.fired) return systemSecond(receipt.scheduledAt)===systemSecond(route.scheduledAt);
   return recurringInstant(route.scheduledAt,receipt)===systemSecond(route.scheduledAt);
 }
 
+function snapshotOccurrence(task,occurrenceId) {
+  return [task?.occurrence,...(task?.additionalOccurrences??[])].find(o=>o?.id===occurrenceId);
+}
 function relevant(route,detail) {
   if (detail?.goal?.id!==route.goalId||detail.goal.status!=='active') return false;
   const task=route.taskId&&detail.tasks?.find(t=>t.id===route.taskId&&t.goalId===route.goalId);
   if (route.taskId&&(!task||task.status==='cancelled')) return false;
   if (route.kind==='reminder_due' && route.occurrenceId) {
-    const item=[task?.occurrence,...(task?.additionalOccurrences??[])].find(o=>o?.id===route.occurrenceId);
+    const item=snapshotOccurrence(task,route.occurrenceId);
     if (item?.weekly) return task.status==='open'&&item.result==='pending'&&item.revision===route.revision&&
       Date.parse(item.arrangement.remind_at)===Date.parse(route.scheduledAt);
   }
@@ -70,7 +75,15 @@ function notification(item,who) {
   const route={userId:who.userId,goalId:item.goalId,...(item.taskId?{taskId:item.taskId}:{}),
     eventId:n.event_id,revision:n.revision,kind:n.kind,...(scheduledAt?{scheduledAt,...(n.occurrence_id?{occurrenceId:n.occurrence_id}:{})}:{}),
     ...(resultEvidence(item.payload)?{evidence:resultEvidence(item.payload)}:{})};
-  return relevant(route,item.payload.snapshot)?route:null;
+  const snapshot=item.payload.snapshot;
+  if (!relevant(route,snapshot)) return null;
+  if (route.kind==='reminder_due'&&route.occurrenceId) {
+    const occurrence=snapshotOccurrence(snapshot.tasks.find(task=>task.id===route.taskId),route.occurrenceId);
+    if (['daily','weekly'].includes(occurrence?.reminderRepeat)) {
+      route.legacySchedule={repeat:occurrence.reminderRepeat,timezone:occurrence.timezone};
+    }
+  }
+  return route;
 }
 
 // Read the Agent outbox without acknowledging the phone's cursor. Store only routing metadata.
@@ -126,7 +139,7 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     const previous=ownsState(who)&&input.notificationScope===state.notificationScope?state:start(who,input.notificationScope);
     // A request disappears from pending when it fires. Retain that occurrence through the remote retry window.
     const justFired=previous.scheduled.filter(r=>Date.parse(r.scheduledAt)<=now()&&Date.parse(r.scheduledAt)+lifetime>now())
-      .map(({goalId,taskId,revision,scheduledAt,occurrenceId})=>({goalId,taskId,revision,scheduledAt,...(occurrenceId?{occurrenceId}:{})}));
+      .map(r=>({...r,fired:true}));
     const rows=input.reminders.map(({goalId,taskId,revision,scheduledAt,occurrenceId,repeat,timezone,weekday,firstScheduledAt,wallTime})=>
       ({goalId,taskId,revision,scheduledAt,...(occurrenceId?{occurrenceId}:{}),...(repeat?{repeat,timezone,firstScheduledAt,...(weekday?{weekday}:{}),...(wallTime?{wallTime}:{})}:{})}));
     const next=[...justFired.filter(r=>!rows.some(n=>sameOccurrence(r,n))),...rows];
