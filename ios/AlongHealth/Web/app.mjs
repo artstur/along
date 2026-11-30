@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=146';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=146';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=146';
-import {recommendationCard} from './recommendations.mjs?v=146';
-import {dataSourceProvider} from './data-sources.mjs?v=146';
-import {taskResultBodyRelevant} from './task-results.mjs?v=146';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=146';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=146';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=146';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=147';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=147';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=147';
+import {recommendationCard} from './recommendations.mjs?v=147';
+import {dataSourceProvider} from './data-sources.mjs?v=147';
+import {taskResultBodyRelevant} from './task-results.mjs?v=147';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=147';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=147';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=147';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -593,30 +593,18 @@ async function readMemoryDocument() {
 function memoryPage() {
   const value=memoryDocument;
   const updated=value?.updated_at?new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'short'}).format(new Date(value.updated_at)):'';
-  const body=memoryFailed?'<p role="status">暂时读不到记忆文档。</p><button class="agent-action" data-action="memory-retry">重试</button>'
+  const body=memoryFailed?'<p role="status">暂时读不到记忆文档。</p><button class="agent-action memory-retry" data-action="memory-retry">重试</button>'
     :!currentUserId()?'<p role="status">连接 Along 后查看个人记忆。</p>'
     :!value?'<p role="status">正在读取记忆…</p>'
     :!value.sections.length?'<p role="status">还没有记录下来的记忆。</p>'
-    :value.sections.map(section=>`<section><h2>${esc(section.title)}</h2>${section.paragraphs.map(text=>`<p>${esc(text)}</p>`).join('')}</section>`).join('');
+    :value.sections.map(section=>`<section><h3>${esc(section.title)}</h3>${section.paragraphs.map(text=>`<p>${esc(text)}</p>`).join('')}</section>`).join('');
   return `<div class="app-shell">${topbar()}<main class="content settings-content memory-page">
-    <div class="settings-header">${backButton('memory-back','返回设置')}<h1>我的记忆</h1>
-      ${value?.sections.length?'<button class="agent-action memory-copy" data-action="memory-copy">复制全文</button>':''}
-    </div>
-    ${updated?`<p class="memory-date">更新于 ${esc(updated)}</p>`:''}
-    <div class="memory-document">${body}</div>
+    <div class="settings-header">${backButton('memory-back','返回设置')}<h1>记忆库</h1></div>
+    <article class="memory-card">
+      <header class="memory-card-header"><h2>我的记忆</h2>${updated?`<p class="memory-date">最后更新 ${esc(updated)}</p>`:''}</header>
+      <div class="memory-document">${body}</div>
+    </article>
   </main></div>`;
-}
-async function copyMemoryDocument() {
-  const value=memoryDocument,scope=agentConfig.bindingScopeId;
-  if (screen!=='memory'||!value?.sections.length||!currentUserId()) return;
-  const text=value.sections.map(section=>[section.title,...section.paragraphs].join('\n\n')).join('\n\n');
-  try {
-    if (window.AlongAgentBridge?.copyMemory) await window.AlongAgentBridge.copyMemory(text,scope);
-    else await navigator.clipboard.writeText(text);
-    if (screen==='memory'&&memoryDocument===value) notice('已复制');
-  } catch {
-    if (screen==='memory'&&memoryDocument===value) notice('暂时无法复制');
-  }
 }
 
 function settingsPage(pairOpen=false) {
@@ -637,15 +625,23 @@ function settingsPage(pairOpen=false) {
   return `<div class="app-shell">${topbar()}
   <main class="content settings-content">
     <div class="settings-header">${backButton('settings-back','返回')}<h1>设置</h1></div>
-    <section class="settings-section" aria-label="昵称">
-      <div class="section-heading"><h2>昵称</h2></div>
-      <form id="nickname-form" class="settings-form" data-scope="${esc(scope)}">
-        <input name="nickname" type="text" maxlength="${NICKNAME_MAX}" aria-label="昵称" placeholder="你的昵称" value="${esc(draft)}">
-        <button class="button" ${connectionBusy?'disabled':''}>保存</button>
-      </form>
-      ${userId?'':'<p class="settings-note">还没有配对 Along。昵称先保存在本机，配对后归到该身份下。</p>'}
+    <section class="settings-section" aria-label="账号">
+      <div class="section-heading"><h2>账号</h2></div>
+      <div class="settings-account-card">
+        <div class="settings-nickname">
+          <form id="nickname-form" class="settings-form" data-scope="${esc(scope)}">
+            <input name="nickname" type="text" maxlength="${NICKNAME_MAX}" aria-label="昵称" placeholder="你的昵称" value="${esc(draft)}">
+            <button class="button" ${connectionBusy?'disabled':''}>保存</button>
+          </form>
+          ${userId?'':'<p class="settings-note">还没有配对 Along。昵称先保存在本机，配对后归到该身份下。</p>'}
+        </div>
+        <button class="settings-memory-link" data-action="memory-open">
+          <span class="settings-memory-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.5 3.75h8.5a2 2 0 0 1 2 2v14.5H8.5a2 2 0 0 1-2-2V3.75Z"/><path d="M6.5 16.25H17M9.5 8h4.5M9.5 11h4.5"/></svg></span>
+          <span class="settings-memory-text"><strong>我的记忆</strong><span class="settings-memory-copy">查看 Along 记住的背景与偏好</span></span>
+          <span class="settings-memory-chevron" aria-hidden="true">›</span>
+        </button>
+      </div>
     </section>
-    <button class="settings-memory-link" data-action="memory-open">我的记忆 <span aria-hidden="true">›</span></button>
     <section class="settings-section" aria-label="数据源">
       <div class="section-heading"><h2>数据源</h2></div>
       ${sourceCard('♥','Apple Health',health,healthButton,true)}
@@ -1286,7 +1282,6 @@ app.addEventListener('click', async event => {
   if (action==='memory-open') {clearMemoryDocument();screen='memory';render();void readMemoryDocument();return;}
   if (action==='memory-back') {clearMemoryDocument();screen='settings';render();return;}
   if (action==='memory-retry') {void readMemoryDocument();return;}
-  if (action==='memory-copy') {void copyMemoryDocument();return;}
   if (action==='open-settings') {
     if (screen==='memory') {clearMemoryDocument();screen='settings';render();return;}
     if (screen!=='settings') settingsFrom=screen;
