@@ -827,7 +827,7 @@ function openEventTaskCompleteConfirm(taskId) {
   const task=goal?.tasks.find(item=>item.id===taskId&&item.status==='open');
   if (!task||task.trigger?.actor==='agent'||waitingTaskPrerequisites(task,goal.tasks).length) return;
   const copy=recurringPlan(task)
-    ?'确认后完成本次安排，任务会继续按原计划续排，仍在动态任务里。'
+    ?'本次将移入已完成；下一期到准备时间后会出现在待完成。'
     :'确认后任务会移入历史任务。';
   show(`<div class="sheet-head"><h2 id="sheet-title">确认完成</h2><button class="icon-button" data-action="close" aria-label="关闭">×</button></div><p class="sheet-copy">确认「${esc(task.content)}」已完成？${copy}</p><div class="sheet-actions"><button class="button sheet-main-button" data-action="event-task-complete-confirm" data-task-id="${esc(task.id)}">确认完成</button><button class="button secondary" data-action="event-task-complete-cancel">取消</button></div>`);
 }
