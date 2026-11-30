@@ -20,6 +20,59 @@ function installEventBridge(state={syncItems:[]}) {
 
 const settle=()=>new Promise(resolve=>setTimeout(resolve,30));
 
+test('a manual reminder moves to history on confirmation and returns with a different occurrence the next day',async()=>{
+  const userId='u_app_b', goalId='g_daily_manual', taskId='t_daily_manual';
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
+  document.visibilityState='visible';
+  const start='2026-11-29T16:00:00Z', midnight='2026-11-30T16:00:00Z', following='2026-12-01T16:00:00Z';
+  const day=(id,at,end,reminder)=>({id,taskId,weekly:true,reminderRepeat:'daily',timezone:'Asia/Shanghai',revision:1,result:'pending',rolloverAt:end,
+    arrangement:{title:'晨间拉伸',detail:'晨间拉伸十分钟',prepare_at:at,action_at:at,scheduled_at:reminder,confirm_until:end,remind_at:reminder}});
+  const today=day('occ_today',start,midnight,'2026-11-30T01:45:00Z');
+  const tomorrow=day('occ_tomorrow',midnight,following,'2026-12-01T01:45:00Z');
+  const task={id:taskId,goalId,status:'open',content:'晨间拉伸十分钟',currentRevision:1,scheduledAt:today.arrangement.remind_at,
+    trigger:{version:1,actor:'user',capability:'reminder',kind:'time',state:'scheduled',label:'按计划时间执行',conditions:[],notifyBefore:true},
+    reminderPlan:{state:'scheduled',source:'user',explanation:'在指定时间提醒',timezone:'Asia/Shanghai',repeat:'daily'}};
+  const snapshot=(occurrence,additionalOccurrences)=>({occurrenceContract:1,goal:{id:goalId,domain:'custom',status:'active',currentRevision:1},
+    revision:{goalId,revision:1,status:'active',title:'改善活动习惯'},tasks:[{...task,occurrence,additionalOccurrences}]});
+  const syncItems=[{seq:1,userId,goalId,kind:'goal_updated',payload:{snapshot:snapshot(today,[tomorrow])}}];
+  const requests=installEventBridge({syncItems});
+  const bridge=window.AlongAgentBridge.request;
+  let now='2026-11-30T01:00:00Z', event, completeRequest;
+  window.AlongAgentBridge.request=async input=>{
+    if (input.path==='/events') {
+      event=input.body;
+      await new Promise(resolve=>{completeRequest=resolve;});
+    }
+    if (input.path==='/sync'&&!input.body.tasks_page) return {...await bridge(input),clock:{serverTime:now,nextBoundary:null}};
+    if (input.path==='/sync'&&input.body.tasks_page) return {tasks_page:{items:[]}};
+    return bridge(input);
+  };
+  await import('../web/app.mjs?manual-recurring-occurrences');await settle();
+  const card=id=>new RegExp(`id="event-task-${id}"`);
+  assert.match(dom.app.innerHTML,card(today.id));
+  assert.doesNotMatch(dom.app.innerHTML,card(tomorrow.id));
+  const click=dom.click({action:'event-occurrence-action',taskId,occurrenceId:today.id,revision:'1',choice:'completed'});
+  await settle();
+  assert.match(dom.app.innerHTML,/提交中/);
+  assert.equal(event.payload.occurrence_id,today.id);
+  assert.equal(event.payload.expected_revision,1);
+  const completed={...today,revision:2,result:'completed'};
+  syncItems.push({seq:2,userId,goalId,taskId,kind:'task_updated',
+    payload:{snapshot:snapshot(tomorrow,[completed]),occurrence_id:today.id,changed_task:{...task,occurrence:completed}}});
+  completeRequest();await click;
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-occ_(?:today|tomorrow)"/);
+  assert.equal(document.querySelector('#toast').textContent,'本次已完成');
+  await dom.click({action:'event-task-history'});
+  assert.match(dom.app.innerHTML,card(today.id));
+  assert.doesNotMatch(dom.app.innerHTML,card(tomorrow.id));
+  now=midnight;
+  await dom.tick(3000);await settle();
+  await dom.click({action:'event-task-pending'});
+  assert.match(dom.app.innerHTML,card(tomorrow.id));
+  assert.doesNotMatch(dom.app.innerHTML,card(today.id));
+  assert.ok(requests.some(input=>input.path==='/events'));
+});
+
 test('goal cards summarize synced and cached goals without exposing historical context',async()=>{
   const healthId='g_summary_health',plainId='g_summary_plain',metricId='g_summary_metric';
   const health={id:healthId,domain:'custom',status:'active',currentRevision:1};

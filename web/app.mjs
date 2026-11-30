@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=140';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=140';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=140';
-import {recommendationCard} from './recommendations.mjs?v=140';
-import {dataSourceProvider} from './data-sources.mjs?v=140';
-import {taskResultBodyRelevant} from './task-results.mjs?v=140';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=140';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=140';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=140';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=141';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=141';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=141';
+import {recommendationCard} from './recommendations.mjs?v=141';
+import {dataSourceProvider} from './data-sources.mjs?v=141';
+import {taskResultBodyRelevant} from './task-results.mjs?v=141';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=141';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=141';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=141';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -736,17 +736,19 @@ function occurrenceCard(task,{detail=false,showTimeLabel=true}={}) {
   const o=task.occurrence,a=o.arrangement,pending=eventWorkspace.pendingOccurrence(o);
   const title=taskHeading(task);
   const goal=eventWorkspace.view().goals[task.goalId];
-  const blocked=waitingTaskPrerequisites(task,goal.tasks).length>0;
+  const blocked=waitingTaskPrerequisites(task,goal.tasks).length>0||
+    Boolean(o.reminderRepeat&&task.trigger?.state==='waiting'&&task.trigger.conditions.length);
   const actions=task.status==='open'&&task.trigger?.actor==='user'&&!blocked?occurrenceActions(o,eventWorkspace.taskNow()):[];
   const stepProgress=o.steps?.value===undefined?'':`已有 ${o.steps.value.toLocaleString('zh-CN')} 步，目标 ${o.steps.target.toLocaleString('zh-CN')} 步`;
   const sleepProgress=o.sleep?.observedAt?`入睡 · ${eventTaskStamp(o.sleep.observedAt,o.timezone)}`:'';
   const status=o.sleep||o.health?(o.result==='completed'?'已完成':o.result==='unconfirmed'?'未完成':'待自动更新'):o.steps?(o.result==='completed'?'已完成':o.result==='missed'?'未完成':!stepProgress||Date.parse(o.steps.endAt)<=eventWorkspace.taskNow()?'待自动更新':'进行中'):{completed:'已完成',ignored:'已忽略',skipped:'已跳过',unconfirmed:'未确认',pending:Date.parse(a.action_until)<=eventWorkspace.taskNow()?'动作已截止':actions.includes('completed')?'待完成':'待执行'}[o.result];
   const buttons=pending?'提交中':actions.map(action=>`<button class="task-detail-link" data-action="event-occurrence-action" data-choice="${action}" data-task-id="${esc(task.id)}" data-occurrence-id="${esc(o.id)}" data-revision="${o.revision}">${action==='completed'?'完成':'忽略'}</button>`).join('');
-  const deadlines=occurrenceDeadlines(o);
+  const deadlines=o.reminderRepeat?'':occurrenceDeadlines(o);
+  const timeLabel=showTimeLabel?(o.reminderRepeat?'提醒时间 · ':'安排时间 · '):'';
   const issues=goal.decisionIssues??[];
   const warnings=issues.filter(issue=>issue.occurrenceId===o.id).map(issue=>`<p>${esc(issue.text)}</p>`).join('');
   const detailLink=detail?'':`<button class="task-detail-link" data-action="event-task-detail" data-occurrence-id="${esc(o.id)}" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button>`;
-  return `<article class="task-row event-task-card" id="event-task-${esc(o.id)}"><div><strong>${esc(title)}</strong>${a.route?`<p>路线 · ${esc(a.route)}</p>`:''}${warnings}${suggestionChoices(o.id)}${stepProgress||sleepProgress||o.health?.observation?`<p>${esc(stepProgress||sleepProgress||o.health.observation)}</p>`:''}${detail?taskRequirements(task,title):''}<p>${showTimeLabel?'安排时间 · ':''}${esc(eventTaskStamp(a.scheduled_at,o.timezone))}</p>${deadlines}</div><div class="event-task-meta"><span class="task-row-status">${blocked&&o.result==='pending'?'等待条件':status}</span><div class="event-task-links">${buttons}${detailLink}</div></div></article>`;
+  return `<article class="task-row event-task-card" id="event-task-${esc(o.id)}"><div><strong>${esc(title)}</strong>${a.route?`<p>路线 · ${esc(a.route)}</p>`:''}${warnings}${suggestionChoices(o.id)}${stepProgress||sleepProgress||o.health?.observation?`<p>${esc(stepProgress||sleepProgress||o.health.observation)}</p>`:''}${detail?taskRequirements(task,title):''}<p>${timeLabel}${esc(eventTaskStamp(a.scheduled_at,o.timezone))}</p>${deadlines}</div><div class="event-task-meta"><span class="task-row-status">${blocked&&o.result==='pending'?'等待条件':status}</span><div class="event-task-links">${buttons}${detailLink}</div></div></article>`;
 }
 function occurrenceDeadlines(o) {
   return [['动作截止',o.arrangement.action_until],['确认截止',o.arrangement.confirm_until]].filter(([,at])=>at)
@@ -1155,10 +1157,13 @@ app.addEventListener('click', async event => {
         if (workspace===eventWorkspace) {
           await workspace.sync({afterCurrent:true});
           const failure=workspace.occurrenceFailure(eventId);
-          if (failure&&workspace===eventWorkspace) notice(failure);
-          else if (workspace===eventWorkspace && screen==='task' && selectedOccurrenceId===occurrenceId &&
-              !workspace.taskById(workspace.view().activeGoalId,taskId,occurrenceId)) {
-            screen=eventTaskDetailOrigin;render();
+          if (workspace===eventWorkspace) {
+            const occurrence=workspace.taskById(workspace.view().activeGoalId,taskId,occurrenceId)?.occurrence;
+            if (failure) notice(failure);
+            else if (choice==='completed'&&occurrence?.reminderRepeat&&occurrence.result==='completed') notice('本次已完成');
+            if (!occurrence && screen==='task' && selectedOccurrenceId===occurrenceId) {
+              screen=eventTaskDetailOrigin;render();
+            }
           }
         }
       } catch(error) {if (workspace===eventWorkspace) notice(error.message);}
