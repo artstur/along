@@ -371,7 +371,7 @@ docker exec along-host node host/pair-code.mjs u_1a2b3c4d
 # 吊销某用户的绑定
 docker exec along-host node host/pair-code.mjs --revoke u_1a2b3c4d
 
-# 立即跑一次记忆维护（平时是每天 03:00）：把调度拨到过去
+# 立即跑一次记忆维护：把目标账号的调度拨到过去
 docker exec along-superagent node -e '
 const {DatabaseSync}=require("node:sqlite");
 const db=new DatabaseSync("/var/lib/along/data/along.sqlite");
