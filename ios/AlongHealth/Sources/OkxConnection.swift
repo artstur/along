@@ -35,7 +35,7 @@ struct OKXConnectionSheet: View {
                                     .multilineTextAlignment(.trailing)
                             }
                         }
-                        LabeledContent("数据传递", value: snapshot.syncState == "received" ? "云端已接收" : "等待同步至云端")
+                        LabeledContent("数据传递", value: snapshot.syncState == "received" ? "已连接" : "等待同步至云端")
                         if let summary = snapshot.summary {
                             LabeledContent("交易账户权益（USD）", value: summary.equity)
                             LabeledContent("资产种类", value: String(summary.assetCount))

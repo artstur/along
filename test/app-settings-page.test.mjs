@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {installDomStub} from './dom-stub.mjs';
+
+const sheetLabel=readFileSync(new URL('../web/index.html',import.meta.url),'utf8').match(/<dialog id="sheet" aria-labelledby="([^"]+)"/)?.[1];
+function assertSheetName(title) {
+  assert.equal(sheetLabel,'sheet-title');
+  assert.match(document.querySelector('#sheet').innerHTML,new RegExp(`<h2 id="${sheetLabel}">${title}</h2>`));
+}
 
 // 设置页的验收（工单 TASK-88）：
 //   - 能从应用内进入设置，看得到昵称、数据源、服务端配对三段与当前状态；
@@ -25,7 +32,7 @@ const settle=async()=>{for(let i=0;i<6;i++)await new Promise(r=>setImmediate(r))
 const sources=dom=>dom.app.innerHTML.split('aria-label="数据源"')[1]?.split('aria-label="Along 服务"')[0]??'';
 let serial=0;
 
-async function app({storage={},paired=false,health=null,healthRefresh=null,request=null,source=null}={}) {
+async function app({storage={},paired=false,health=null,healthRefresh=null,request=null,source=null,locationBridge=null}={}) {
   const base={};
   if (paired) {
     base[AGENT_KEY]=JSON.stringify({baseURL:HOST,token:'b'.repeat(64),trustPolicy:'system-pki-v1',bindingScopeId:'scope-1'});
@@ -48,7 +55,8 @@ async function app({storage={},paired=false,health=null,healthRefresh=null,reque
       if (input.path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID};
       return {};},
     notification:async()=>({scheduled:true}),
-    ...(source?{source}:{})};
+    ...(source?{source}:{}),
+    ...(locationBridge?{location:locationBridge}:{})};
   if (request) globalThis.window.AlongAgentBridge.request=request;
   await import('../web/app.mjs?settings='+ ++serial);
   await settle();
@@ -125,6 +133,7 @@ test('workspace reset confirms once, reuses a lost receipt, and opens an empty w
   const choose=action=>dialog.dispatch('click',{target:{closest:()=>({dataset:{action}})}});
   await dom.click({action:'workspace-reset'});
   assert.match(dialog.innerHTML,/删除历史工单，停止提醒。已记住的长期偏好会保留/);
+  assertSheetName('重置目标和任务？');
   await choose('workspace-reset-cancel');
   assert.deepEqual(resets,[]);
   await dom.click({action:'workspace-reset'});
@@ -141,6 +150,52 @@ test('workspace reset confirms once, reuses a lost receipt, and opens an empty w
   assert.deepEqual(dom.read(`along.event-workspace.v1:${UID}`).goals,{});
   assert.equal(dom.read(`along.event-workspace.v1:${UID}`).workspaceVersion,1);
   assert.equal(dom.read(EVENT_KEY).userId,UID);
+});
+
+test('the goal conversation confirms deletion and returns to the remaining goal or the empty workspace',async()=>{
+  const deletes=[];
+  const items=['g_first','g_second'].map((goalId,index)=>({seq:index+1,userId:UID,kind:'goal_updated',goalId,payload:{snapshot:{
+    goal:{id:goalId,domain:'custom',status:'active',currentRevision:1},
+    revision:{goalId,revision:1,status:'active',title:['一个用于验证目标删除的长目标名称','另一个目标'][index]},tasks:[],
+  }}}));
+  const dom=await app({paired:true,request:async ({path,body})=>{
+    if (path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID,goalDelete:1};
+    if (path==='/sync') return {workspace:{version:0,afterSeq:0},items:items.filter(i=>i.seq>body.after_seq)};
+    if (path==='/sync/ack') return {acked:body.seqs.length};
+    if (path!=='/goals/delete') throw Error(path);
+    deletes.push(body);
+    if (deletes.length===1) throw Error('response lost after commit');
+    return body;
+  }});
+  const dialog=document.querySelector('#sheet');
+  const choose=action=>dialog.dispatch('click',{target:{closest:()=>({dataset:{action}})}});
+  assert.doesNotMatch(dom.app.innerHTML,/data-action="goal-delete"/);
+  await dom.click({action:'event-chat'});
+  assert.match(dom.app.innerHTML,/goal-conversation-title/);
+  await dom.click({action:'goal-delete'});
+  assert.match(dialog.innerHTML,/一个用于验证目标删除的长目标名称/);
+  assert.match(dialog.innerHTML,/任务、对话、工单和提醒/);
+  assertSheetName('删除目标？');
+  await choose('goal-delete-cancel');
+  assert.deepEqual(deletes,[]);
+  await dom.click({action:'goal-delete'});
+  await choose('goal-delete-confirm');
+  await settle();
+  assert.match(dom.app.innerHTML,/重试删除/);
+  await dom.click({action:'goal-delete'});
+  await settle();
+  assert.deepEqual(deletes,[deletes[0],deletes[0]]);
+  assert.equal(deletes[0].goal_id,'g_first');
+  assert.doesNotMatch(dom.app.innerHTML,/一个用于验证目标删除的长目标名称/);
+  assert.match(dom.app.innerHTML,/另一个目标/);
+  await dom.click({action:'event-chat'});
+  await dom.click({action:'goal-delete'});
+  await choose('goal-delete-confirm');
+  await settle();
+  assert.equal(deletes[2].goal_id,'g_second');
+  assert.deepEqual(dom.read(`along.event-workspace.v1:${UID}`).goals,{});
+  assert.match(dom.app.innerHTML,/新建/);
+  assert.doesNotMatch(dom.app.innerHTML,/data-action="goal-delete"/);
 });
 
 test('a nickname can be set and is shown again after a restart, and the UID is untouched',async()=>{
@@ -218,6 +273,34 @@ test('the data source section shows the real connection state and can retry a fa
   assert.ok(dom.calls.includes('health-connect'),'健康连接走既有的原生授权流程');
 });
 
+test('the Apple Health fallback sheet has an accessible title',async()=>{
+  const dom=await app({paired:true});
+  await dom.click({action:'open-settings'});
+  window.AlongHealthBridge=undefined;
+  await dom.click({action:'event-health-connect'});
+  assert.match(document.querySelector('#sheet').innerHTML,/只有 iPhone App 可以读取 Apple Health/);
+  assertSheetName('连接 Apple Health');
+});
+
+test('a connected location uses a quiet refresh with unified icons and errors restore retry',async()=>{
+  let value={permission:'always',last_synced_at:'2026-11-30T15:00:00Z'};
+  const calls=[];
+  const dom=await app({paired:true,locationBridge:async action=>{calls.push(action);return value;}});
+  await dom.click({action:'open-settings'});
+  await settle();
+  assert.equal((sources(dom).match(/<svg/g)||[]).length,2,'健康与位置都使用统一的 SVG 图标');
+  assert.doesNotMatch(sources(dom),/>♥<|>⌖</,'设置页不再混用文字符号');
+  assert.match(sources(dom),/settings-quiet-action" data-action="settings-location"[^>]*>刷新/,'正常位置只显示弱化的刷新');
+  assert.doesNotMatch(sources(dom),/>同步</,'不再把重新采集位置称为同步');
+  await dom.click({action:'settings-location'});
+  await settle();
+  assert.deepEqual(calls,['status','connect'],'刷新仍走既有原生采集与上报');
+  value={permission:'always',error:'location failed'};
+  await dom.click({action:'settings-location'});
+  await settle();
+  assert.match(sources(dom),/data-action="settings-location"[^>]*>重试/,'位置失败时恢复重试操作');
+});
+
 test('a native readback without any value is not reported as connected',async()=>{
   const dom=await app({paired:true,healthRefresh:async()=>({steps:null,selectedTypes:['steps'],contextReviewAllowed:true})});
   await settle();
@@ -248,12 +331,25 @@ test('an unpaired user can complete pairing from the settings page',async()=>{
   assert.equal(JSON.parse(dom.storage.get(AGENT_KEY)).token,'c'.repeat(64),'配对凭据按既有方式落盘');
 });
 
-test('a paired user keeps connecting after an upgrade and can retry a broken connection',async()=>{
-  const dom=await app({paired:true});
+test('a healthy service hides retry and a broken connection restores it until recovery',async()=>{
+  let available=false,probes=0;
+  const dom=await app({paired:true,request:async input=>{
+    if (input.path==='/connection/status') {
+      probes++;
+      if (!available) throw Error('offline');
+      return {along:true,ready:true,eventProtocol:1,userId:UID};
+    }
+    return {};
+  }});
   await dom.click({action:'open-settings'});
-  assert.match(dom.app.innerHTML,/已连接/,'已配对且检查通过时显示已连接');
+  assert.match(dom.app.innerHTML,/服务暂不可用/);
+  assert.match(dom.app.innerHTML,/data-action="settings-retry-connection"/,'失败时显示重试');
+  available=true;
   await dom.click({action:'settings-retry-connection'});
-  assert.ok(dom.calls.includes('/connection/status'),'重试走既有的连接检查');
+  await settle();
+  assert.match(dom.app.innerHTML,/已连接/,'恢复后显示已连接');
+  assert.doesNotMatch(dom.app.innerHTML,/data-action="settings-retry-connection"/,'正常已连接时不显示重试');
+  assert.equal(probes,2,'重试仍走既有连接检查');
   assert.equal(JSON.parse(dom.storage.get(AGENT_KEY)).token,'b'.repeat(64),'重试不换掉已有凭据');
 });
 
@@ -278,6 +374,22 @@ test('the settings page returns to where it was opened from',async()=>{
   await dom.click({action:'open-settings'});
   await dom.click({action:'settings-back'});
   assert.doesNotMatch(dom.app.innerHTML,/data-action="open-settings"[\s\S]*数据源/,'返回后不再显示设置页');
+});
+
+test('nickname save is enabled only by an effective edit and disabled again after saving',async()=>{
+  const scope=`${ORIGIN}|${UID}`;
+  const dom=await app({paired:true,storage:{[PROFILE_KEY]:JSON.stringify({version:2,nicknames:{[scope]:'旧名字'}})}});
+  await dom.click({action:'open-settings'});
+  assert.match(dom.app.innerHTML,/<button class="button" type="submit" disabled>保存<\/button>/,'未修改时保存置灰');
+  const save=dom.app.querySelector('#nickname-form button[type="submit"]');
+  const input=value=>dom.app.dispatch('input',{target:{matches:selector=>selector.includes('nickname'),value}});
+  await input('新名字');
+  assert.equal(save.disabled,false,'有修改时保存可用');
+  await input('  旧名字  ');
+  assert.equal(save.disabled,true,'清洗后没有实际修改时仍置灰');
+  await input('新名字');
+  await dom.submitForm('nickname-form',{nickname:'新名字'});
+  assert.match(dom.app.innerHTML,/<button class="button" type="submit" disabled>保存<\/button>/,'保存后重新置灰');
 });
 
 test('a nickname being typed survives a background redraw and is not saved until the user does',async()=>{
@@ -419,4 +531,35 @@ test('a second nickname save follows the first acknowledged edit',async()=>{
   await settle();
   assert.equal(nickname,'第二次');
   assert.deepEqual(writes,[{nickname:'第一次',revision:0},{nickname:'第二次',revision:1}]);
+});
+
+test('我的记忆 uses a plain-text reading card without copy actions and discards replies after leaving',async()=>{
+  const text='偏好 <em>轻徒步</em>。';
+  let delayed=false,finish;
+  const version='a'.repeat(64);
+  const dom=await app({paired:true,request:async ({path})=>{
+    if (path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID};
+    if (path==='/memory/document') {
+      if (delayed) return new Promise(resolve=>{finish=resolve;});
+      return {version,workspace_version:0,updated_at:'2026-11-30T01:00:00Z',sections:[{title:'活动偏好',paragraphs:[text]}]};
+    }
+    return {items:[]};
+  }});
+  await dom.click({action:'open-settings'});
+  assert.match(dom.app.innerHTML,/settings-account-card[\s\S]*settings-memory-link/,'账号卡片要包含记忆入口');
+  assert.match(dom.app.innerHTML,/settings-memory-copy">查看 Along 记住的背景与偏好/,'入口要有简短用途');
+  await dom.click({action:'memory-open'});
+  await settle();
+  assert.match(dom.app.innerHTML,/memory-card/,'正文要放在独立阅读卡片中');
+  assert.match(dom.app.innerHTML,/最后更新/);
+  assert.match(dom.app.innerHTML,/<h2>我的记忆<\/h2>[\s\S]*<h3>活动偏好<\/h3>/);
+  assert.match(dom.app.innerHTML,/偏好 &lt;em&gt;轻徒步&lt;\/em&gt;/);
+  assert.doesNotMatch(dom.app.innerHTML,/<em>轻徒步|memory-copy|复制全文|>复制</);
+  delayed=true;
+  await dom.fireWindow('along-foreground');
+  assert.equal(typeof finish,'function');
+  await dom.click({action:'memory-back'});
+  finish({version:'b'.repeat(64),workspace_version:0,updated_at:null,sections:[{title:'旧回复',paragraphs:['过时正文']}]});
+  await settle();
+  assert.doesNotMatch(dom.app.innerHTML,/过时正文|轻徒步/);
 });

@@ -19,7 +19,7 @@ import {failLimitFromEnv, stateDir} from '../host/pairing.mjs';
 // - README 隐私表：「凭证只留服务端」「部署面收敛（云端仅 443 + 配对码按来源失败限速）」
 //   「证书钉扎（本地 30 天/云端 3650 天自签）」与连接凭证哈希段落的 pairings.json 每用户一条
 //   多绑定口径（旧 pairing.json 单文件路径移除）；
-// - docs/README.md：云端部署索引条目与阅读边界（上线按 Runbook §6.4 由用户手动执行）；
+// - docs/README.md：当前部署手册与早期设计记录各自可达；
 // - 本设计文档 Runbook 定稿：§6.4 定稿说明、dsh 调用形态与 deploy/agent-runner.mjs 的 spawn 一致
 //   （设计期 `--profile headless` 仅以废弃说明出现）、冒烟期望（横幅/指纹/到期时间/多用户不打码）
 //   与 host/agent-host.mjs 启动横幅实现一致、§6.1 风险行同口径、§4-M7 施工记录（SD-6）；
@@ -64,8 +64,8 @@ test('AGENTS.md §4：状态目录三形态与云端部署条目（§2.3 修正 
   // 三形态口径：直接 agent-host 默认 / activate / 云端挂载卷，与设计文档 §2.3-2 的可执行口径一致。
   assert.ok(s4.includes('状态目录由 `ALONG_AGENT_STATE_DIR` 决定，默认 `~/.along/agent-host/`（直接 `npm run agent-host`）；`npm run activate` 用 `~/.along/phone-test/`；云端部署用挂载卷（`/opt/along/data/host`）'),'§4 状态目录三形态口径不符');
   assert.ok(s4.includes('环境变量见 `README.md` 与 `deploy/env.example`'),'§4 环境变量指引缺失');
-  // 云端部署形态条目：指向设计文档、Mac 回退保留、无模式开关。
-  assert.ok(s4.includes('云端部署形态（一台云主机 + Docker Compose、2 个静态用户、每用户一次性配对码）的设计、决策与上线 Runbook 见 `docs/cloud-deploy-multi-user.md`'),'§4 云端部署条目缺失或口径不符');
+  // 云端部署条目指向现行部署手册。
+  assert.ok(s4.includes('云端部署形态（一台云主机 + Docker Compose、2 个静态用户、每用户一次性配对码）的安装、探活与回退统一见 `deploy/README.md`'),'§4 云端部署条目缺失或口径不符');
   assert.ok(s4.includes('Mac 本地 Host 用于事件协议开发。iPhone Build 95 起只配对云端 HTTPS。'),'§4 本地 Host 和 iPhone 云端配对口径缺失');
   assert.ok(s4.includes('云端与本地共用同一套源码，不新增模式开关'),'§4 无模式开关口径缺失');
   // 旧措辞（只写一种本地状态目录）已移除。
@@ -92,7 +92,7 @@ test('README 配置段：状态目录三形态与 M1–M4 新增变量登记',()
   assert.ok(readmeConfig.includes('`~/.along/phone-test/`'),'配置段缺 phone-test 状态目录');
   assert.ok(readmeConfig.includes('`/opt/along/data/host`'),'配置段缺云端挂载卷状态目录');
   assert.ok(readmeConfig.includes('`deploy/env.example`'),'配置段缺 env.example 指引');
-  assert.ok(readmeConfig.includes('[云端部署与多用户](docs/cloud-deploy-multi-user.md)'),'配置段缺云端部署文档链接');
+  assert.ok(readmeConfig.includes('](deploy/README.md)'),'配置段缺云端部署文档链接');
   for (const name of ['ALONG_AGENT_STATE_DIR','ALONG_TLS_DAYS','ALONG_TLS_CN','ALONG_TLS_MODE','ALONG_BRIDGE_TOKEN_FILE','ALONG_PAIR_FAIL_LIMIT']) {
     assert.ok(readmeConfig.includes(`\`${name}\``),`配置表缺少 ${name}`);
   }
@@ -149,11 +149,12 @@ test('README 隐私表按云端形态改写（§2.3 修正 1 落点）',()=>{
   assert.ok(!readmePrivacy.includes('pairing.json'),'旧单文件 pairing.json 路径残留');
 });
 
-test('docs/README.md：云端部署索引条目与阅读边界',()=>{
-  assert.ok(docsIndex.includes('[云端部署与多用户](cloud-deploy-multi-user.md)'),'索引缺云端部署条目');
-  assert.ok(docsIndex.includes('云端部署与 2 用户（host/agent 上云、配对多绑定、Runbook）'),'索引条目描述不符');
-  // 阅读边界写准：上线不由文档自动执行。
-  assert.ok(docsIndex.includes('设计与施工记录；上线按 Runbook §6.4 由用户手动执行'),'阅读边界口径不符');
+test('docs/README.md：部署手册与历史决策各有入口',()=>{
+  const current=section(docsIndex,'## 当前使用与实现','## 设计与验收依据');
+  const history=section(docsIndex,'## 兼容与历史参考','## 开发与质量流程');
+  assert.ok(current.includes('](../deploy/README.md)'));
+  assert.ok(history.includes('](cloud-deploy-multi-user.md)'));
+  assert.ok(existsSync(join(ROOT,'deploy','README.md')));
 });
 
 test('Runbook 指向经过认证的 runner 冒烟并复用现有发码命令',()=>{

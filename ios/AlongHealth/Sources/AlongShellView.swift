@@ -33,7 +33,7 @@ struct AlongHealthApp: App {
                     OKXConnectionSheet(goalID: connection.goalID, onClose: { bridge.okxConnection = nil })
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { bridge.resumeForeground() }
+                    if phase == .active { bridge.resumeForeground(); bridge.refreshVisibleDocument() }
                     if phase == .background { bridge.pauseForeground() }
                 }
         }
@@ -61,8 +61,11 @@ struct WebPageRecovery {
         case fail(String)
     }
 
-    /// 已经用掉几次重试。
-    private(set) var attempts = 0
+    private static let retryLimit = 3
+    private static let failureMessage = "页面进程意外退出，请重新打开 App"
+
+    /// 已经用掉几次重试；到达上限后保持在上限。
+    private var attempts = 0
 
     /// 当前在飞的那次加载。用身份标识记录，不依赖 WebKit 类型：取消回调到达时，
     /// 只有「正在飞的那次」才真的结束了，被顶掉的那次取消不算。
@@ -72,9 +75,10 @@ struct WebPageRecovery {
     var hasLoadInFlight: Bool { pendingLoad != nil }
 
     /// 下一步怎么走：前三次自己重载，第四次起才让用户看到失败页。
-    mutating func next() -> Action {
+    mutating func nextAction() -> Action {
+        guard attempts < Self.retryLimit else { return .fail(Self.failureMessage) }
         attempts += 1
-        return attempts <= 3 ? .reload : .fail("页面进程意外退出，请重新打开 App")
+        return .reload
     }
 
     /// 一次加载开始。
@@ -85,8 +89,11 @@ struct WebPageRecovery {
         if pendingLoad === token { pendingLoad = nil }
     }
 
-    /// 页面重新加载成功：预算清零，之后再出问题仍有完整预算。
-    mutating func reset() { attempts = 0 }
+    /// 页面真的加载成功才结束在飞状态并恢复完整重试预算。
+    mutating func loadSucceeded(_ token: AnyObject) {
+        attempts = 0
+        loadEnded(token)
+    }
 }
 
 @MainActor
@@ -123,6 +130,10 @@ final class AlongBridgeModel: ObservableObject {
 
     func resumeForeground() { startObservers(); refreshHealth(); requestHealthEventSync(); PhoneSourceCoordinator.shared.resumeForeground() }
     func pauseForeground() { reader.stopObserving() }
+
+    func refreshVisibleDocument() {
+        webView?.evaluateJavaScript("window.dispatchEvent(new Event('along-foreground'))")
+    }
 
     private var savedSelection: Set<HealthMetric> {
         Set((UserDefaults.standard.stringArray(forKey: "along.health.selectedTypes") ?? []).compactMap(HealthMetric.init(rawValue:)))
@@ -437,7 +448,7 @@ enum AlongConnectionStore {
 
 struct AlongWebView: UIViewRepresentable {
     @ObservedObject var bridge: AlongBridgeModel
-    private let site = URL(string: "along://app/index.html?build=140")!
+    private let site = URL(string: "along://app/index.html?build=149")!
 
     func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
 
@@ -455,6 +466,9 @@ struct AlongWebView: UIViewRepresentable {
         configuration.userContentController = controller
         configuration.setURLSchemeHandler(BundledWebSchemeHandler(), forURLScheme: "along")
         let webView = WKWebView(frame: .zero, configuration: configuration)
+        LocationEventDelivery.shared.onStatusChange = { [weak webView] in
+            webView?.evaluateJavaScript("window.dispatchEvent(new Event('along-location-status'))")
+        }
         webView.scrollView.bounces = false
         context.coordinator.attach(webView)
         EventTaskNotifications.shared.attach(context.coordinator)
@@ -525,6 +539,16 @@ struct AlongWebView: UIViewRepresentable {
           const id = newId();
           agentPending.set(id, {resolve, reject});
           window.webkit.messageHandlers.alongAgent.postMessage({id, operation: 'source', action, goalId});
+        }),
+        location: action => new Promise((resolve, reject) => {
+          const id = newId();
+          agentPending.set(id, {resolve, reject});
+          window.webkit.messageHandlers.alongAgent.postMessage({id, operation: 'location', action});
+        }),
+        copyMemory: (text, bindingScopeId) => new Promise((resolve, reject) => {
+          const id = newId();
+          agentPending.set(id, {resolve, reject});
+          window.webkit.messageHandlers.alongAgent.postMessage({id, operation: 'copyMemory', text, bindingScopeId});
         }),
         dailyReminderStatus: value => window.AlongAgentBridge.notification('dailyReminderStatus', value),
         pendingGoalReminder: goalKey => window.AlongAgentBridge.notification('upcomingGoalReminder', {goalKey}),
@@ -598,6 +622,33 @@ struct AlongWebView: UIViewRepresentable {
             } else if message.name == "alongHealthClear" {
                 Task { @MainActor in bridge.clearHealth(id: id, webView: webView) }
             } else {
+                if body["operation"] as? String == "copyMemory" {
+                    Task { @MainActor in
+                        guard origin.protocol == "along", origin.host == "app",
+                              let scope = body["bindingScopeId"] as? String,
+                              AlongConnectionStore.load()?["bindingScopeId"] == scope,
+                              let text = body["text"] as? String, !text.isEmpty else {
+                            Self.deliverAlongResult(id: id, result: ["ok": false, "error": "当前记忆已更新"], webView: webView)
+                            return
+                        }
+                        UIPasteboard.general.string = text
+                        Self.deliverAlongResult(id: id, result: ["ok": true, "value": true], webView: webView)
+                    }
+                    return
+                }
+                if body["operation"] as? String == "location" {
+                    guard origin.protocol == "along", origin.host == "app",
+                          let action = body["action"] as? String, ["status", "connect"].contains(action) else {
+                        Self.deliverAlongResult(id: id, result: ["ok": false, "error": "请在 Along App 中连接位置"], webView: webView)
+                        return
+                    }
+                    Task { @MainActor in
+                        let location = LocationEventDelivery.shared
+                        if action == "connect" { location.action() }
+                        Self.deliverAlongResult(id: id, result: ["ok": true, "value": location.status()], webView: webView)
+                    }
+                    return
+                }
                 if body["operation"] as? String == "source" {
                     guard origin.protocol == "along", origin.host == "app",
                           let goalID = body["goalId"] as? String,
@@ -649,6 +700,7 @@ struct AlongWebView: UIViewRepresentable {
                                 guard origin.protocol == "along", origin.host == "app",
                                       let value = body["value"] as? [String: Any] else { throw AgentBridgeError.invalidConfiguration }
                                 guard let saved = AlongConnectionStore.savePairedConnection(value) else { throw AgentBridgeError.invalidConfiguration }
+                                LocationEventDelivery.shared.restore()
                                 result = ["ok": true, "value": saved]
                             } else { result = ["ok": true, "value": try Self.connectionOperation(body)] }
                         }
@@ -748,7 +800,7 @@ struct AlongWebView: UIViewRepresentable {
                   components.user == nil, components.password == nil,
                   components.path.isEmpty, components.query == nil, components.fragment == nil,
                   let path = input["path"] as? String,
-                  (["/pair", "/connection/status", "/events", "/sync", "/sync/ack", "/profile", "/workspace/reset"].contains(path) || (privateNotificationRequest && ["/notifications/device","/notifications/scheduled"].contains(path)) || (privateSourceRequest && path == "/sources/device")),
+                  (["/pair", "/connection/status", "/events", "/sync", "/sync/ack", "/profile", "/memory/document", "/workspace/reset", "/goals/delete"].contains(path) || (privateNotificationRequest && ["/notifications/device","/notifications/scheduled"].contains(path)) || (privateSourceRequest && ["/sources/device", "/sources/location"].contains(path))),
                   let body = input["body"] as? [String: Any],
                   let url = URL(string: base + path)
             else { throw AgentBridgeError.invalidConfiguration }
@@ -810,8 +862,7 @@ struct AlongWebView: UIViewRepresentable {
                 }
             }
 #endif
-            recovery.reset()
-            recovery.loadEnded(navigation)
+            recovery.loadSucceeded(navigation)
             bridge.webLoading = false
             bridge.webError = nil
             webReady = true
@@ -861,14 +912,13 @@ struct AlongWebView: UIViewRepresentable {
 
         /// 内容进程退出后自己把页面重新加载回来；重试有上限，连续失败才显示失败页。
         private func recoverWebPage(_ webView: WKWebView) {
-            switch recovery.next() {
+            webReady = false
+            switch recovery.nextAction() {
             case .reload:
-                webReady = false
                 bridge.webLoading = true
                 bridge.webError = nil
                 webView.reload()
             case .fail(let message):
-                webReady = false
                 bridge.webLoading = false
                 bridge.webError = message
             }
