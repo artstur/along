@@ -36,6 +36,7 @@
     stateDir: /var/lib/dsh/state
     alongStateDir: /var/lib/along/data
     alongBridgeTokenFile: /var/lib/along/data/bridge-token
+    alongMaintenanceTime: hourly
     # Hy-Memory：superagent 自己拉起这个 python 进程跑 scripts/along-memory-service.py
     # （JSONL over stdio）。python 解释器随镜像提供（cp312 wheel 需要 3.12），
     # 依赖树作为只读卷挂在解释器的 site-packages 上；envFile 是 0600 的供应商配置，
