@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=144';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=144';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=144';
-import {recommendationCard} from './recommendations.mjs?v=144';
-import {dataSourceProvider} from './data-sources.mjs?v=144';
-import {taskResultBodyRelevant} from './task-results.mjs?v=144';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=144';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=144';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=144';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=145';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=145';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=145';
+import {recommendationCard} from './recommendations.mjs?v=145';
+import {dataSourceProvider} from './data-sources.mjs?v=145';
+import {taskResultBodyRelevant} from './task-results.mjs?v=145';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=145';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=145';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=145';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -56,6 +56,7 @@ let screen = 'home';
 // 设置页从哪儿进的：返回时回到那一页，不把用户丢回首页。
 let settingsFrom = 'home';
 let nativeLocationStatus;
+let memoryDocument=null,memoryRequest=null,memoryFailed=false;
 let locationStatusRequest = 0;
 // 设置页里正在输入、尚未保存的昵称。null 表示没在编辑，页面显示已保存的值。
 // 草稿要带上它属于哪一对身份：换绑到另一台 Host（或另一个 UID）之后，
@@ -107,6 +108,7 @@ function eventConnection() {
   return agentConfig.bindingScopeId&&validUserId(saved?.userId)&&saved.bindingScopeId===agentConfig.bindingScopeId&&saved.bindingOrigin===originOf(agentConfig.baseURL)?saved:null;
 }
 function disconnectEventWorkspace() {
+  clearMemoryDocument();
   eventWorkspace?.dispose();
   eventWorkspace=null;
   eventWorkspaceBinding=null;
@@ -141,7 +143,8 @@ function connectEventWorkspace(userId) {
         if (resetConfirmation) {resetConfirmation=null;sheet.close();}
         if (goalDeleteConfirmation) {goalDeleteConfirmation=null;sheet.close();}
         settingsFrom='home';
-        if (screen!=='settings') screen='home';
+        if (screen==='memory') refreshChangedMemory();
+        else if (screen!=='settings') screen='home';
       },onResetConfirmed:()=>{
         if (eventWorkspace!==workspace) return;
         screen='home';settingsFrom='home';notice('已重置');
@@ -153,8 +156,9 @@ function connectEventWorkspace(userId) {
         if (wasSelected) {
           selectedEventTaskId=null;focusedEventRecommendation=null;eventTaskDetailOrigin='home';
           agentBusy=false;agentBusyOwner=null;
-          if (screen!=='settings') screen='home';
+          if (screen!=='settings'&&screen!=='memory') screen='home';
         }
+        if (screen==='memory') refreshChangedMemory();
       },onChange:()=>{
         if (eventWorkspace===workspace) renderEventUpdate();
       },
@@ -165,7 +169,7 @@ function connectEventWorkspace(userId) {
     if (health!==state) persistHealthState(health);
     const view=eventWorkspace.view();
     waitingForSavedGoal=!view.activeGoalId&&!view.composing;
-    screen=screen==='settings'?'settings':view.activeGoalId||workspace.workspaceVersion()&&!view.composing?'home':'agent';
+    screen=screen==='settings'||screen==='memory'?screen:view.activeGoalId||workspace.workspaceVersion()&&!view.composing?'home':'agent';
   }
 }
 let nativeHealthStatus=window.AlongHealthBridge?.refresh?'checking':'available';
@@ -249,6 +253,7 @@ async function refreshAgentConnection() {
     render();
     void eventWorkspace.sync();
     void syncNickname();
+    if (screen==='memory') void readMemoryDocument();
     void Promise.resolve(window.AlongHealthBridge?.healthEvents?.()).catch(()=>{});
   } catch(error) {
     if (agentConfig!==config||seq!==agentProbeSeq) return;
@@ -540,6 +545,80 @@ function locationSourceCard() {
     {id:'settings-location',label:permission==='foreground'?'允许后台':'同步'},true);
 }
 
+function clearMemoryDocument() {
+  memoryDocument=null;
+  memoryRequest=null;
+  memoryFailed=false;
+}
+
+function refreshChangedMemory() {
+  clearMemoryDocument();
+  render();
+  void readMemoryDocument();
+}
+
+async function readMemoryDocument() {
+  if (screen!=='memory'||memoryRequest) return;
+  const config=agentConfig,userId=currentUserId(),workspace=eventWorkspace?.workspaceVersion();
+  if (!userId||!config.token) return;
+  const request={};
+  memoryRequest=request;
+  const current=()=>screen==='memory'&&memoryRequest===request&&agentConfig===config&&currentUserId()===userId;
+  try {
+    const value=await agentCall(config,'/memory/document',{});
+    if (!current()) return;
+    const nowWorkspace=eventWorkspace?.workspaceVersion();
+    if (!value||typeof value.version!=='string'||!/^[a-f0-9]{64}$/.test(value.version)||
+        !Number.isSafeInteger(value.workspace_version)||value.workspace_version<0||
+        (value.updated_at!==null&&(typeof value.updated_at!=='string'||!Number.isFinite(Date.parse(value.updated_at))))||
+        !Array.isArray(value.sections)||value.sections.some(section=>!section||typeof section.title!=='string'||
+          !Array.isArray(section.paragraphs)||section.paragraphs.some(paragraph=>typeof paragraph!=='string'))) throw Error('记忆文档响应无效');
+    if (value.workspace_version<Math.max(nowWorkspace??workspace??0,memoryDocument?.workspace_version??0)) return;
+    const changed=memoryFailed||memoryDocument?.version!==value.version||memoryDocument?.updated_at!==value.updated_at||
+      memoryDocument?.workspace_version!==value.workspace_version;
+    memoryDocument=value;
+    memoryFailed=false;
+    if (changed) render();
+  } catch {
+    if (!current()) return;
+    const changed=memoryDocument!==null||!memoryFailed;
+    memoryDocument=null;
+    memoryFailed=true;
+    if (changed) render();
+  } finally {
+    if (memoryRequest===request) memoryRequest=null;
+  }
+}
+
+function memoryPage() {
+  const value=memoryDocument;
+  const updated=value?.updated_at?new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'short'}).format(new Date(value.updated_at)):'';
+  const body=memoryFailed?'<p role="status">暂时读不到记忆文档。</p><button class="agent-action" data-action="memory-retry">重试</button>'
+    :!currentUserId()?'<p role="status">连接 Along 后查看个人记忆。</p>'
+    :!value?'<p role="status">正在读取记忆…</p>'
+    :!value.sections.length?'<p role="status">还没有记录下来的记忆。</p>'
+    :value.sections.map(section=>`<section><h2>${esc(section.title)}</h2>${section.paragraphs.map(text=>`<p>${esc(text)}</p>`).join('')}</section>`).join('');
+  return `<div class="app-shell">${topbar()}<main class="content settings-content memory-page">
+    <div class="settings-header">${backButton('memory-back','返回设置')}<h1>我的记忆</h1>
+      ${value?.sections.length?'<button class="agent-action memory-copy" data-action="memory-copy">复制全文</button>':''}
+    </div>
+    ${updated?`<p class="memory-date">更新于 ${esc(updated)}</p>`:''}
+    <div class="memory-document">${body}</div>
+  </main></div>`;
+}
+async function copyMemoryDocument() {
+  const value=memoryDocument,scope=agentConfig.bindingScopeId;
+  if (screen!=='memory'||!value?.sections.length||!currentUserId()) return;
+  const text=value.sections.map(section=>[section.title,...section.paragraphs].join('\n\n')).join('\n\n');
+  try {
+    if (window.AlongAgentBridge?.copyMemory) await window.AlongAgentBridge.copyMemory(text,scope);
+    else await navigator.clipboard.writeText(text);
+    if (screen==='memory'&&memoryDocument===value) notice('已复制');
+  } catch {
+    if (screen==='memory'&&memoryDocument===value) notice('暂时无法复制');
+  }
+}
+
 function settingsPage(pairOpen=false) {
   const nickname=profileNickname();
   // 正在输入的昵称先记在草稿里：后台同步会重画整页，不能把用户打到一半的字抹掉。
@@ -566,6 +645,7 @@ function settingsPage(pairOpen=false) {
       </form>
       ${userId?'':'<p class="settings-note">还没有配对 Along。昵称先保存在本机，配对后归到该身份下。</p>'}
     </section>
+    <button class="settings-memory-link" data-action="memory-open">我的记忆 <span aria-hidden="true">›</span></button>
     <section class="settings-section" aria-label="数据源">
       <div class="section-heading"><h2>数据源</h2></div>
       ${sourceCard('♥','Apple Health',health,healthButton,true)}
@@ -1018,7 +1098,7 @@ function eventWorkspacePage() {
     :goal?`${goalCard}${taskTabs(screen)}${taskPanel}${screen==='home'?eventDataSources(goal):''}`:'';
   return `<div class="app-shell ${chat?'agent-shell':''}${newGoal?' new-goal-shell':''}${newGoal&&view.awaiting?' is-awaiting':''}">${topbar()}<main class="content ${chat?'agent-page':goal&&screen==='task'?'event-task-detail':''}"><div class="${chat?'agent-scroll':''}">${newGoal?'':goalPicker}${content}</div>${chat?`<div class="agent-composer-dock"><form id="agent-form" class="agent-composer"><textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" data-draft-scope="${esc(view.draftScope)}" required>${esc(eventWorkspace.draft())}</textarea><button class="agent-send" aria-label="发送" ${agentBusy?'disabled':''}>↑</button></form><p class="agent-disclaimer">Along · 一起，慢慢向前</p></div>`:''}</main></div>`;}
 function renderEventUpdate() {
-  if (!eventWorkspace) return;
+  if (!eventWorkspace||screen==='memory') return;
   if (waitingForSavedGoal&&eventWorkspace.view().activeGoalId) {
     if (screen!=='settings') screen='home';
     waitingForSavedGoal=false;
@@ -1051,6 +1131,7 @@ function renderEventUpdate() {
   }
 }
 function render() {
+  if (screen!=='memory') clearMemoryDocument();
   // Event sync redraws the workspace. Keep unsent connection fields only in the
   // currently open panel so a sync cannot close it while someone is pairing.
   const panel=connectionBusy?null:app.querySelector('[data-agent-connection][open]');
@@ -1062,7 +1143,7 @@ function render() {
   const nicknameInput=app.querySelector('#nickname-form [name="nickname"]');
   const nicknameFocused=nicknameInput===focused;
   const wasChat=Boolean(app.querySelector('.agent-scroll'));
-  app.innerHTML = screen === 'settings' ? settingsPage(pairOpen) : eventWorkspace ? eventWorkspacePage() : screen === 'agent' ? connectionPage() : home();
+  app.innerHTML = screen === 'settings' ? settingsPage(pairOpen) : screen === 'memory' ? memoryPage() : eventWorkspace ? eventWorkspacePage() : screen === 'agent' ? connectionPage() : home();
   const nextPanel=fields?.length?app.querySelector('[data-agent-connection]'):null;
   if (nextPanel) {
     nextPanel.open=true;
@@ -1202,7 +1283,12 @@ app.addEventListener('click', async event => {
   }
   // 设置页在两种链路下都能进，所以它的动作放在事件工作区分支之前。
   // 已经在设置页时不改返回目标：否则返回键会把用户留在设置页里。
+  if (action==='memory-open') {clearMemoryDocument();screen='memory';render();void readMemoryDocument();return;}
+  if (action==='memory-back') {clearMemoryDocument();screen='settings';render();return;}
+  if (action==='memory-retry') {void readMemoryDocument();return;}
+  if (action==='memory-copy') {void copyMemoryDocument();return;}
   if (action==='open-settings') {
+    if (screen==='memory') {clearMemoryDocument();screen='settings';render();return;}
     if (screen!=='settings') settingsFrom=screen;
     screen='settings';
     // 重开设置页要回读一次原生状态：Host 可能已经收过摘要，原生也可能已排队撤回，
@@ -1459,11 +1545,13 @@ function syncVisibleWorkspace(retryOnly=false) {
 function resumeNativeHealth() {
   lastNotificationCheck=0;
   syncVisibleWorkspace();
+  void readMemoryDocument();
   void refreshFromNative();
 }
 window.addEventListener('pageshow',resumeNativeHealth);
-window.addEventListener('focus', () => void refreshFromNative());
+window.addEventListener('focus', () => {void refreshFromNative();void readMemoryDocument();});
+window.addEventListener('along-foreground', () => void readMemoryDocument());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumeNativeHealth(); });
 setInterval(()=>{
-  if (document.visibilityState!=='hidden') syncVisibleWorkspace(true);
+  if (document.visibilityState!=='hidden') {syncVisibleWorkspace(true);void readMemoryDocument();}
 },3000);

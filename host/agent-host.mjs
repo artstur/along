@@ -157,7 +157,7 @@ function authorized(req) {
   refreshPairings();
   return findPairing(pairings,token);
 }
-const newLinkPaths = new Set(['/sources/location', '/events', '/sync', '/sync/ack', '/profile', '/workspace/reset', '/goals/delete', '/notifications/device', '/notifications/scheduled']);
+const newLinkPaths = new Set(['/sources/location', '/events', '/sync', '/sync/ack', '/profile', '/memory/document', '/workspace/reset', '/goals/delete', '/notifications/device', '/notifications/scheduled']);
 function requireBridgeCredential() {
   if (!bridgeToken) throw new HostError('未配置桥接凭证：设置 ALONG_BRIDGE_TOKEN_FILE 后重启 Along 服务',503);
 }
@@ -253,8 +253,8 @@ async function handleAlongNewLink(req,res,path) {
     if (!stillPaired(who)) throw new HostError('配对已变更',403);
     return respond(res,status,result);
   }
-  if (path==='/profile') {
-    const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/profile',{value:input,identity:who}));
+  if (path==='/profile'||path==='/memory/document') {
+    const {status,result}=await upstream(()=>bridge.receipt('/along-source/api'+path,{value:input,identity:who}));
     if (!stillPaired(who)) throw new HostError('配对已变更',403);
     return respond(res,status,result);
   }
