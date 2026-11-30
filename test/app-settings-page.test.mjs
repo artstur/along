@@ -25,7 +25,7 @@ const settle=async()=>{for(let i=0;i<6;i++)await new Promise(r=>setImmediate(r))
 const sources=dom=>dom.app.innerHTML.split('aria-label="数据源"')[1]?.split('aria-label="Along 服务"')[0]??'';
 let serial=0;
 
-async function app({storage={},paired=false,health=null,healthRefresh=null,request=null,source=null,copyMemory=null}={}) {
+async function app({storage={},paired=false,health=null,healthRefresh=null,request=null,source=null}={}) {
   const base={};
   if (paired) {
     base[AGENT_KEY]=JSON.stringify({baseURL:HOST,token:'b'.repeat(64),trustPolicy:'system-pki-v1',bindingScopeId:'scope-1'});
@@ -48,7 +48,7 @@ async function app({storage={},paired=false,health=null,healthRefresh=null,reque
       if (input.path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID};
       return {};},
     notification:async()=>({scheduled:true}),
-    ...(source?{source}:{}),...(copyMemory?{copyMemory}:{})};
+    ...(source?{source}:{})};
   if (request) globalThis.window.AlongAgentBridge.request=request;
   await import('../web/app.mjs?settings='+ ++serial);
   await settle();
@@ -466,12 +466,11 @@ test('a second nickname save follows the first acknowledged edit',async()=>{
   assert.deepEqual(writes,[{nickname:'第一次',revision:0},{nickname:'第二次',revision:1}]);
 });
 
-test('我的记忆 renders plain text, copies the displayed document and discards replies after leaving',async()=>{
+test('我的记忆 uses a plain-text reading card without copy actions and discards replies after leaving',async()=>{
   const text='偏好 <em>轻徒步</em>。';
-  const copies=[];
   let delayed=false,finish;
-  let version='a'.repeat(64);
-  const dom=await app({paired:true,copyMemory:async (...items)=>copies.push(items),request:async ({path})=>{
+  const version='a'.repeat(64);
+  const dom=await app({paired:true,request:async ({path})=>{
     if (path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID};
     if (path==='/memory/document') {
       if (delayed) return new Promise(resolve=>{finish=resolve;});
@@ -480,14 +479,15 @@ test('我的记忆 renders plain text, copies the displayed document and discard
     return {items:[]};
   }});
   await dom.click({action:'open-settings'});
-  assert.match(dom.app.innerHTML,/我的记忆/);
+  assert.match(dom.app.innerHTML,/settings-account-card[\s\S]*settings-memory-link/,'账号卡片要包含记忆入口');
+  assert.match(dom.app.innerHTML,/settings-memory-copy">查看 Along 记住的背景与偏好/,'入口要有简短用途');
   await dom.click({action:'memory-open'});
   await settle();
-  assert.match(dom.app.innerHTML,/更新于/);
+  assert.match(dom.app.innerHTML,/memory-card/,'正文要放在独立阅读卡片中');
+  assert.match(dom.app.innerHTML,/最后更新/);
+  assert.match(dom.app.innerHTML,/<h2>我的记忆<\/h2>[\s\S]*<h3>活动偏好<\/h3>/);
   assert.match(dom.app.innerHTML,/偏好 &lt;em&gt;轻徒步&lt;\/em&gt;/);
-  assert.doesNotMatch(dom.app.innerHTML,/<em>轻徒步/);
-  await dom.click({action:'memory-copy'});
-  assert.deepEqual(copies,[['活动偏好\n\n'+text,'scope-1']]);
+  assert.doesNotMatch(dom.app.innerHTML,/<em>轻徒步|memory-copy|复制全文|>复制</);
   delayed=true;
   await dom.fireWindow('along-foreground');
   assert.equal(typeof finish,'function');
@@ -495,6 +495,4 @@ test('我的记忆 renders plain text, copies the displayed document and discard
   finish({version:'b'.repeat(64),workspace_version:0,updated_at:null,sections:[{title:'旧回复',paragraphs:['过时正文']}]});
   await settle();
   assert.doesNotMatch(dom.app.innerHTML,/过时正文|轻徒步/);
-  await dom.click({action:'memory-copy'});
-  assert.equal(copies.length,1);
 });
