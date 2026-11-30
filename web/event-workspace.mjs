@@ -257,6 +257,7 @@ function cleanOccurrence(task) {
       (steps.value!==undefined&&(!Number.isSafeInteger(steps.value)||steps.value<0))||
       !absoluteTime(steps.endAt)||Date.parse(steps.endAt)<=Date.parse(a?.prepare_at))) throw Error('步数期次格式不正确');
   if (!record(o)||!id(o.id)||o.taskId!==task.id||!version(o.revision)||o.revision<1||
+      (o.reminderRepeat!==undefined&&(!o.weekly||!['daily','weekly'].includes(o.reminderRepeat)||!absoluteTime(a?.remind_at)))||
       (o.weekly!==undefined&&o.weekly!==true)||(o.rolloverAt!==undefined&&(!o.weekly||!absoluteTime(o.rolloverAt)))||!(steps?['pending','completed','missed']:o.weekly?['pending','completed','skipped','unconfirmed']:['pending','completed','ignored','unconfirmed']).includes(o.result)||!record(a)||
       (a.route!==undefined&&!text(a.route,120))||!text(a.title,60)||!text(a.detail,1200)||!text(o.timezone,100)||
       ![a.prepare_at,a.action_at,a.scheduled_at].every(absoluteTime)||
@@ -265,7 +266,7 @@ function cleanOccurrence(task) {
       Date.parse(a.action_until)<=Date.parse(a.action_at)||Date.parse(a.confirm_until)<=Date.parse(a.action_at)||
       Date.parse(a.action_until)>Date.parse(a.confirm_until)) throw Error('本次安排格式不正确');
   new Intl.DateTimeFormat('zh-CN',{timeZone:o.timezone});
-  return {occurrence:{...(health?{health:{endAt:health.endAt,observation:health.observation}}:{}),...(sleep?{sleep:{before:sleep.before,endAt:sleep.endAt,observedAt:sleep.observedAt}}:{}),...(steps?{steps:{target:steps.target,value:steps.value,endAt:steps.endAt}}:{}),...(o.weekly?{weekly:true}:{}),...(o.rolloverAt?{rolloverAt:o.rolloverAt}:{}),id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
+  return {occurrence:{...(health?{health:{endAt:health.endAt,observation:health.observation}}:{}),...(sleep?{sleep:{before:sleep.before,endAt:sleep.endAt,observedAt:sleep.observedAt}}:{}),...(steps?{steps:{target:steps.target,value:steps.value,endAt:steps.endAt}}:{}),...(o.weekly?{weekly:true}:{}),...(o.reminderRepeat?{reminderRepeat:o.reminderRepeat}:{}),...(o.rolloverAt?{rolloverAt:o.rolloverAt}:{}),id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
     arrangement:{title:a.title,detail:a.detail,...(a.route?{route:a.route}:{}),prepare_at:a.prepare_at,action_at:a.action_at,scheduled_at:a.scheduled_at,
       action_until:a.action_until,confirm_until:a.confirm_until,...(a.remind_at?{remind_at:a.remind_at}:{})}}};
 }
