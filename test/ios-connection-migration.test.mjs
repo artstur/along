@@ -344,12 +344,13 @@ test('ordinary endpoint whitelist includes pairing, sync, profile, workspace res
   const condition=swiftSource.slice(condStart,condEnd);
   const groups=[...condition.matchAll(/\[([^\[\]]*)\]\.contains\(path\)/g)]
     .map(m=>m[1].split(',').map(s=>s.trim().replaceAll('"','')));
-  assert.equal(groups.length,2);
+  assert.equal(groups.length,3);
   assert.deepEqual(groups[0],
-    ['/pair','/connection/status','/events','/sync','/sync/ack','/profile','/workspace/reset'],
+    ['/pair','/connection/status','/events','/sync','/sync/ack','/profile','/memory/document','/workspace/reset','/goals/delete'],
     '主路径允许配对、同步、昵称和工作区重置');
   assert.deepEqual(groups[1],['/notifications/device','/notifications/scheduled'],'通知端点零新增');
-  assert.match(condition,/privateSourceRequest && path == "\/sources\/device"/);
+  assert.deepEqual(groups[2],['/sources/device','/sources/location'],'设备和位置路径都要原生请求权限');
+  assert.match(condition,/privateSourceRequest && \[/);
   assert.doesNotMatch(condition,/\/sources\/okx/);
 });
 

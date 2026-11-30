@@ -113,6 +113,29 @@ test('a workspace reset retires queued notices and resumes at the new sync bound
   assert.deepEqual(f.sent.map(route=>route.eventId),['event:3']);
   assert.deepEqual(service.decorate(f.who,{workspace,items:[]},{notificationFallback:true}).notificationFallback,[]);
 });
+test('a deleted goal cannot re-enter the notification queue or schedule after restart',async t=>{
+  const f=fixture(t);
+  const service=taskNotifications({...f.options,send:async()=> 'retry'});
+  const kept=f.item(2);
+  kept.goalId=kept.payload.snapshot.goal.id=kept.payload.snapshot.tasks[0].goalId='g_keep';
+  service.register(f.who,f.input);
+  f.pages.push(f.item(1),kept);
+  await service.dispatch();
+  const tombstone={...f.item(3),kind:'goal_updated',payload:{deleted:true,snapshot:{goal:{id:'g_test',status:'archived'}}}};
+  const page=service.decorate(f.who,{items:[tombstone]},{notificationFallback:true});
+  assert.deepEqual(page.notificationFallback.map(route=>route.goalId),['g_keep']);
+  const reopened=taskNotifications(f.options);
+  const reminder=goalId=>({goalId,taskId:'t_test',revision:2,scheduledAt:new Date(f.options.now()+20_000).toISOString()});
+  assert.equal(reopened.scheduled(f.who,{...f.input,reminders:[reminder('g_test'),reminder('g_keep')]}).accepted,1);
+  f.pages.push(tombstone,f.item(4));
+  f.tick(3_000);
+  await reopened.dispatch();
+  assert.deepEqual(f.sent,[]);
+  const state=JSON.parse(readFileSync(join(f.dir,'notification-device.u_test.json'),'utf8'));
+  assert.deepEqual(state.queue.map(entry=>entry.route.goalId),['g_keep']);
+  assert.deepEqual(state.scheduled.map(entry=>entry.goalId),['g_keep']);
+  assert.equal(state.cursor,4);
+});
 test('revocation during fetch, re-pairing, absent provider and invalid device stay scoped',async t=>{
   const f=fixture(t);
   let resolve;
@@ -279,6 +302,38 @@ test('a persisted iOS daily repeat receipt covers later local occurrences after 
   f.pages.push(shifted);
   await taskNotifications(f.options).dispatch();
   assert.deepEqual(f.sent.map(n=>n.eventId),['event:2'],'a changed clock still needs delivery');
+});
+
+test('an installed legacy repeat suppresses the same migrated reminder without covering a changed clock',async t=>{
+  const f=fixture(t),one=taskNotifications(f.options);
+  one.register(f.who,f.input);
+  const origin=f.options.now()+1000,firstScheduledAt=new Date(origin).toISOString();
+  const input={expectedUserId:f.who.userId,notificationScope:f.input.notificationScope};
+  one.scheduled(f.who,{...input,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
+    scheduledAt:firstScheduledAt,firstScheduledAt,repeat:'daily',timezone:'Asia/Shanghai'}]});
+  const due=(seq,when)=>{
+    const row=f.item(seq,'reminder_due'),id='occ_migrated_'+seq;
+    Object.assign(row.payload.notification,{revision:1,scheduled_at:when,occurrence_id:id});
+    row.payload.snapshot.tasks[0].occurrence={id,weekly:true,reminderRepeat:'daily',timezone:'Asia/Shanghai',
+      revision:1,result:'pending',arrangement:{remind_at:when}};
+    return row;
+  };
+  f.tick(1100);
+  one.scheduled(f.who,{...input,reminders:[]});
+  f.pages.push(due(1,firstScheduledAt));
+  await one.dispatch();
+  assert.equal(f.sent.length,0,'the last fired legacy receipt still covers the same reminder after reconciliation');
+  const nextAt=new Date(origin+86400_000).toISOString();
+  one.scheduled(f.who,{...input,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
+    scheduledAt:nextAt,firstScheduledAt,repeat:'daily',timezone:'Asia/Shanghai'}]});
+  f.tick(86400_000);
+  f.pages.push(due(2,nextAt));
+  await one.dispatch();
+  assert.equal(f.sent.length,0,'the recurring receipt covers the next matching date');
+  f.tick(60_000);
+  f.pages.push(due(3,new Date(Date.parse(nextAt)+60_000).toISOString()));
+  await one.dispatch();
+  assert.deepEqual(f.sent.map(n=>n.eventId),['event:3']);
 });
 
 test('weekly iOS receipts cover only the original weekday and never a prior occurrence',async t=>{

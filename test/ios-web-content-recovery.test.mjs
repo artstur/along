@@ -166,8 +166,8 @@ const startLoad=callOf(didStart);
 const failProvisional=(error,which='navigation')=>callOf(didFailProvisional,{withError:error,didFailProvisionalNavigation:which});
 const failCommitted=(error)=>callOf(didFailCommitted,{withError:error});
 
-// 四次内容进程退出：前三次自己把页面加载回来，第四次才转成失败页。
-const terminateRounds=`for round in 1...4 {
+// 前三次自己把页面加载回来；第四次转成失败页，之后也不再重复重载。
+const terminateRounds=`for round in 1...5 {
   webViewWebContentProcessDidTerminate(webView)
   ${report('round\\(round)')}
 }`;
@@ -207,8 +207,10 @@ test('the shell recovers from the web content process dying and only gives up af
     assert.match(output,new RegExp(`^round${round}:reloads=${round}:loading=true:ready=false:error=-$`,'m'),
       `第 ${round} 次内容进程退出要自己重新加载页面，不能已经显示失败页`);
   }
-  assert.match(output,new RegExp(`^round4:reloads=3:loading=false:ready=false:error=${FATAL_COPY}$`,'m'),
-    '预算用完以后不再重载，转成失败页并给出明确文案');
+  for(const round of [4,5]) {
+    assert.match(output,new RegExp(`^round${round}:reloads=3:loading=false:ready=false:error=${FATAL_COPY}$`,'m'),
+      '预算用完以后保持失败页，不再重载或重复改变状态');
+  }
 });
 
 test('only a page that really loaded restores the retry budget',{skip:hasSwift?false:'本机没有 Swift 工具链，跳过原生侧行为测试'},()=>{

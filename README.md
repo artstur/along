@@ -51,12 +51,13 @@ Along Host 负责配对与协议代理，Along Agent（基于 DSH Super Agent）
 已确定的交互边界：
 
 - **明确行动意图才自动建目标**。例如「我想改善睡眠」可直接建立目标；「最近睡得不好」先回应，仅在缺少意图时询问，不把现象直接变成目标。
-- **校验后自动生效，通过聊天纠正**。不设采用、确认或审批环节，界面不提供直接编辑或删除目标的入口。
+- **校验后自动生效，通过聊天纠正**。目标对话页可确认删除当前目标及其任务、对话、提醒和工单。
 - **按需要通知**。普通变化只在目标里展示；需要你回答、近期安排有实质变化或执行受阻时才通知。通知仍受 iOS 权限与执行机会限制。
 - **忘记不删除历史聊天**。撤回对应记忆，立即停止将其作为有效记忆使用，并清理派生记忆与索引；历史聊天保留，不能从旧聊天重新提取并复活已撤回的记忆。不因此自动取消目标或重排已有任务。
 
 - **多目标由 Agent 协调**。优先遵守你明确的优先级和硬约束，其余自动协调；无法同时满足硬约束时才询问。
-- **首期按本人自用简化**。不做额外的健康授权撤回及关联历史数据清理流程，系统数据不可用时仍正常处理。
+- **数据来源由你管理**。在 iPhone 的设置中查看 Apple Health、地理位置和当前目标的 OKX 连接。[设置与授权](docs/user-settings.md#42-数据源)
+- **个人记忆可以查阅**。从「设置 → 我的记忆」阅读当前有效的个人背景、偏好和长期约束。通过聊天补充、纠正或撤回。[我的记忆](docs/agent-memory-design.md#我的记忆)
 - **不设应用侧模型用量上限**。不设每日预算或累计调用额度；批量作业、超时和失败重试仍按技术方案运行。
 
 ## 能体验什么
@@ -99,14 +100,16 @@ flowchart LR
 
 ### 本地运行
 
-在 Mac 上开发事件协议时，将两个仓库相邻检出。在 Along 根目录运行：
+在 Mac 上开发事件协议时，将 `artstur/along` 和 `artstur/along-superagent` 相邻检出，Agent 目录名保留为 `along-superagent`。在 Along 根目录运行：
 
 ```sh
 npm install
 npm run activate
 ```
 
-它会构建相邻的 `../along-superagent` 和 App 内置页面，首次创建独立的 `along-phone` DSH profile，初始化新链路并启动 DSH 与 Along Host。优先复用桌面 DSH 的模型设置；缺少模型配置或 API Key 时在终端询问，Key 隐藏输入并仅保存在 Mac 的 0600 凭证文件中，后续免输。Ctrl+C 关闭本次服务。数据在 `~/.along/phone-test/`，重跑沿用原数据。本机需安装 DSH、Node/npm 和 pnpm。详情见[一条命令激活](docs/stage-b-tech-design.md#一条命令激活本机服务2026-11-16)。
+它会构建相邻的 Agent 和 App 内置页面，首次创建独立的 `along-phone` DSH profile，并启动 DSH 与 Along Host。优先复用桌面 DSH 的模型设置。缺少模型配置或 API Key 时在终端询问，Key 隐藏输入并保存在 Mac 的 0600 凭证文件中。Ctrl+C 关闭本次服务，重跑沿用 `~/.along/phone-test/` 的数据。本机需安装 DSH、Node/npm 和 pnpm。[本机启动与排障](docs/stage-b-tech-design.md#一条命令激活本机服务)
+
+只调试网页或演示数据时，在 Along 根目录运行：
 
 ```sh
 npm install        # 会安装项目自带的 Node 22.23.4
@@ -123,7 +126,7 @@ iPhone App 的签名、安装与 HealthKit 读取口径见 [ios/README.md](ios/R
 
 ## 配置
 
-本地网页可直接使用默认配置。Host 接入 Along Agent 需要桥接凭证。服务端状态目录：直接 `npm run agent-host` 在 `~/.along/agent-host/`，`npm run activate` 在 `~/.along/phone-test/`，云端部署在挂载卷 `/opt/along/data/host`（云端部署变量见 `deploy/env.example` 与 [云端部署与多用户](docs/cloud-deploy-multi-user.md)）。
+本地网页可直接使用默认配置。Host 接入 Along Agent 需要桥接凭证。服务端状态目录：直接 `npm run agent-host` 在 `~/.along/agent-host/`，`npm run activate` 在 `~/.along/phone-test/`，云端部署在挂载卷 `/opt/along/data/host`（云端部署变量见 `deploy/env.example` 与[部署手册](deploy/README.md)）。
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
@@ -143,8 +146,7 @@ Along 处理的是健康这类敏感数据，所以边界写得很死：
 
 | 原则 | 具体做法 |
 | --- | --- |
-| 授权的数据范围 | 旧授权限于已选的周运动总时长。确认导入情境评估后，Agent 可收到所选健康类型的汇总、当前计划、观察变化和近期反馈 |
-| 健康数据范围 | 新事件链路在已配对的服务端保存授权摘要，手机保存本地摘要及待同步事件；原始 HealthKit 样本仍留在手机 |
+| 健康数据范围 | iPhone 只补传用户选定的 HealthKit 摘要。授权摘要存入已配对的服务端，原始样本留在手机。[设备采集规则](docs/device-data-sources.md) |
 | 凭证只留服务端 | 模型、桥接和 APNs 凭证只保存在服务端安全存储（Mac 或云主机的卷/secrets/env），绝不发给 iPhone 或网页，也不写进运行结果和日志；配对 token 只在配对响应出现一次，服务端只存哈希 |
 | 部署面收敛 | Mac 本地模式默认不发布公网入口。基础云端 Compose 对外只开放 443 一个端口提供 Along 服务；公共 IP 叠加另开放 80 用于 HTTP-01。其他实测入口见[部署说明](deploy/README.md)。云端配对码另有按来源（连接 IP）失败限速 |
 | TLS 信任 | iPhone 使用云端 HTTPS：服务端读预签发的 CA 叶证书；若由 nginx 终止公网 TLS，手机校验 nginx 的证书。iPhone 按系统信任评估校验链/主机名/有效期，公网 IPv4 核对 IP SAN。仅私有 CA 需要安装根描述文件并开启完全信任（[CA 方案](docs/iphone-ca-profile-design.md)） |
@@ -187,7 +189,7 @@ npm run build   # 产出 dist/（GitHub Pages）与 ios/AlongHealth/Web/（App �
 各端发布方式如下。
 
 - GitHub Pages：手动触发工作流（GitHub Actions → Deploy GitHub Pages → Run workflow，或 `gh workflow run pages.yml --ref main`），依次执行 `npm ci`、`npm run check`、`npm run build` 并发布 `dist/`。
-  工作流固定使用 `macos-15-intel`，在 ARM macOS 队列容量不足时保留真实 Swift/Keychain 回归。执行机排队或分配失败不代表页面已部署；以 Pages 成功回执与线上资源比对为验收依据。
+  工作流固定使用 `macos-15-intel`，在 ARM macOS 队列容量不足时保留真实 Swift/Keychain 回归。发布以 Pages 成功回执和线上资源比对为准。Build 成功且产物仍有效时，可单独重跑 Deploy job。每次重跑全部 job 会生成该次构建专用的产物名。
 - iPhone：配置好设备和签名后，运行 `./tools/install-ios.sh` 构建、安装并核对 Build 号。[真机安装](ios/README.md#一键安装到真机)
 - Linux 云端：Multica 每小时触发部署器检查两个仓库的主干。查当前运行版本用部署机上的 `/usr/local/libexec/along/auto-deploy.sh status`。[部署手册](deploy/README.md#日常操作)
 
@@ -206,11 +208,9 @@ Host 逐事件保存待发记录。APNs 拒收或短时失败后，已授权 iPh
 
 ## 当前边界
 
-坦白说，这还是一个 Demo，下面这些是有意为之或尚未完成的：
-
 - **健康更新按授权触发**。锁屏读取、系统唤醒与网络可达仍受环境限制，真机边界见[阶段 C](docs/stage-c-tech-design.md)。
 - **通知由 iOS 处理**。新事件链路维护已同步任务的本地预约，明确的推荐与任务结果可走配对通知通道；普通进度和 keep 保持安静。APNs 需要对应签名与 Host 配置，预约成功、提供方接单、设备展示与点开应分别验收，详见[新协议通知](#新协议任务通知与到期复查)。
-- **新一轮 Agent 处理依赖配对 Host 和运行时可达**。本机模式依赖 Mac，云端模式不要求 Mac 在线。断网仍可读已保存内容；事件工作区的待发数据待连接恢复后同步。GitHub Pages 是静态站，不运行 Agent。
+- **iPhone 的 Agent 处理依赖已配对的云端 Host 与 Along Agent 可达**。断网仍可读已保存内容，待发数据在连接恢复后同步。GitHub Pages 提供静态网页。
 - **OKX 支持 iPhone 只读历史复盘**。其他理财示例仍为演示。原生采集近三个月有界成交与账单，保留完整/截断/不可用覆盖状态；Agent 可读取分币种费用和实际普通交易分量，策略归属与完整收益仍依赖真实成本、规则和数据覆盖。见[历史契约](docs/okx-trade-history.md)。不转账、不交易。
 - **个人团队签名**。Xcode 个人团队的配置文件通常 7 天后到期，需要重新构建安装。
 
@@ -220,12 +220,3 @@ Host 逐事件保存待发记录。APNs 拒收或短时失败后，已授权 iPh
 - [架构与开发入口](docs/agent-architecture.md)：两工程分工、实现状态与交互边界
 - [iPhone 开发与安装](ios/README.md)：原生运行步骤、HealthKit 范围和数据口径
 - [项目约定](AGENTS.md)：参与开发前必读的构建、校验和隐私边界
-
-
-### 目标聊天与后台编排
-
-“聊聊这个目标”只显示用户本人的直接对话和 Agent 的直接答复。提醒补齐、健康跟进、续排和开发执行留在后台；需要用户回答的必要问题仍按原目标交互。后台生成的推荐在对应任务详情展示，点通知打开该详情，选择“聊聊这个方案”后可向 Agent 反馈。内部工作记录不会伪装成用户发言。
-
-宿主按真实来源维护消息 audience；旧客户端升级后首次前台同步会分页补齐历史分类，保留目标、任务、原提醒与草稿。离线旧缓存不做猜测删除；已存内部记录在完成该同步后从 chat 移除。开发与验收只使用隔离身份，正式维护沿宿主内部 ChangeSet 或健康/到期通道执行，不经正式用户聊天代发消息。
-
-等待 Agent 答复时，聊天里只显示三个动态点，不显示「Agent 正在回复…」文字；这段状态文字仍留在页面的无障碍树里，读屏照旧播报「Agent 正在回复…」，三个点本身不单独播报。验收：等待中气泡只有三个点且动画照常，本会话回复出现后整条等待气泡消失，读屏仍能播报等待状态。

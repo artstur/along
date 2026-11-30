@@ -395,6 +395,7 @@ test('cancelling the confirmation sends nothing and keeps the task as it was',as
   const {dom,calls}=await pageFixture();
   await dom.click({action:'event-task-complete',taskId:'t_open'});
   assert.match(document.querySelector('#sheet').innerHTML,/确认完成/);
+  assert.match(document.querySelector('#sheet').innerHTML,/<h2 id="sheet-title">确认完成<\/h2>/);
   const before=calls.length;
   await sheetClick({action:'event-task-complete-cancel'});
   await new Promise(r=>setTimeout(r,20));
@@ -698,12 +699,15 @@ test('an accepted completion stays out of the current list after the page is rel
   assert.ok(reopened.acceptedTaskCompletions().has('t_open'));
 });
 
-test('the confirmation copy matches the recurring behaviour instead of promising a move to history',async()=>{
+test('the confirmation copy explains this occurrence and the next one without changing one-shot copy',async()=>{
   const {dom}=await pageFixture();
   await dom.click({action:'event-task-complete',taskId:'t_repeat'});
   const copy=document.querySelector('#sheet').innerHTML;
-  assert.match(copy,/继续按原计划续排/);
-  assert.doesNotMatch(copy,/移入历史任务/);
+  assert.match(copy,/本次将移入已完成；下一期到准备时间后会出现在待完成。/);
+  assert.doesNotMatch(copy,/仍在动态任务里|确认后任务会移入历史任务/);
+  await sheetClick({action:'event-task-complete-cancel'});
+  await dom.click({action:'event-task-complete',taskId:'t_open'});
+  assert.match(document.querySelector('#sheet').innerHTML,/确认后任务会移入历史任务。/);
 });
 
 test('the history entry pages past the bounded snapshot and reaches the oldest completed task',async()=>{

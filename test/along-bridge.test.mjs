@@ -179,7 +179,8 @@ function newLinkContext(overrides={}) {
     authorized:overrides.identity===null?()=>null:()=>({user_id:USER_A,device_id:DEVICE_A,hash:'x'.repeat(64)}),
     pairings:[{hash:'x'.repeat(64),user_id:USER_A,device_id:DEVICE_A}],
     createApnsProvider:()=>null,
-    taskNotifications:()=>({decorate:(_,page)=>page,advanceWorkspace:overrides.advanceWorkspace??(()=>{})}),
+    taskNotifications:()=>({decorate:(_,page)=>page,advanceWorkspace:overrides.advanceWorkspace??(()=>{}),
+      retireGoals:overrides.retireGoals??(()=>{})}),
     sourceEvents:{pump:()=>{}},setInterval:()=>({unref(){}}),reconcileOkxSources,
     HostError,
     respond:(res,status,data)=>{const outcome={status,data:JSON.parse(JSON.stringify(data))};respondLog.push(outcome);return outcome;},
@@ -268,6 +269,21 @@ test('reset proxies the bound identity and advances only the matching notificati
   const who={userId:USER_A,deviceId:DEVICE_A};
   assert.deepEqual(link.calls.at(-1),{path:'/along-source/api/workspace/reset',options:{value:request,identity:who}});
   assert.deepEqual(seen,{who,afterSeq:12});
+});
+
+test('delete proxies the selected goal with the bound identity and retires only the goal from its receipt',async()=>{
+  const request={request_id:'delete-one',goal_id:'g_delete',workspace_version:0};
+  const who={userId:USER_A,deviceId:DEVICE_A};
+  const retired=[];
+  const link=newLinkContext({
+    bridgeReceipt:()=>({status:200,result:request}),
+    retireGoals:(who,goals)=>retired.push(JSON.parse(JSON.stringify({who,goals}))),
+  });
+  assert.equal((await link.run('/goals/delete',{...request,user_id:'u_forged'})).status,400);
+  assert.equal(link.calls.some(call=>call.path.endsWith('/goals/delete')),false);
+  assert.deepEqual(await link.run('/goals/delete',request),{status:200,data:request});
+  assert.deepEqual(link.calls.at(-1),{path:'/along-source/api/goals/delete',options:{value:request,identity:who}});
+  assert.deepEqual(retired,[{who,goals:['g_delete']}]);
 });
 
 // 配对逻辑收敛进 host/pairing.mjs 后可直接 import 断言，不再需要 VM 源码切片。

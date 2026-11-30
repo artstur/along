@@ -38,17 +38,22 @@ function validRecurrence(row) {
 }
 function coversOccurrence(receipt,route) {
   if (sameOccurrence(receipt,route)) return true;
-  if (route.occurrenceId||!receipt.repeat||receipt.goalId!==route.goalId||receipt.taskId!==route.taskId||
+  if (route.occurrenceId&&(route.legacySchedule?.repeat!==receipt.repeat||route.legacySchedule?.timezone!==receipt.timezone)) return false;
+  if (!receipt.repeat||receipt.goalId!==route.goalId||receipt.taskId!==route.taskId||
       Date.parse(route.scheduledAt)<Date.parse(receipt.scheduledAt)) return false;
+  if (receipt.fired) return systemSecond(receipt.scheduledAt)===systemSecond(route.scheduledAt);
   return recurringInstant(route.scheduledAt,receipt)===systemSecond(route.scheduledAt);
 }
 
+function snapshotOccurrence(task,occurrenceId) {
+  return [task?.occurrence,...(task?.additionalOccurrences??[])].find(o=>o?.id===occurrenceId);
+}
 function relevant(route,detail) {
   if (detail?.goal?.id!==route.goalId||detail.goal.status!=='active') return false;
   const task=route.taskId&&detail.tasks?.find(t=>t.id===route.taskId&&t.goalId===route.goalId);
   if (route.taskId&&(!task||task.status==='cancelled')) return false;
   if (route.kind==='reminder_due' && route.occurrenceId) {
-    const item=[task?.occurrence,...(task?.additionalOccurrences??[])].find(o=>o?.id===route.occurrenceId);
+    const item=snapshotOccurrence(task,route.occurrenceId);
     if (item?.weekly) return task.status==='open'&&item.result==='pending'&&item.revision===route.revision&&
       Date.parse(item.arrangement.remind_at)===Date.parse(route.scheduledAt);
   }
@@ -70,7 +75,15 @@ function notification(item,who) {
   const route={userId:who.userId,goalId:item.goalId,...(item.taskId?{taskId:item.taskId}:{}),
     eventId:n.event_id,revision:n.revision,kind:n.kind,...(scheduledAt?{scheduledAt,...(n.occurrence_id?{occurrenceId:n.occurrence_id}:{})}:{}),
     ...(resultEvidence(item.payload)?{evidence:resultEvidence(item.payload)}:{})};
-  return relevant(route,item.payload.snapshot)?route:null;
+  const snapshot=item.payload.snapshot;
+  if (!relevant(route,snapshot)) return null;
+  if (route.kind==='reminder_due'&&route.occurrenceId) {
+    const occurrence=snapshotOccurrence(snapshot.tasks.find(task=>task.id===route.taskId),route.occurrenceId);
+    if (['daily','weekly'].includes(occurrence?.reminderRepeat)) {
+      route.legacySchedule={repeat:occurrence.reminderRepeat,timezone:occurrence.timezone};
+    }
+  }
+  return route;
 }
 
 // Read the Agent outbox without acknowledging the phone's cursor. Store only routing metadata.
@@ -126,8 +139,8 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     const previous=ownsState(who)&&input.notificationScope===state.notificationScope?state:start(who,input.notificationScope);
     // A request disappears from pending when it fires. Retain that occurrence through the remote retry window.
     const justFired=previous.scheduled.filter(r=>Date.parse(r.scheduledAt)<=now()&&Date.parse(r.scheduledAt)+lifetime>now())
-      .map(({goalId,taskId,revision,scheduledAt,occurrenceId})=>({goalId,taskId,revision,scheduledAt,...(occurrenceId?{occurrenceId}:{})}));
-    const rows=input.reminders.map(({goalId,taskId,revision,scheduledAt,occurrenceId,repeat,timezone,weekday,firstScheduledAt,wallTime})=>
+      .map(r=>({...r,fired:true}));
+    const rows=input.reminders.filter(r=>!previous.deletedGoals?.includes(r.goalId)).map(({goalId,taskId,revision,scheduledAt,occurrenceId,repeat,timezone,weekday,firstScheduledAt,wallTime})=>
       ({goalId,taskId,revision,scheduledAt,...(occurrenceId?{occurrenceId}:{}),...(repeat?{repeat,timezone,firstScheduledAt,...(weekday?{weekday}:{}),...(wallTime?{wallTime}:{})}:{})}));
     const next=[...justFired.filter(r=>!rows.some(n=>sameOccurrence(r,n))),...rows];
     if (JSON.stringify(next)!==JSON.stringify(previous.scheduled)) save({...previous,scheduled:next});
@@ -144,8 +157,21 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     if (!ownsState(who)||!Number.isSafeInteger(afterSeq)||afterSeq<=(state.workspaceAfterSeq??0)) return;
     save({...state,workspaceAfterSeq:afterSeq,cursor:Math.max(state.cursor,afterSeq),queue:[],scheduled:[]});
   }
+  function retireGoals(who,goalIds) {
+    if (!ownsState(who)) return;
+    const deletedGoals=[...new Set([...(state.deletedGoals??[]),...goalIds.filter(id)])];
+    if (deletedGoals.length===(state.deletedGoals?.length??0)) return;
+    save({...state,deletedGoals,queue:state.queue.filter(q=>!deletedGoals.includes(q.route.goalId)),
+      scheduled:state.scheduled.filter(row=>!deletedGoals.includes(row.goalId))});
+  }
+  function retirePageGoals(who,page) {
+    retireGoals(who,page.items.filter(item=>item.userId===who.userId&&item.kind==='goal_updated'&&
+      item.payload?.deleted===true&&item.payload.snapshot?.goal?.id===item.goalId&&
+      item.payload.snapshot.goal.status==='archived').map(item=>item.goalId));
+  }
   function decorate(who,page,input={}) {
     advanceWorkspace(who,page.workspace?.afterSeq);
+    retirePageGoals(who,page);
     let fallback=[];
     if (input.notificationFallback===true&&ownsState(who)) {
       const ids=input.notificationReceipts??[];
@@ -169,12 +195,14 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
   }
   function ingest(page,who) {
     advanceWorkspace(who,page.workspace?.afterSeq);
+    retirePageGoals(who,page);
     let {cursor}=state;
     let queue=state.queue.filter(q=>q.expires>now());
     const seen=state.seen.filter(s=>s.expires>now());
     for (const item of page.items) {
       if (!Number.isSafeInteger(item.seq)||item.seq<=cursor||item.userId!==who.userId) throw Error('通知同步记录无效');
       cursor=item.seq;
+      if (state.deletedGoals?.includes(item.goalId)) continue;
       const detail=item.payload?.snapshot;
       if (detail?.goal?.id===item.goalId&&item.goalId) queue=queue.filter(q=>q.route.goalId!==item.goalId||relevant(q.route,detail));
       const route=notification(item,who);
@@ -217,5 +245,5 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
       }
     } catch {afterFailure=now()+3000;} finally {busy=false;inFlight=null;}
   }
-  return {active,register,scheduled,decorate,dispatch,advanceWorkspace};
+  return {active,register,scheduled,decorate,dispatch,advanceWorkspace,retireGoals};
 }

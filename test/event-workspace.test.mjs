@@ -48,6 +48,62 @@ test('a late sync page cannot restore the old workspace after reset',async()=>{
   assert.equal(calls.filter(call=>call.path==='/workspace/reset').length,1);
 });
 
+test('goal deletion removes scoped state and ignores a delayed sync without dropping other work',async()=>{
+  installDomStub();
+  const meta={version:0,afterSeq:0},reminder='2099-03-01T12:15:00+08:00';
+  const kept={...change(2,'另一个目标'),goalId:'g_keep'};
+  kept.payload.snapshot.goal.id='g_keep';
+  kept.payload.snapshot.revision.goalId='g_keep';
+  kept.payload.snapshot.tasks=[{id:'t_keep',goalId:'g_keep',content:'继续执行',status:'open',currentRevision:1,scheduledAt:reminder}];
+  const retired=change(1,'要删除的目标');
+  retired.payload.snapshot.tasks[0].scheduledAt=reminder;
+  let finishPage,hold=false;
+  const calls=[],projections=[];
+  window.AlongAgentBridge={request:async ({path,body})=>{
+    calls.push({path,body});
+    if (path==='/sync/ack') return {acked:body.seqs.length};
+    if (path==='/goals/delete') return {...body,conversation_id:'old_root'};
+    if (path==='/events') return {status:'accepted',event_id:body.event_id};
+    if (hold) return new Promise(resolve=>{finishPage=resolve;});
+    return {workspace:meta,items:[retired,kept].filter(item=>item.seq>body.after_seq)};
+  }};
+  const workspace=createEventWorkspace({config,canDelete:()=>true,onNotifications:detail=>projections.push(detail)});
+  await workspace.sync();
+  workspace.select('g_keep');
+  workspace.setDraft('保留的草稿');
+  workspace.select('g_sleep');
+  hold=true;
+  const inFlight=workspace.sync();
+  while (!finishPage) await Promise.resolve();
+  await workspace.submit('随目标清除的待发消息');
+  workspace.setDraft('随目标清除的草稿');
+  workspace.select('g_keep');
+  await workspace.submit('另一目标的待发消息');
+  workspace.setDraft('保留的草稿');
+  workspace.select('g_sleep');
+  await workspace.deleteGoal('g_sleep',0);
+  assert.deepEqual(pendingEvents(config).map(row=>row.envelope.goal_id),['g_keep']);
+  const late=change(3,'迟到的旧目标',2);
+  const unbound={seq:4,userId:config.userId,kind:'message',payload:{
+    message:{id:'msg_old_root',eventId:'old_root',role:'user',direction:'inbound',text:'旧目标起始消息',seq:1},
+  }};
+  finishPage({workspace:meta,items:[late,unbound],notificationPlan:{userId:config.userId,complete:true,
+    tasks:[...retired.payload.snapshot.tasks,...kept.payload.snapshot.tasks]}});
+  await inFlight;
+  assert.equal(workspace.view().error,'');
+  assert.deepEqual(Object.keys(workspace.view().goals),['g_keep']);
+  assert.equal(workspace.view().activeGoalId,'g_keep');
+  assert.equal(workspace.draft(),'保留的草稿');
+  assert.deepEqual(workspace.view().messages.map(message=>message.text),['另一目标的待发消息']);
+  assert.deepEqual(projections.at(-1).reminders.map(row=>row.goalId),['g_keep']);
+  workspace.dispose();
+  const offline=createEventWorkspace({config,canSync:()=>false});
+  assert.equal(offline.goalDeleted('g_sleep'),true);
+  assert.deepEqual(Object.keys(offline.view().goals),['g_keep']);
+  assert.equal(offline.draft(),'保留的草稿');
+  assert.equal(calls.filter(row=>row.path==='/goals/delete').length,1);
+});
+
 test('invalid task reminder plans never invent or schedule a time and preserve the rest of the goal',()=>{
   const when='2099-03-01T12:15:00+08:00',valid={state:'scheduled',source:'agent',repeat:'weekly',weekday:1,explanation:'提前准备'};
   const clean=(plan,scheduledAt)=>{
