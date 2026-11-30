@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=145';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=145';
-import {validateGoalReply} from './goal-agent-core.mjs?v=145';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=145';
-import {safeRecommendation} from './recommendations.mjs?v=145';
-import {safeDataSources} from './data-sources.mjs?v=145';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=145';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=145';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=146';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=146';
+import {validateGoalReply} from './goal-agent-core.mjs?v=146';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=146';
+import {safeRecommendation} from './recommendations.mjs?v=146';
+import {safeDataSources} from './data-sources.mjs?v=146';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=146';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=146';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
