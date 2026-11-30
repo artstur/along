@@ -281,6 +281,38 @@ test('a persisted iOS daily repeat receipt covers later local occurrences after 
   assert.deepEqual(f.sent.map(n=>n.eventId),['event:2'],'a changed clock still needs delivery');
 });
 
+test('an installed legacy repeat suppresses the same migrated reminder without covering a changed clock',async t=>{
+  const f=fixture(t),one=taskNotifications(f.options);
+  one.register(f.who,f.input);
+  const origin=f.options.now()+1000,firstScheduledAt=new Date(origin).toISOString();
+  const input={expectedUserId:f.who.userId,notificationScope:f.input.notificationScope};
+  one.scheduled(f.who,{...input,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
+    scheduledAt:firstScheduledAt,firstScheduledAt,repeat:'daily',timezone:'Asia/Shanghai'}]});
+  const due=(seq,when)=>{
+    const row=f.item(seq,'reminder_due'),id='occ_migrated_'+seq;
+    Object.assign(row.payload.notification,{revision:1,scheduled_at:when,occurrence_id:id});
+    row.payload.snapshot.tasks[0].occurrence={id,weekly:true,reminderRepeat:'daily',timezone:'Asia/Shanghai',
+      revision:1,result:'pending',arrangement:{remind_at:when}};
+    return row;
+  };
+  f.tick(1100);
+  one.scheduled(f.who,{...input,reminders:[]});
+  f.pages.push(due(1,firstScheduledAt));
+  await one.dispatch();
+  assert.equal(f.sent.length,0,'the last fired legacy receipt still covers the same reminder after reconciliation');
+  const nextAt=new Date(origin+86400_000).toISOString();
+  one.scheduled(f.who,{...input,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,
+    scheduledAt:nextAt,firstScheduledAt,repeat:'daily',timezone:'Asia/Shanghai'}]});
+  f.tick(86400_000);
+  f.pages.push(due(2,nextAt));
+  await one.dispatch();
+  assert.equal(f.sent.length,0,'the recurring receipt covers the next matching date');
+  f.tick(60_000);
+  f.pages.push(due(3,new Date(Date.parse(nextAt)+60_000).toISOString()));
+  await one.dispatch();
+  assert.deepEqual(f.sent.map(n=>n.eventId),['event:3']);
+});
+
 test('weekly iOS receipts cover only the original weekday and never a prior occurrence',async t=>{
   for(const [firstDays,dueDays,expected] of [[0,7,0],[0,6,1],[7,0,1]]) {
     const f=fixture(t),one=taskNotifications(f.options);one.register(f.who,f.input);

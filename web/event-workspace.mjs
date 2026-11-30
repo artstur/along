@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=140';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=140';
-import {validateGoalReply} from './goal-agent-core.mjs?v=140';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=140';
-import {safeRecommendation} from './recommendations.mjs?v=140';
-import {safeDataSources} from './data-sources.mjs?v=140';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=140';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=140';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=141';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=141';
+import {validateGoalReply} from './goal-agent-core.mjs?v=141';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=141';
+import {safeRecommendation} from './recommendations.mjs?v=141';
+import {safeDataSources} from './data-sources.mjs?v=141';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=141';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=141';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -257,6 +257,7 @@ function cleanOccurrence(task) {
       (steps.value!==undefined&&(!Number.isSafeInteger(steps.value)||steps.value<0))||
       !absoluteTime(steps.endAt)||Date.parse(steps.endAt)<=Date.parse(a?.prepare_at))) throw Error('步数期次格式不正确');
   if (!record(o)||!id(o.id)||o.taskId!==task.id||!version(o.revision)||o.revision<1||
+      (o.reminderRepeat!==undefined&&(!o.weekly||!['daily','weekly'].includes(o.reminderRepeat)||!absoluteTime(a?.remind_at)))||
       (o.weekly!==undefined&&o.weekly!==true)||(o.rolloverAt!==undefined&&(!o.weekly||!absoluteTime(o.rolloverAt)))||!(steps?['pending','completed','missed']:o.weekly?['pending','completed','skipped','unconfirmed']:['pending','completed','ignored','unconfirmed']).includes(o.result)||!record(a)||
       (a.route!==undefined&&!text(a.route,120))||!text(a.title,60)||!text(a.detail,1200)||!text(o.timezone,100)||
       ![a.prepare_at,a.action_at,a.scheduled_at].every(absoluteTime)||
@@ -265,7 +266,7 @@ function cleanOccurrence(task) {
       Date.parse(a.action_until)<=Date.parse(a.action_at)||Date.parse(a.confirm_until)<=Date.parse(a.action_at)||
       Date.parse(a.action_until)>Date.parse(a.confirm_until)) throw Error('本次安排格式不正确');
   new Intl.DateTimeFormat('zh-CN',{timeZone:o.timezone});
-  return {occurrence:{...(health?{health:{endAt:health.endAt,observation:health.observation}}:{}),...(sleep?{sleep:{before:sleep.before,endAt:sleep.endAt,observedAt:sleep.observedAt}}:{}),...(steps?{steps:{target:steps.target,value:steps.value,endAt:steps.endAt}}:{}),...(o.weekly?{weekly:true}:{}),...(o.rolloverAt?{rolloverAt:o.rolloverAt}:{}),id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
+  return {occurrence:{...(health?{health:{endAt:health.endAt,observation:health.observation}}:{}),...(sleep?{sleep:{before:sleep.before,endAt:sleep.endAt,observedAt:sleep.observedAt}}:{}),...(steps?{steps:{target:steps.target,value:steps.value,endAt:steps.endAt}}:{}),...(o.weekly?{weekly:true}:{}),...(o.reminderRepeat?{reminderRepeat:o.reminderRepeat}:{}),...(o.rolloverAt?{rolloverAt:o.rolloverAt}:{}),id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
     arrangement:{title:a.title,detail:a.detail,...(a.route?{route:a.route}:{}),prepare_at:a.prepare_at,action_at:a.action_at,scheduled_at:a.scheduled_at,
       action_until:a.action_until,confirm_until:a.confirm_until,...(a.remind_at?{remind_at:a.remind_at}:{})}}};
 }
