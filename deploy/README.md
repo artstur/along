@@ -32,7 +32,7 @@
 | `docker-compose.cloud.yml` | 云端栈编排（Linux 实测形态）：`anchor` + `superagent` + `host` 三服务。命名空间由**第三方锚点容器**持有，host 与 superagent 都加入它（桥接只接受回环端点；命名空间若由任一方持有，对方一重启就被静默落下）；两个服务的健康检查探锚点跳板，落下即自愈 |
 | `netns-proxy.mjs` | 锚点里的裸 TCP 跳板：`0.0.0.0:3083 → 127.0.0.1:3082`，让宿主够得到绑回环的 DSH 管理面 |
 | `nginx/along-10531.conf` | 云端对外入口：TLS 在宿主 nginx 用 Let's Encrypt IP 证书终结，反代到 Host（对内是私 CA 自签叶证书——`host/tls-material.mjs` 要求根直接签叶，LE 链不满足） |
-| `superagent-profile.patch.yml` | Super Agent profile 的 patch 层**规范副本**：容器启动时复制进 profile 目录，所以「改配置 → 重启 → 生效」不依赖手工编辑状态目录。含 Hy-Memory 接线（`alongMemory`）与 MiniMax 路由 |
+| `superagent-profile.patch.yml` | 独立 Linux 栈的 profile 配置，容器启动时复制进 profile 目录。含 Hy-Memory、记忆维护调度与模型路由 |
 | `../.dockerignore` | 两个主构建上下文都用仓库根目录的白名单，只放行 npm 清单、Host 模块、web 资源与 Along Agent 安装脚本。 |
 | `agent-dsh/` | dsh 安装清单：`package.json` + `package-lock.json` 锁定 `@deepseek-ai/dsh@0.2.2-rc.5`，镜像内 `npm ci --ignore-scripts` 安装。升级 dsh 版本时在本目录 `npm install --package-lock-only --ignore-scripts` 重新生成 lock 并入库，同时同步 `Dockerfile.superagent` 的版本记录 |
 | `auto-deploy.sh` | 部署器：检查 Along 与 Super Agent 的 `main`，有更新就构建并切换，切换后探活失败回退到上一成功版本。调度由 Multica 的每小时 wakeup 驱动，它调起目标机上的一次性入口。见下文[自动部署](#自动部署每小时检查主干并部署) |
@@ -82,6 +82,12 @@ Host 通过私有回环探测 `/along-source/api/goals/along-status-probe`，带
 而旧版探针恒答 200，Host 侦测不到装错版本——镜像里若是没有就绪修复的 bundle，
 重启时已到期的待投递行仍会被终结为 `filtered / source_not_installed`。
 本地对着未推送的提交调试时用 `ALONG_SUPERAGENT_SOURCE` 指向相邻 checkout。
+
+基础 Compose 的默认 Agent pin 早于地理位置和个人记忆文档接口。用基础编排验收这些功能时，显式指定包含两条接口及位置初始化修复的 Agent 提交。源码核对使用的 Agent main 基线为 `4702238e71afe5edd9d96b03682d396bec6915a5`。独立 Linux 栈随部署器记录实际使用的两个提交，可用 `status` 核对。
+
+### 云端记忆维护
+
+独立 Linux 栈使用 `alongMaintenanceTime: hourly`，每到上海时间整点检查记忆维护。手工用相邻 checkout 启动时，先核对 Agent 支持 `hourly` 取值。核验时核对已配对账号的下次到期时刻及一轮有新输入的处理结果。历史补录按 `alongMemory.backfillUsers` 配置，仅列出的账号参与，仓库默认配置为空。具体调度与补录行为见 [Along Agent 运维文档](https://github.com/artstur/along-superagent/blob/main/docs/along/008-scheduled-maintenance.md)。
 
 ### 会话权限
 
