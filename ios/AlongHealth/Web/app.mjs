@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=145';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=145';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=145';
-import {recommendationCard} from './recommendations.mjs?v=145';
-import {dataSourceProvider} from './data-sources.mjs?v=145';
-import {taskResultBodyRelevant} from './task-results.mjs?v=145';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=145';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=145';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=145';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=146';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=146';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=146';
+import {recommendationCard} from './recommendations.mjs?v=146';
+import {dataSourceProvider} from './data-sources.mjs?v=146';
+import {taskResultBodyRelevant} from './task-results.mjs?v=146';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=146';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=146';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=146';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -539,7 +539,7 @@ function locationSourceCard() {
   const detail=permission==='always'?'当前位置与系统到访':'当前位置';
   const status=current.pending?{label:'等待同步',kind:'pending'}
     :current.error?{label:'采集或同步失败',kind:'error'}
-    :current.last_synced_at?{label:'云端已接收',kind:'real'}
+    :current.last_synced_at?{label:'已连接',kind:'real'}
     :{label:'已授权',kind:'none'};
   return sourceCard('⌖','地理位置',{...status,detail},
     {id:'settings-location',label:permission==='foreground'?'允许后台':'同步'},true);
