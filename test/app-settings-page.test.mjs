@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {installDomStub} from './dom-stub.mjs';
+
+const sheetLabel=readFileSync(new URL('../web/index.html',import.meta.url),'utf8').match(/<dialog id="sheet" aria-labelledby="([^"]+)"/)?.[1];
+function assertSheetName(title) {
+  assert.equal(sheetLabel,'sheet-title');
+  assert.match(document.querySelector('#sheet').innerHTML,new RegExp(`<h2 id="${sheetLabel}">${title}</h2>`));
+}
 
 // 设置页的验收（工单 TASK-88）：
 //   - 能从应用内进入设置，看得到昵称、数据源、服务端配对三段与当前状态；
@@ -126,6 +133,7 @@ test('workspace reset confirms once, reuses a lost receipt, and opens an empty w
   const choose=action=>dialog.dispatch('click',{target:{closest:()=>({dataset:{action}})}});
   await dom.click({action:'workspace-reset'});
   assert.match(dialog.innerHTML,/删除历史工单，停止提醒。已记住的长期偏好会保留/);
+  assertSheetName('重置目标和任务？');
   await choose('workspace-reset-cancel');
   assert.deepEqual(resets,[]);
   await dom.click({action:'workspace-reset'});
@@ -167,6 +175,7 @@ test('the goal conversation confirms deletion and returns to the remaining goal 
   await dom.click({action:'goal-delete'});
   assert.match(dialog.innerHTML,/一个用于验证目标删除的长目标名称/);
   assert.match(dialog.innerHTML,/任务、对话、工单和提醒/);
+  assertSheetName('删除目标？');
   await choose('goal-delete-cancel');
   assert.deepEqual(deletes,[]);
   await dom.click({action:'goal-delete'});
@@ -262,6 +271,15 @@ test('the data source section shows the real connection state and can retry a fa
   assert.match(dom.app.innerHTML,/未连接/,'没导入真实数据时要显示未连接');
   await dom.click({action:'event-health-connect'});
   assert.ok(dom.calls.includes('health-connect'),'健康连接走既有的原生授权流程');
+});
+
+test('the Apple Health fallback sheet has an accessible title',async()=>{
+  const dom=await app({paired:true});
+  await dom.click({action:'open-settings'});
+  window.AlongHealthBridge=undefined;
+  await dom.click({action:'event-health-connect'});
+  assert.match(document.querySelector('#sheet').innerHTML,/只有 iPhone App 可以读取 Apple Health/);
+  assertSheetName('连接 Apple Health');
 });
 
 test('a connected location uses a quiet refresh with unified icons and errors restore retry',async()=>{
