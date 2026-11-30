@@ -23,6 +23,7 @@
 
 ## 设计与验收依据
 
+- [Along Agent 记忆积累方案](agent-memory-design.md)：统一接入聊天、反馈和授权设备观测，覆盖任务安排、活动、睡眠和目标级来源。
 - [字号层级](typography-scale.md)：App 与网页共用的排版层级，对话正文 17 px / 行高 1.6，其余按文字用途分档。
 - [阶段 A 设计](stage-a-tech-design.md)：骨架、存储及协议设计，保留设计时基线与行号。
 - [业务测试用例](business-test-cases.md)：业务验收标准；未登记执行结果的项目不能视为已通过。
