@@ -389,8 +389,9 @@ enum ReaderError: LocalizedError {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = EventTaskNotifications.shared
-        if application.applicationState == .active { enterForeground() }
+        if application.applicationState == .active { becameActive() }
         HealthEventDelivery.shared.configureObservers()
+        LocationEventDelivery.shared.restore()
         NotificationCenter.default.addObserver(self, selector: #selector(enterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(unlocked), name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
@@ -400,8 +401,14 @@ enum ReaderError: LocalizedError {
         awaitingInitialForeground = false
         HealthEventDelivery.shared.request()
     }
-    @objc private func becameActive() { if awaitingInitialForeground { enterForeground() } }
-    @objc private func unlocked() { HealthEventDelivery.shared.request() }
+    @objc private func becameActive() {
+        if awaitingInitialForeground { enterForeground() }
+        LocationEventDelivery.shared.foreground()
+    }
+    @objc private func unlocked() {
+        HealthEventDelivery.shared.request()
+        LocationEventDelivery.shared.restore()
+    }
 }
 
 // New event protocol: a protected durable outbox shared by foreground and HealthKit background callbacks.
