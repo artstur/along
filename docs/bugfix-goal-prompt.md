@@ -16,12 +16,12 @@
 
 你正在 Along 的独立任务工作树中修复 bug。仓库路径以本次核实的实际检出为准，不能假定历史机器路径。
 
-Along 是手机优先的目标工作台：把一个目标拆成「目标 / 来源 / 动态任务」三样联动的东西，确定性的部分在本地算，生成式的部分交给 Agent，Agent 的产出必须通过校验才能生效；目标方向是校验后自动生效、用户通过聊天纠正，现有「采用」流程是待迁移的旧行为（见 `AGENTS.md` 第 4、5 节）。
+Along 是手机优先的目标工作台：把一个目标拆成「目标 / 来源 / 动态任务」三样联动的东西，确定性的部分在本地算，生成式的部分交给 Agent，Agent 的产出必须通过校验才能生效；校验通过的变更自动生效，用户通过聊天纠正（见 `AGENTS.md` 第 4、5 节）。
 
-项目是「一份源码，两份产物」的纯前端 + Mac 宿主结构：
+项目是「一份源码，两份产物」的静态前端、原生 iPhone 壳与 Node Host 结构：
 
 - `web/` —— 前端唯一源码（保持平铺）
-- `host/` —— Mac 上运行的服务；它会从 `../web/` 引用 `goal-agent-core.mjs`、`adaptive-ui.mjs`、`super-agent.mjs`、`loop.mjs`
+- `host/` —— Mac 和云端共用的服务，代理 Along Agent 的事件与同步，并从 `../web/` 引用任务结果等共享校验
 - `test/` —— `*.test.mjs`，`npm run check` 自动运行
 - `tools/build.mjs` —— 按 `files` 白名单把 `web/` 复制到 `dist/` 和 `ios/AlongHealth/Web/`
 - `dist/` —— gitignore 的本地产物；`ios/AlongHealth/Web/` —— **被 git 跟踪**的产物，`npm run build` 后要一起提交
@@ -49,7 +49,7 @@ Along 是手机优先的目标工作台：把一个目标拆成「目标 / 来�
 修 bug 不是让报错消失，而是**恢复被违反的不变量**。所以先判断，再动手：
 
 - **先还原正确行为。** 从 `README.md` / `AGENTS.md` / 代码意图推出「这个场景下应该发生什么」，把这句话写出来，再对照现状找偏差。写不出「应该是什么」，就没有 bug，只有猜测。
-- **定位偏差在哪一层。** Along 的分层是：`web/` 前端逻辑 → `host/` 服务与路由 → 共享校验层（`web/goal-agent-core.mjs`、`web/adaptive-ui.mjs`、`web/super-agent.mjs`、`web/loop.mjs`，`host/` 从 `../web/` 引用它们）→ 缓存版本号 → 构建产物 → iOS 壳（`ios/AlongHealth/`）。**bug 常常不在你以为的那一层**：报错显示在页面上，根因可能是 `host/` 没同步共享文件、缓存版本号没升导致手机还在跑旧代码、或产物没重新 build。
+- **定位偏差在哪一层。** Along 的分层是：沿 [事件链路](goal-agent-flow.md) 区分 Web、Host 和 Along Agent 的校验与状态，再核对缓存版本、构建产物和 iOS 壳（`ios/AlongHealth/`）。**bug 常常不在你以为的那一层**：报错显示在页面上，根因可能是 `host/` 没同步共享文件、缓存版本号没升导致手机还在跑旧代码、或产物没重新 build。
 - **不要把症状当根因。** 修完问一句：「这个不变量在别的路径上还有没有被绕过？」
 - **优先确定性。** 能用确定性代码表达的，不引入 Agent 调用；反过来，Agent 产出的一切仍必须被 `validateGoalReply` / `safeAdaptiveLayout` 校验兜住，不能因为「让模型更听话」而放宽校验。
 - **默认做减法。** 修 bug 不新增入口、开关、模式、配置、页面。
@@ -162,7 +162,7 @@ Along 是手机优先的目标工作台：把一个目标拆成「目标 / 来�
 
 ## 4. 红线（违反即回滚，不是「权衡」）
 
-- Token 只留在 Mac：Kimi token、配对 token 不发给 iPhone、不写进运行结果、不进日志
+- 模型、桥接与 APNs 凭证只留在服务端安全存储。配对 token 只随配对响应返回，服务端只存哈希。所有凭证均不得进入结果或日志
 - Agent 的输出必须先过 `validateGoalReply` 与 `safeAdaptiveLayout` 等校验才能改变目标空间；不新增采用、确认或审批环节，校验只能加严
 - 健康数据只发汇总值，不发原始 HealthKit 样本
 - 理财默认演示；用户明确授权的 OKX 真实只读连接遵循 [专用契约](okx-readonly-connection.md)，必须验证实际权限仅只读；不转账、不交易
@@ -225,10 +225,9 @@ Along 是手机优先的目标工作台：把一个目标拆成「目标 / 来�
 - **需要对话回应，不等于有创建目标的意图**。沿用仓库编程 Agent 的路由提示会把「最近睡得不好」当作与仓库无关而 ignore。Along 本地部署应把允许用户的聊天交给 Worker 回应，再由 Worker 判断是否建目标；保持健康观察、用户停止、暂停与授权的原边界。
 
 - **`web/app.mjs` 在 Node 里没法 import**：模块顶层就访问 `document` / `localStorage`，历史上等于零测试覆盖。仓库里已有最小 DOM 桩 `test/dom-stub.mjs`（`installDomStub()`），装上桩后 `await import('../web/app.mjs')` 就能驱动真实的渲染、点击与提交；要给 app.mjs 的行为补测试，先用它，别自己重写一份。
-- **App 内置页面不是安全上下文**：`along://` 是自定义 scheme，WKWebView 不把它当安全上下文（无公开 API 可改），`crypto.randomUUID` 是 `[SecureContext]` 方法，可能压根不存在；一旦缺失，新建目标、发消息、HealthKit 桥接、Agent 桥接会整体抛 `TypeError`。需要随机 id 时用 `web/super-agent.mjs` 的 `newId()`，它自带降级。
+- **App 内置页面不是安全上下文**：`along://` 是自定义 scheme，WKWebView 不把它当安全上下文（无公开 API 可改），`crypto.randomUUID` 是 `[SecureContext]` 方法，可能压根不存在；一旦缺失，新建目标、发消息、HealthKit 桥接、Agent 桥接会整体抛 `TypeError`。事件 ID 使用 `web/event-envelope.mjs` 的 `newEventId()`，它自带降级。
 - **自然语言里提取「目标数值」的启发式会一直在误判与漏检之间摆动**：误判会让守卫要求 Agent 匹配一个用户从没说过的数字 → 整单请求被 HTTP 400 拒掉；漏检只是少一道安全网。方向不对称，所以**宁可漏检不可误判**，并且要把语料钉成回归基线（`test/goal-agent-core.test.mjs` 的 `PHRASE_CORPUS`）。每加一条规则都要让独立核实者用「上一版 vs 新版」的差分再跑一遍——本轮就是这样连迭代 6 轮才收敛。
 - **自然语言改动词表是长期任务，不是一次性修复**：`目标调整为 / 提高到 / 减到 / 调到` 这类目标词限定的写法要能识别，但「今天运动量提高到 150 分钟」这种事实陈述不能被读成目标；理财域的金额必须带货币标记，否则「目标是 60 公斤」会被读成金额。
-- **一次 Agent 运行必须收敛到终态**：前端只在状态不再是 `working` 时停止轮询（`web/app.mjs`），所以宿主与前端都不许让一次运行永远停在 `working`。两处都要查：`host/kimi-code-agent.mjs` 的终态判定（别把终态挂在「子 Agent 花名册完整」这种观察不到的条件上），以及前端读状态失败时的兜底（`web/super-agent.mjs` 的 `withRunError`）。判定终态要用**权威信号**（会话是否结束、有没有校验过的产出），不要用分页窗口（`transcript?page_size=20`）里碰巧看得到的东西。
 - **终态条件一旦改动就要做变异测试**：回退其中一条条件，看对应测试是否真的会红。2026-11 这一轮就有两条修复在「全部测试通过」的情况下其实零覆盖。
 - **理财演示的「目标」不是余额天花板**：目标是要跨过的门槛，不参与余额运算；一旦拿它去封顶，目标被改小之后点「+¥800」余额反而会倒退。另外，写入时用的上限和 `loadFinance` 读取校验用的上界必须是同一个数，否则会出现「写得进去、读不出来」→ 余额被整条判非法而清零。
 - **清数据要连原生侧一起清**：只清网页里的 localStorage 缓存是不够的——原生侧还在读 HealthKit，下一轮前台刷新会把摘要原样写回来。清真实健康数据要走 `alongHealthClear` 这类桥接消息：清掉读取选择并停掉观察。
@@ -345,7 +344,6 @@ Historical audience-only corrections carry `classification_only:true`: retain ev
 - **首次升级可见不等于下次离线重开可见**。真实App启动会先迁旧指纹缓存，再接收晚到原生scope；测试必须原样继承第一次落盘，再冷启动并点击原目标、任务、直接聊天、草稿与原通知。只断言scope字段或JSON尚在会漏掉默认页回归。
 - **token过渡键不能证明原origin**。真换端先写配置后清事件缓存，中断会留下新origin配置和旧用户token-scope；即使下一次native load和新配置相同也不能认领。新事件绑定保存规范origin，Build78无origin的旧记录只接受原生已验证的同完整binding/user元数据；缺失或歧义时保留缓存、等待原Host身份确认。
 - **只读恢复路径也要执行真实文件方法**。解析既有队列绑定元数据不调用HealthKit采集或发送；缺目录不能创建，损坏文件不能覆盖，bytes/属性/enabled与授权不变。测试整体提取Swift类时，同步其引用的真实依赖，不能把新增缺失替身误报为产品或环境失败。
-- **同一 Mac 换地址要有原生认证的别名证明，不能直接改 binding 或放宽 origin**：legacy 原 pin/token 与 same-user status 验证、连接写入代次/队列快照未变后，先原子保存原完整 queue 与受验证 transport，再改连接；Web 两键中断、原 daily grant、通知 scope 和旧在途 ACK 都要沿同一证明恢复。地址更新前置 verify 也必须在 bearer 出网前拒绝变 pin/policy 或 PKI 跨 origin，不能只在最后的迁移 helper 防护。复现和反例见 `test/ios-health-transport*.test.mjs`、`test/app-health-transport.test.mjs`，合成数据不替代真机。
 
 - **「完成」这件事不能只押在服务端推送上**。任务列表的内容来自目标快照，任务是否完成由服务端的 `task_updated` 同步项驱动；只要运行中的服务端版本不补发这条同步项（哪怕它已经把任务状态写成 done），客户端就永远收不到新快照，卡片会一直挂在当前列表里，刷新也不消失。修法有两层：服务端补发同步项（`along-superagent` 的 `6fab775`），客户端把「服务端已受理完成事实」也算作已完成（`web/event-workspace.mjs` 的 `acceptedTaskCompletions()`，台账＋队列＋失败三态判定，周期任务不记台账）。只做客户端这一层时，用户看到的是「点完就消失，但进不了历史任务」——历史任务仍然要等服务端补发快照。
 
