@@ -64,13 +64,25 @@ struct WebPageRecovery {
     /// 已经用掉几次重试。
     private(set) var attempts = 0
 
-    /// 已经发起过重载、还没等到页面重新加载成功。
-    var isRecovering: Bool { attempts > 0 }
+    /// 当前在飞的那次加载。用身份标识记录，不依赖 WebKit 类型：取消回调到达时，
+    /// 只有「正在飞的那次」才真的结束了，被顶掉的那次取消不算。
+    private var pendingLoad: AnyObject?
+
+    /// 有没有加载正在进行（包括我们自己发起的重载）。
+    var hasLoadInFlight: Bool { pendingLoad != nil }
 
     /// 下一步怎么走：前三次自己重载，第四次起才让用户看到失败页。
     mutating func next() -> Action {
         attempts += 1
         return attempts <= 3 ? .reload : .fail("页面进程意外退出，请重新打开 App")
+    }
+
+    /// 一次加载开始。
+    mutating func loadStarted(_ token: AnyObject) { pendingLoad = token }
+
+    /// 一次加载结束（成功或失败）。被顶掉的那次不算。
+    mutating func loadEnded(_ token: AnyObject) {
+        if pendingLoad === token { pendingLoad = nil }
     }
 
     /// 页面重新加载成功：预算清零，之后再出问题仍有完整预算。
@@ -799,6 +811,7 @@ struct AlongWebView: UIViewRepresentable {
             }
 #endif
             recovery.reset()
+            recovery.loadEnded(navigation)
             bridge.webLoading = false
             bridge.webError = nil
             webReady = true
@@ -808,16 +821,19 @@ struct AlongWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             webReady = false
+            recovery.loadStarted(navigation)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                      withError error: Error) {
             print("Along provisional navigation failed: \(error.localizedDescription)")
+            recovery.loadEnded(navigation)
             handleNavigationFailure(error, webView: webView)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             print("Along navigation failed: \(error.localizedDescription)")
+            recovery.loadEnded(navigation)
             handleNavigationFailure(error, webView: webView)
         }
 
@@ -827,10 +843,10 @@ struct AlongWebView: UIViewRepresentable {
         private func handleNavigationFailure(_ error: Error, webView: WKWebView) {
             let failure = error as NSError
             if failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled {
-                // 页面好好的、或者我们正在自己重载：这次取消不用管。
-                if webReady || recovery.isRecovering { return }
-                // 首屏被取消：页面还没出来，又没有别的加载在进行——自己再试一次，
-                // 不能把用户留在永远转圈的空白页上。
+                // 页面已经好了、或者还有别的加载正在进行：这次取消不用管。
+                if webReady || recovery.hasLoadInFlight { return }
+                // 没有加载在进行：这次加载确实没成（首屏被取消，或我们自己的重载又被取消），
+                // 自己再试一次，不能把用户留在永远转圈的空白页上。
                 recoverWebPage(webView)
                 return
             }
