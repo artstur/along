@@ -59,7 +59,7 @@ p { line-height: 1.5; }
 .goal-card > h1:first-child { margin-top: 0; }
 .goal-numbers { display: flex; align-items: baseline; gap: 9px; margin-top: 27px; font-variant-numeric: tabular-nums; }
 .goal-numbers strong { font-size: 42px; line-height: 1; font-weight: 650; letter-spacing: -1.7px; }
-.goal-numbers span { color: #8a8a8a; font-size: 13px; }
+.goal-numbers span { color: #666; font-size: 13px; }
 .progress-track { height: 7px; overflow: hidden; background: #ededec; border-radius: 7px; margin-top: 17px; }
 .progress-track span { display: block; height: 100%; background: #202020; border-radius: inherit; transition: width .24s ease; }
 .progress-caption { margin-top: 12px; font-size: var(--text-body); font-weight: 580; }
@@ -261,7 +261,7 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 /* 会话时间分割线：居中，两侧细线。只是显示，不参与消息布局。 */
 .agent-time-divider { align-self: center; display: flex; align-items: center; gap: 10px; width: 100%; margin: 4px 0; color: #8a8a8a; font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 .agent-time-divider::before, .agent-time-divider::after { content: ""; flex: 1 1 auto; height: 1px; background: #e7e7e6; }
-.agent-empty { color: #999; font-size: var(--text-body); padding: 20px 0; }
+.agent-empty { color: #666; font-size: var(--text-body); padding: 20px 0; }
 .agent-message { align-self: flex-start; max-width: min(88%, calc(100% - 46px)); padding: 16px; border: 1px solid #e7e7e6; border-radius: 17px; background: #fff; }
 .agent-message.user { align-self: flex-end; margin-left: 42px; border-color: #eeeeed; border-bottom-right-radius: 6px; background: #eeeeed; }
 .agent-message.assistant { margin-right: 28px; border-bottom-left-radius: 6px; }
@@ -353,7 +353,7 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 
 /* FIG 任务流：三个分类共享目标卡，以文字页签切换；列表不再增加一层返回导航。 */
 .task-tabs { display:flex; align-items:center; gap:24px; margin-top:16px; }
-.task-tabs button { min-width:44px; min-height:44px; padding:10px 1px; border:0; background:transparent; color:#a0a09d; font-size:var(--text-caption); font-weight:450; line-height:1.5; white-space:nowrap; }
+.task-tabs button { min-width:44px; min-height:44px; padding:10px 1px; border:0; background:transparent; color:#666; font-size:var(--text-caption); font-weight:450; line-height:1.5; white-space:nowrap; }
 .task-tabs button[aria-current="page"] { color:#202020; font-weight:650; }
 .task-tabs button:hover { color:#555; }
 .task-tabs button:focus-visible { border-radius:4px; outline-offset:1px; }
