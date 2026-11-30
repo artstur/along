@@ -33,7 +33,7 @@ struct AlongHealthApp: App {
                     OKXConnectionSheet(goalID: connection.goalID, onClose: { bridge.okxConnection = nil })
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { bridge.resumeForeground() }
+                    if phase == .active { bridge.resumeForeground(); bridge.refreshVisibleDocument() }
                     if phase == .background { bridge.pauseForeground() }
                 }
         }
@@ -83,6 +83,10 @@ final class AlongBridgeModel: ObservableObject {
 
     func resumeForeground() { startObservers(); refreshHealth(); requestHealthEventSync(); PhoneSourceCoordinator.shared.resumeForeground() }
     func pauseForeground() { reader.stopObserving() }
+
+    func refreshVisibleDocument() {
+        webView?.evaluateJavaScript("window.dispatchEvent(new Event('along-foreground'))")
+    }
 
     private var savedSelection: Set<HealthMetric> {
         Set((UserDefaults.standard.stringArray(forKey: "along.health.selectedTypes") ?? []).compactMap(HealthMetric.init(rawValue:)))
@@ -397,7 +401,7 @@ enum AlongConnectionStore {
 
 struct AlongWebView: UIViewRepresentable {
     @ObservedObject var bridge: AlongBridgeModel
-    private let site = URL(string: "along://app/index.html?build=144")!
+    private let site = URL(string: "along://app/index.html?build=145")!
 
     func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
 
@@ -494,6 +498,11 @@ struct AlongWebView: UIViewRepresentable {
           agentPending.set(id, {resolve, reject});
           window.webkit.messageHandlers.alongAgent.postMessage({id, operation: 'location', action});
         }),
+        copyMemory: (text, bindingScopeId) => new Promise((resolve, reject) => {
+          const id = newId();
+          agentPending.set(id, {resolve, reject});
+          window.webkit.messageHandlers.alongAgent.postMessage({id, operation: 'copyMemory', text, bindingScopeId});
+        }),
         dailyReminderStatus: value => window.AlongAgentBridge.notification('dailyReminderStatus', value),
         pendingGoalReminder: goalKey => window.AlongAgentBridge.notification('upcomingGoalReminder', {goalKey}),
         notification: (action, value = null) => new Promise((resolve, reject) => {
@@ -564,6 +573,20 @@ struct AlongWebView: UIViewRepresentable {
             } else if message.name == "alongHealthClear" {
                 Task { @MainActor in bridge.clearHealth(id: id, webView: webView) }
             } else {
+                if body["operation"] as? String == "copyMemory" {
+                    Task { @MainActor in
+                        guard origin.protocol == "along", origin.host == "app",
+                              let scope = body["bindingScopeId"] as? String,
+                              AlongConnectionStore.load()?["bindingScopeId"] == scope,
+                              let text = body["text"] as? String, !text.isEmpty else {
+                            Self.deliverAlongResult(id: id, result: ["ok": false, "error": "当前记忆已更新"], webView: webView)
+                            return
+                        }
+                        UIPasteboard.general.string = text
+                        Self.deliverAlongResult(id: id, result: ["ok": true, "value": true], webView: webView)
+                    }
+                    return
+                }
                 if body["operation"] as? String == "location" {
                     guard origin.protocol == "along", origin.host == "app",
                           let action = body["action"] as? String, ["status", "connect"].contains(action) else {
@@ -728,7 +751,7 @@ struct AlongWebView: UIViewRepresentable {
                   components.user == nil, components.password == nil,
                   components.path.isEmpty, components.query == nil, components.fragment == nil,
                   let path = input["path"] as? String,
-                  (["/pair", "/connection/status", "/events", "/sync", "/sync/ack", "/profile", "/workspace/reset", "/goals/delete"].contains(path) || (privateNotificationRequest && ["/notifications/device","/notifications/scheduled"].contains(path)) || (privateSourceRequest && ["/sources/device", "/sources/location"].contains(path))),
+                  (["/pair", "/connection/status", "/events", "/sync", "/sync/ack", "/profile", "/memory/document", "/workspace/reset", "/goals/delete"].contains(path) || (privateNotificationRequest && ["/notifications/device","/notifications/scheduled"].contains(path)) || (privateSourceRequest && ["/sources/device", "/sources/location"].contains(path))),
                   let body = input["body"] as? [String: Any],
                   let url = URL(string: base + path)
             else { throw AgentBridgeError.invalidConfiguration }
