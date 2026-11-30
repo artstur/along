@@ -35,7 +35,7 @@ App 仅连接声明 `eventProtocol: 1` 的服务。离线工作区校验绑定�
 
 多目标冲突优先遵守用户明确的优先级和硬约束，其余由 Agent 自动协调，无法同时满足硬约束时才询问。数据授权的管理和撤回见[设备采集规则](device-data-sources.md)。
 
-配对后的账号操作由 Host 代理。`POST /profile` 读取或按版本保存昵称。`POST /memory/document` 读取本人当前有效的[个人记忆文档](agent-memory-design.md#读取接口与-app)。`POST /workspace/reset` 重置整个账号的工作区，其他设备在同步后切换版本。`POST /goals/delete` 删除指定目标，并通过原有同步流移除该目标。见[重置目标和任务](user-settings.md#8-重置目标和任务)与[删除目标](goal-agent-flow.md#删除目标)。
+配对后的账号操作由 Host 代理。`POST /profile` 读取或按版本保存昵称。`POST /memory/document` 读取本人当前有效的[个人记忆文档](agent-memory-design.md#读取接口与-app)。`POST /workspace/reset` 重置整个账号的工作区，其他设备在同步后切换版本。`POST /goals/delete` 删除指定目标，并通过原有同步流移除该目标。见[重置目标和任务](user-settings.md#7-重置目标和任务)与[删除目标](goal-agent-flow.md#删除目标)。
 
 ## 任务与通知职责
 
