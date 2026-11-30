@@ -72,7 +72,10 @@ const navigationFailure=functions.find(item=>item.body.includes('webContentProce
 const recoveryRoutine=functions.find(item=>item.body.includes('.reload()'));
 const didFinish=functions.find(item=>item.body.includes('didFinish navigation'));
 const didStart=functions.find(item=>item.body.includes('didStartProvisionalNavigation'));
-assert.ok(terminateHandler&&navigationFailure&&recoveryRoutine&&didFinish&&didStart,'原生壳里找不到导航回调');
+const didFailProvisional=functions.find(item=>item.body.includes('didFailProvisionalNavigation'));
+const didFailCommitted=functions.find(item=>item.body.includes('didFail navigation'));
+assert.ok(terminateHandler&&navigationFailure&&recoveryRoutine&&didFinish&&didStart&&didFailProvisional&&didFailCommitted,
+  '原生壳里找不到导航回调');
 
 // 被上面这些函数调用到的兄弟方法也要一起切出来：把「加载态」抽成
 // showLoadingState() 之类的同义写法不该让测试变红。只找同一个类里的，带 UIKit 的不切。
@@ -104,9 +107,10 @@ const fileConstants=swiftSource.split('\n')
   .join('\n');
 
 // 把真实的调用方与恢复路径放进模拟环境（假的 WebView、假的 bridge）真跑：
-// 断言的是用户真正看到的东西——加载态、失败文案、重载次数、页面就绪状态。
+// 断言的是用户真正看到的东西——加载态、失败文案、重载次数、页面是否就绪。
 function compileShell(driver){
-  const core=[terminateHandler.body,navigationFailure.body,recoveryRoutine.body,didFinish.body,didStart.body];
+  const core=[terminateHandler.body,navigationFailure.body,recoveryRoutine.body,
+    didFinish.body,didStart.body,didFailProvisional.body,didFailCommitted.body];
   const siblings=siblingsOf(core);
   return compile(`import Foundation
 
@@ -139,6 +143,8 @@ ${core.join('\n')}
 ${siblings.map(item=>item.body).join('\n')}
 
 let webView = WebViewStub()
+let navigation = WKNavigation()
+let otherNavigation = WKNavigation()
 ${driver}
 `);
 }
@@ -146,15 +152,19 @@ ${driver}
 const report=(label)=>`print("${label}:reloads=\\(webView.reloadCount):loading=\\(bridge.webLoading):ready=\\(webReady):error=\\(bridge.webError ?? "-")")`;
 
 // 按真实签名调用委托方法（第一个参数是 webView，其余是导航对象）。
-const callOf=(fn)=>{
+const callOf=(fn,values={})=>{
   const args=fn.params.split(',').map(param=>{
     const label=param.trim().split(/\s+/)[0];
-    return label==='_'?'webView':`${label}: WKNavigation()`;
+    if(label==='_') return 'webView';
+    if(values[label]!==undefined) return `${label}: ${values[label]}`;
+    return `${label}: navigation`;
   });
   return `${fn.name}(${args.join(', ')})`;
 };
 const finishLoad=callOf(didFinish);
 const startLoad=callOf(didStart);
+const failProvisional=(error,which='navigation')=>callOf(didFailProvisional,{withError:error,didFailProvisionalNavigation:which});
+const failCommitted=(error)=>callOf(didFailCommitted,{withError:error});
 
 // 四次内容进程退出：前三次自己把页面加载回来，第四次才转成失败页。
 const terminateRounds=`for round in 1...4 {
@@ -170,18 +180,26 @@ ${finishLoad}
 webViewWebContentProcessDidTerminate(webView)
 ${report('after-finish')}`;
 
-// 被取消的导航：页面已经好了就放行；首屏还没出来就自己再试一次，不能永远转圈。
+// 被取消的导航：还有加载在进行时放行；没有加载在进行（首屏被取消、或我们自己的重载
+// 又被取消）就自己再试一次，不能永远转圈。
 const cancelledNavigation=`let cancelled = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
-${navigationFailure.name}(cancelled, webView: webView)
-${report('cancelled-first')}
+${startLoad}
+${failProvisional('cancelled','otherNavigation')}
+${report('cancelled-inflight')}
+${failProvisional('cancelled')}
+${report('cancelled-settled')}
 ${finishLoad}
-${navigationFailure.name}(cancelled, webView: webView)
+${failProvisional('cancelled')}
 ${report('cancelled-ready')}`;
 
 // 加载途中内容进程退出：一样要自己把页面加载回来。
 const terminatedNavigation=`let terminated = NSError(domain: WKError.errorDomain, code: WKError.Code.webContentProcessTerminated.rawValue)
-${navigationFailure.name}(terminated, webView: webView)
-${report('terminated')}`;
+${startLoad}
+${failProvisional('terminated')}
+${report('terminated-provisional')}
+${startLoad}
+${failCommitted('terminated')}
+${report('terminated-committed')}`;
 
 test('the shell recovers from the web content process dying and only gives up after the budget runs out',{skip:hasSwift?false:'本机没有 Swift 工具链，跳过原生侧行为测试'},()=>{
   const output=compileShell(terminateRounds);
@@ -204,16 +222,20 @@ ${budgetReset}`);
 
 test('a cancelled navigation neither breaks a good page nor leaves an endless spinner',{skip:hasSwift?false:'本机没有 Swift 工具链，跳过原生侧行为测试'},()=>{
   const output=compileShell(cancelledNavigation);
-  assert.match(output,new RegExp(`^cancelled-first:reloads=1:loading=true:ready=false:error=-$`,'m'),
-    '首屏被取消要自己再试一次，不能把用户留在永远转圈的空白页上');
+  assert.match(output,new RegExp(`^cancelled-inflight:reloads=0:loading=true:ready=false:error=-$`,'m'),
+    '还有加载在进行时，被取消的导航不用管');
+  assert.match(output,new RegExp(`^cancelled-settled:reloads=1:loading=true:ready=false:error=-$`,'m'),
+    '没有加载在进行（首屏被取消、或我们自己的重载又被取消）要自己再试一次，不能永远转圈');
   assert.match(output,new RegExp(`^cancelled-ready:reloads=1:loading=false:ready=true:error=-$`,'m'),
     '页面已经加载好时，被取消的导航不能让页面变成失败页');
 });
 
 test('a navigation that died with the content process recovers on its own',{skip:hasSwift?false:'本机没有 Swift 工具链，跳过原生侧行为测试'},()=>{
   const output=compileShell(terminatedNavigation);
-  assert.match(output,new RegExp(`^terminated:reloads=1:loading=true:ready=false:error=-$`,'m'),
+  assert.match(output,new RegExp(`^terminated-provisional:reloads=1:loading=true:ready=false:error=-$`,'m'),
     '加载途中内容进程退出要走恢复路径，不能直接变成失败页');
+  assert.match(output,new RegExp(`^terminated-committed:reloads=2:loading=true:ready=false:error=-$`,'m'),
+    '提交后的导航因内容进程退出失败也一样要自己恢复');
 });
 
 test('the failure wording has exactly one source',()=>{
