@@ -49,14 +49,29 @@ enum HealthImportAdmission {
     }
 }
 
+// 内容进程退出后的恢复状态机：不依赖 UIKit，测试可以把它连同调用方一起编译并真跑。
 // 内容进程退出是 WebKit 的正常生命周期事件（系统回收、内存压力、渲染进程崩溃），
 // 不是只能靠「重新打开 App」解决的死路：外壳先自己重载，重试用完才显示失败页。
 // 失败文案只在这里有一份，壳里不另写——否则重试与失败会各说各话。
-enum WebPageRecovery {
-    /// 返回 nil 表示还有重试余地，壳要自己重新加载页面；返回文案表示只能显示失败页。
-    static func failureMessage(afterAttempts attempts: Int) -> String? {
-        attempts < 3 ? nil : "页面进程意外退出，请重新打开 App"
+struct WebPageRecovery {
+    enum Action: Equatable {
+        /// 还有重试余地，壳要自己重新加载页面。
+        case reload
+        /// 重试用完了，只能显示失败页。
+        case fail(String)
     }
+
+    /// 已经用掉几次重试。
+    private(set) var attempts = 0
+
+    /// 下一步怎么走：前三次自己重载，第四次起才让用户看到失败页。
+    mutating func next() -> Action {
+        attempts += 1
+        return attempts <= 3 ? .reload : .fail("页面进程意外退出，请重新打开 App")
+    }
+
+    /// 页面重新加载成功：预算清零，之后再出问题仍有完整预算。
+    mutating func reset() { attempts = 0 }
 }
 
 @MainActor
@@ -514,7 +529,7 @@ struct AlongWebView: UIViewRepresentable {
         private var pendingNotificationOpen: [String: String]?
         private var webReady = false
         // 内容进程退出后的重载预算：页面成功加载一次就清零，避免一直重载。
-        private var webRecoveryAttempts = 0
+        private var recovery = WebPageRecovery()
 
         init(bridge: AlongBridgeModel) {
             self.bridge = bridge
@@ -780,7 +795,7 @@ struct AlongWebView: UIViewRepresentable {
                 }
             }
 #endif
-            webRecoveryAttempts = 0
+            recovery.reset()
             bridge.webLoading = false
             bridge.webError = nil
             webReady = true
@@ -820,16 +835,16 @@ struct AlongWebView: UIViewRepresentable {
 
         /// 内容进程退出后自己把页面重新加载回来；重试有上限，连续失败才显示失败页。
         private func recoverWebPage(_ webView: WKWebView) {
-            if let failure = WebPageRecovery.failureMessage(afterAttempts: webRecoveryAttempts) {
+            switch recovery.next() {
+            case .reload:
+                webReady = false
+                bridge.webLoading = true
+                bridge.webError = nil
+                webView.reload()
+            case .fail(let message):
                 bridge.webLoading = false
-                bridge.webError = failure
-                return
+                bridge.webError = message
             }
-            webRecoveryAttempts += 1
-            webReady = false
-            bridge.webLoading = true
-            bridge.webError = nil
-            webView.reload()
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

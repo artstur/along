@@ -54,30 +54,42 @@ function typeBlocksOf(source){
 const functions=functionsOf(swiftSource);
 const typeBlocks=typeBlocksOf(swiftSource);
 
-// 恢复路径：里面真的在重新加载页面的那个函数。
+// 恢复状态机：不依赖 UIKit，整块切出来就能编译。
+const stateMachine=typeBlocks.find(item=>item.body.includes('next()')&&item.body.includes('Action'));
+assert.ok(stateMachine,'原生壳里找不到内容进程退出的恢复状态机');
+
+// 壳里持有状态机的那个变量。
+const holder=/^\s*(?:private |fileprivate |internal |public )?var\s+(\w+)\s*(?::\s*[\w.]+\s*)?=\s*WebPageRecovery\(\)/m.exec(swiftSource);
+assert.ok(holder,'找不到持有恢复状态机的变量');
+const stateName=holder[1];
+
+// 调用方：终止回调、导航失败处置、恢复路径。都按内容找，函数改名不该让测试变红。
+const terminateHandler=functions.find(item=>item.name==='webViewWebContentProcessDidTerminate');
+const navigationFailure=functions.find(item=>item.body.includes('webContentProcessTerminated'));
 const recoveryRoutine=functions.find(item=>item.body.includes('.reload()'));
-assert.ok(recoveryRoutine,'原生壳里找不到重新加载页面的恢复路径');
+const didFinish=functions.find(item=>item.body.includes('didFinish navigation'));
+assert.ok(terminateHandler&&navigationFailure&&recoveryRoutine&&didFinish,'原生壳里找不到导航回调');
 
-// 处置判断的调用点：带一个标签参数的调用，参数是活的计数器。
-const decisionCall=/([A-Za-z_][\w.]*)\(\s*([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*)\s*\)/.exec(recoveryRoutine.body);
-assert.ok(decisionCall,'恢复路径里没有找到处置判断的调用');
-const [,callee,label,counter]=decisionCall;
+// 被上面这些函数调用到的兄弟方法也要一起切出来：把「加载态」抽成
+// showLoadingState() 之类的同义写法不该让测试变红。只找同一个类里的，带 UIKit 的不切。
+const UIKIT=/UIApplication|UIView|UIColor|UIImage|UIScreen|UIGesture|UIKeyboard|WKUserContent|suppressKeyboardAssistant|EventTaskNotifications|PhoneSourceCoordinator/;
+function siblingsOf(bodies){
+  const owner=typeBlocks.find(item=>item.start<=recoveryRoutine.start&&item.end>=recoveryRoutine.end);
+  const wanted=new Set();
+  for(const body of bodies){
+    for(const match of body.matchAll(/\b([A-Za-z_]\w*)\s*\(/g)) wanted.add(match[1]);
+  }
+  const taken=new Set(bodies);
+  return functions.filter(item=>wanted.has(item.name)
+    &&!taken.has(item.body)
+    &&(!owner||(item.start>owner.start&&item.end<owner.end))
+    &&!UIKIT.test(item.body));
+}
 
-// 处置判断的实现：按调用点里的方法名找到定义，连同它的类型一起切出来。
-const decisionMethod=callee.split('.').pop();
-const decisionDefinition=functions.find(item=>item.name===decisionMethod);
-assert.ok(decisionDefinition,`找不到处置判断的实现 ${decisionMethod}`);
-const decisionOwner=typeBlocks.find(item=>item.start<decisionDefinition.start&&item.end>decisionDefinition.end);
-const decisionDeclaration=decisionOwner?decisionOwner.body:decisionDefinition.body;
-
-// 文件级常量：处置判断可能把失败文案放在常量里，一起切出来才能编译。
+// 文件级常量：状态机可能把失败文案放在常量里，一起切出来才能编译。
 const fileConstants=swiftSource.split('\n')
   .filter(line=>/^(?:public |private |fileprivate |internal )?(?:let|var)\s+\w+/.test(line))
   .join('\n');
-
-// 重载预算的声明：切出来放进模拟环境。
-const counterDeclaration=new RegExp(`^\\s*(?:private |fileprivate |internal |public )?var\\s+${counter}\\b[^\\n]*$`,'m').exec(swiftSource);
-assert.ok(counterDeclaration,`找不到重载预算 ${counter} 的声明`);
 
 function compile(program){
   const dir=mkdtempSync(join(tmpdir(),'along-swift-'));
@@ -87,65 +99,126 @@ function compile(program){
   finally { rmSync(dir,{recursive:true,force:true}); }
 }
 
-// 从真实发布的 Swift 源码里切出处置判断，编译后跑一遍：
-// 断言的是 App 里真正在跑的那份逻辑，不是照抄一份。
-function compileDecision(){
-  return compile(`${decisionDeclaration}
+// 把真实的恢复状态机切出来跑：前三次自己重载，第四次起才失败。
+function compileStateMachine(){
+  return compile(`${stateMachine.body}
 ${fileConstants}
-for attempt in 0...5 {
-  if let message = ${callee}(${label}: attempt) {
-    print("give-up:\\(attempt):\\(message)")
-  } else {
-    print("reload:\\(attempt)")
+var recovery = WebPageRecovery()
+for step in 1...4 {
+  switch recovery.next() {
+  case .reload: print("step\\(step):reload")
+  case .fail(let message): print("step\\(step):fail:\\(message)")
   }
 }
+recovery.reset()
+print("after-reset:\\(recovery.next())")
 `);
 }
 
-// 把真实的恢复路径放进模拟环境里连续跑四次：
-// 断言用户真正看到的结果——前三次自己把页面加载回来，第四次才显示失败页。
-function compileRecovery(){
-  return compile(`final class WebViewStub {
+// 把真实的调用方与恢复路径一起放进模拟环境（假的 WebView、假的 bridge）真跑：
+// 断言的是用户真正看到的东西——加载态、失败文案、重载次数。
+function compileShell(){
+  const core=[terminateHandler.body,navigationFailure.body,recoveryRoutine.body];
+  const siblings=siblingsOf(core);
+  return compile(`import Foundation
+
+final class WebViewStub {
     var reloadCount = 0
     func reload() { reloadCount += 1 }
 }
 typealias WKWebView = WebViewStub
+final class WKNavigation {}
+enum WKError {
+    static let errorDomain = "WKErrorDomain"
+    enum Code: Int { case webContentProcessTerminated = 2 }
+}
 final class BridgeStub {
     var webLoading = true
     var webError: String?
 }
-${decisionDeclaration}
-${fileConstants}
-${counterDeclaration[0].trim()}
-var webReady = false
 let bridge = BridgeStub()
-${recoveryRoutine.body}
+var webReady = false
+${stateMachine.body}
+${fileConstants}
+private var ${stateName} = WebPageRecovery()
+${core.join('\n')}
+${siblings.map(item=>item.body).join('\n')}
+
 let webView = WebViewStub()
+let cancelled = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+${navigationFailure.name}(cancelled, webView: webView)
+print("cancelled:reloads=\\(webView.reloadCount):loading=\\(bridge.webLoading):error=\\(bridge.webError ?? "-")")
 for round in 1...4 {
-  ${recoveryRoutine.name}(webView)
-  print("round\\(round):reloads=\\(webView.reloadCount):error=\\(bridge.webError ?? "-")")
+  webViewWebContentProcessDidTerminate(webView)
+  print("round\\(round):reloads=\\(webView.reloadCount):loading=\\(bridge.webLoading):error=\\(bridge.webError ?? "-")")
 }
 `);
 }
 
-test('the shell reloads the page itself after the web content process dies',{skip:hasSwift?false:'本机没有 Swift 工具链，跳过原生侧行为测试'},()=>{
-  const output=compileDecision();
-  for(const attempt of [0,1,2]) {
-    assert.match(output,new RegExp(`^reload:${attempt}$`,'m'),`第 ${attempt+1} 次退出要自己重载页面`);
-  }
-  assert.match(output,new RegExp(`^give-up:3:${FATAL_COPY}$`,'m'),'重试用完才给出明确的失败文案');
-  assert.doesNotMatch(output,/^reload:3$/m,'超过上限不能再重载');
-  assert.match(output,new RegExp(`^give-up:5:${FATAL_COPY}$`,'m'),'重试用完以后一直给失败页，不能回到重载');
-});
+// 单独跑「加载途中内容进程退出」这一条：它会花掉一次重试预算，所以要另起一个环境。
+function compileNavigationFailure(){
+  const core=[navigationFailure.body,recoveryRoutine.body];
+  const siblings=siblingsOf(core);
+  return compile(`import Foundation
 
-test('the page keeps recovering on its own and only gives up after the budget runs out',{skip:hasSwift?false:'本机没有 Swift 工具链，跳过原生侧行为测试'},()=>{
-  const output=compileRecovery();
+final class WebViewStub {
+    var reloadCount = 0
+    func reload() { reloadCount += 1 }
+}
+typealias WKWebView = WebViewStub
+final class WKNavigation {}
+enum WKError {
+    static let errorDomain = "WKErrorDomain"
+    enum Code: Int { case webContentProcessTerminated = 2 }
+}
+final class BridgeStub {
+    var webLoading = true
+    var webError: String?
+}
+let bridge = BridgeStub()
+var webReady = false
+${stateMachine.body}
+${fileConstants}
+private var ${stateName} = WebPageRecovery()
+${core.join('\n')}
+${siblings.map(item=>item.body).join('\n')}
+
+let webView = WebViewStub()
+let terminated = NSError(domain: WKError.errorDomain, code: WKError.Code.webContentProcessTerminated.rawValue)
+${navigationFailure.name}(terminated, webView: webView)
+print("terminated:reloads=\\(webView.reloadCount):loading=\\(bridge.webLoading):error=\\(bridge.webError ?? "-")")
+`);
+}
+
+test('the shell recovers from the web content process dying and only gives up after the budget runs out',{skip:hasSwift?false:'本机没有 Swift 工具链，跳过原生侧行为测试'},()=>{
+  const output=compileShell();
   for(const round of [1,2,3]) {
-    assert.match(output,new RegExp(`^round${round}:reloads=${round}:error=-$`,'m'),
+    assert.match(output,new RegExp(`^round${round}:reloads=${round}:loading=true:error=-$`,'m'),
       `第 ${round} 次内容进程退出要自己重新加载页面，不能已经显示失败页`);
   }
-  assert.match(output,new RegExp(`^round4:reloads=3:error=${FATAL_COPY}$`,'m'),
-    '预算用完以后不再重载，并给出明确的失败文案');
+  assert.match(output,new RegExp(`^round4:reloads=3:loading=false:error=${FATAL_COPY}$`,'m'),
+    '预算用完以后不再重载，转成失败页并给出明确文案');
+});
+
+test('a failed navigation caused by the content process dying recovers on its own',{skip:hasSwift?false:'本机没有 Swift 工具链，跳过原生侧行为测试'},()=>{
+  const output=compileNavigationFailure();
+  assert.match(output,new RegExp(`^terminated:reloads=1:loading=true:error=-$`,'m'),
+    '加载途中内容进程退出要走恢复路径，不能直接变成失败页');
+});
+
+test('a cancelled navigation is not a failure',{skip:hasSwift?false:'本机没有 Swift 工具链，跳过原生侧行为测试'},()=>{
+  const output=compileShell();
+  assert.match(output,new RegExp(`^cancelled:reloads=0:loading=true:error=-$`,'m'),
+    '被取消的导航不能让页面变成失败页，也不能触发重载');
+});
+
+test('the recovery budget is three attempts, and a loaded page restores it',{skip:hasSwift?false:'本机没有 Swift 工具链，跳过原生侧行为测试'},()=>{
+  const output=compileStateMachine();
+  for(const step of [1,2,3]) {
+    assert.match(output,new RegExp(`^step${step}:reload$`,'m'),`第 ${step} 次要自己重载`);
+  }
+  assert.match(output,new RegExp(`^step4:fail:${FATAL_COPY}$`,'m'),'第四次才失败');
+  assert.match(output,/^after-reset:reload$/m,'页面加载成功后预算要清零');
 });
 
 test('the failure wording has exactly one source',()=>{
@@ -153,24 +226,10 @@ test('the failure wording has exactly one source',()=>{
 });
 
 test('a successfully loaded page restores the full reload budget',()=>{
-  const didFinish=functions.find(item=>item.body.includes('didFinish navigation'));
-  assert.ok(didFinish,'找不到页面加载完成的回调');
-  assert.match(didFinish.body,new RegExp(`${counter} = 0`),'页面加载成功后要把重载预算清零');
+  assert.match(didFinish.body,new RegExp(`${stateName}\\.reset\\(\\)`),'页面加载成功后要把重载预算清零');
 });
 
 test('the termination callback recovers instead of telling the user to reopen the app',()=>{
-  const handler=functions.find(item=>item.name==='webViewWebContentProcessDidTerminate');
-  assert.ok(handler,'找不到内容进程退出的回调');
-  assert.match(handler.body,new RegExp(`${recoveryRoutine.name}\\s*\\(`),'内容进程退出要走恢复路径');
-  assert.doesNotMatch(handler.body,/webError/,'终止回调不能直接把失败文案写给用户');
-});
-
-test('a failed navigation recovers when the content process died, and a cancelled navigation is not a failure',()=>{
-  const handlers=functions.filter(item=>item.body.includes('webContentProcessTerminated'));
-  assert.ok(handlers.length,'没有任何地方认内容进程终止这种错误');
-  for(const handler of handlers){
-    assert.match(handler.body,new RegExp(`${recoveryRoutine.name}\\s*\\(`),'内容进程终止要走恢复路径');
-    assert.match(handler.body,/NSURLErrorCancelled/,'被取消的导航不是加载失败');
-    assert.ok(handler.body.indexOf('NSURLErrorCancelled')<handler.body.indexOf('bridge.webError ='),'被取消的导航要在写失败文案之前就被放行');
-  }
+  assert.match(terminateHandler.body,new RegExp(`${recoveryRoutine.name}\\s*\\(`),'内容进程退出要走恢复路径');
+  assert.doesNotMatch(terminateHandler.body,/webError/,'终止回调不能直接把失败文案写给用户');
 });
