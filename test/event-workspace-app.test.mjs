@@ -431,12 +431,29 @@ function trackComposingTextarea(dom) {
     html=value;
     const match=html.match(/<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/);
     input=match?{value:match[2],dataset:{draftScope:match[1].match(/data-draft-scope="([^"]*)"/)?.[1]},
-      style:{},scrollHeight:48,selectionStart:0,matches:selector=>selector==='#agent-form textarea',
-      focus(){document.activeElement=this;},setSelectionRange(){}}:null;
+      style:{},scrollHeight:48,selectionStart:0,selectionEnd:0,matches:selector=>selector==='#agent-form textarea',
+      focus(){document.activeElement=this;},setSelectionRange(start,end){this.selectionStart=start;this.selectionEnd=end;}}:null;
   }});
   dom.app.querySelector=selector=>selector==='#agent-form textarea'?input:query(selector);
   return ()=>input;
 }
+
+test('automatic connection retries preserve the live draft focus and full selection',async()=>{
+  const seed=boundSeed();seed['along.event-workspace.v1:u_app_b']=savedEventWorkspace();
+  const dom=installDomStub({storage:seed}),composing=trackComposingTextarea(dom);
+  document.visibilityState='visible';
+  window.AlongAgentBridge={request:async()=>{throw Error('offline');}};
+  await import(`../web/app.mjs?offline-composing-selection=${Date.now()}`);await settle();
+  await dom.click({action:'event-chat'});
+  composing().value='保留这段正在编辑的文字';
+  await dom.app.dispatch('input',{target:composing()});
+  composing().focus();composing().setSelectionRange(3,9);
+  await dom.tick(3000);await settle();
+  assert.equal(composing().value,'保留这段正在编辑的文字');
+  assert.equal(document.activeElement,composing(),'the retry must not strand focus on a detached textarea');
+  assert.equal(composing().selectionStart,3);
+  assert.equal(composing().selectionEnd,9);
+});
 
 test('a draft in the real composing element never migrates from an archived goal to a fresh conversation',async()=>{
   const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
