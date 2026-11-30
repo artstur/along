@@ -18,6 +18,7 @@
 | 设置、账号与工作区重置 | [用户设置页](user-settings.md) | 昵称同步、个人记忆入口、连接状态及重置范围 |
 | iPhone 授权采集 | [设备数据来源](device-data-sources.md) | 健康摘要、目标私有 OKX 报告以及账号内地理位置 |
 | 目标卡与动态任务 | [目标重要进展](goal-agent-flow.md#目标重要进展)、[动态任务](dynamic-task-design.md)、[任务详情](task-detail-layout.md) | 查询进展的证据规则、任务期次、跟进状态和执行记录 |
+| 提醒与结果通知 | [任务与通知职责](agent-architecture.md#任务与通知职责)、[iPhone 通知与验收](../ios/README.md#新协议任务通知) | 通知资格、排程回执、远程投递与真机送达 |
 | Agent 运行时、派工及长期记忆 | [Along Agent 实施与验收](https://github.com/artstur/along-superagent/blob/main/docs/along/003-implementation.md#1-现有能力与扩展位置) | 服务端入口、业务库版本与能力状态 |
 
 ## 设计与验收依据

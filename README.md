@@ -13,7 +13,6 @@
   <a href="https://artstur.github.io/along/"><img src="https://img.shields.io/badge/demo-在线体验-2ea44f" alt="Live demo"></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=node.js&logoColor=white" alt="Node >= 22.19">
   <img src="https://img.shields.io/badge/platform-iPhone%20%7C%20Web-lightgrey?logo=apple" alt="iPhone | Web">
-  <img src="https://img.shields.io/badge/build-no%20bundler-informational" alt="No bundler">
 </p>
 
 <p align="center">
@@ -28,61 +27,24 @@
 
 ## 为什么是 Along
 
-大多数目标写下来就静止了：「本周运动 120 分钟」挂在那里，你得自己算还差多少、今天该做什么、计划被打乱后怎么补。
+你说「本周想运动 120 分钟」，Along 会把它变成可以跟进的目标。授权 Apple Health 健身摘要后，目标会随记录更新。假如本周还差 35 分钟，下一步可以是安排一段 35 分钟的活动。如果周末有变，告诉 Along 就能调整计划。
 
-Along 把一个目标拆成三样东西，并让它们保持联动：
+目标卡显示目标简介，有经过核实且仍有效的重要进展时显示最新一条。任务分为「待完成」「已完成」「跟进中」，仍在运行的 Agent 周期任务可以在「跟进中」查看。推荐方案和执行记录放在对应任务的详情里。[动态任务](docs/dynamic-task-design.md) · [任务详情](docs/task-detail-layout.md)
 
-| | 是什么 | 例子 |
-| --- | --- | --- |
-| **目标** | 你想达成的结果 | 本周累计运动 120 分钟 |
-| **动态任务** | 根据进度算出来的下一步 | 「本周只差 35 分钟，找一个活动时段」 |
-| **连接数据源** | 页面底部与目标有关的真实数据 | Apple Health 的本周健身记录 |
+「我想改善睡眠」表达了行动意图，可以直接建目标。「最近睡得不好」会先收到回复。目标和任务通过校验后自动更新，调整和纠正都在聊天中完成。普通变化在目标页查看，需要你回答、近期安排有实质变化或执行受阻时才通知。[交互规则](docs/agent-architecture.md#交互边界)
 
-目标卡展示简介，有经过核实且仍有效的重要进展时，再显示最新一条。任务按「待完成」「已完成」「跟进中」查看。打开对应任务的详情，可以读推荐方案和有证据的执行记录。[动态任务](docs/dynamic-task-design.md) · [任务详情](docs/task-detail-layout.md)
-
-新架构中，来源变化先更新事实，足以影响安排时才交给 Agent 判断；目标与任务经程序校验后自动生效，你通过聊天纠正。普通变化只在目标里展示，需要你回答、近期安排有实质变化或执行受阻时才通知。
-
-## 新架构与实现状态
-
-阶段 C 已接入健康事件自动跟进：在目标页授权所选 Apple Health 摘要后，iPhone 在前台及系统允许的后台机会自动补传；服务端按目标筛选变化，Router 判断需要采取具体行动时才派工，任务调整经校验后生效。无须再发聊天，也无采用步骤。原始样本仍留在手机。设计与验收见 [阶段 C](docs/stage-c-tech-design.md)。
-
-Along Host 负责配对与协议代理，Along Agent（基于 DSH Super Agent）保存业务状态并执行编排；iPhone 提供聊天、授权摘要、离线缓存和待同步队列。新事件链路可在 Mac 本机或云端栈运行。两种形态及验收入口见[架构与开发入口](docs/agent-architecture.md)。
-
-已确定的交互边界：
-
-- **明确行动意图才自动建目标**。例如「我想改善睡眠」可直接建立目标；「最近睡得不好」先回应，仅在缺少意图时询问，不把现象直接变成目标。
-- **校验后自动生效，通过聊天纠正**。目标对话页可确认删除当前目标及其任务、对话、提醒和工单。
-- **按需要通知**。普通变化只在目标里展示；需要你回答、近期安排有实质变化或执行受阻时才通知。通知仍受 iOS 权限与执行机会限制。
-- **忘记不删除历史聊天**。撤回对应记忆，立即停止将其作为有效记忆使用，并清理派生记忆与索引；历史聊天保留，不能从旧聊天重新提取并复活已撤回的记忆。不因此自动取消目标或重排已有任务。
-
-- **多目标由 Agent 协调**。优先遵守你明确的优先级和硬约束，其余自动协调；无法同时满足硬约束时才询问。
-- **数据来源由你管理**。在 iPhone 的设置中查看 Apple Health、地理位置和当前目标的 OKX 连接。[设置与授权](docs/user-settings.md#42-数据源)
-- **个人记忆可以查阅**。从「设置 → 我的记忆」阅读当前有效的个人背景、偏好和长期约束。通过聊天补充、纠正或撤回。[我的记忆](docs/agent-memory-design.md#我的记忆)
-- **不设应用侧模型用量上限**。不设每日预算或累计调用额度；批量作业、超时和失败重试仍按技术方案运行。
-
-## 能体验什么
-
-顶部下拉即可在目标之间切换。一屏只做一件事：看清进度，知道下一步。
-
-| 目标 | 数据从哪来 | 你能看到 |
-| --- | --- | --- |
-| **健康** · 本周累计运动 120 分钟 | iPhone App 连接 Apple Health；普通网页可选演示数据 | 按所选摘要计算进度与下一步，连接页可一键选择全部可读指标 |
-| **理财** · 三个月存下 ¥10,000 应急金 | 纯演示：点「体验连接」出现 ¥3,200 余额 | 「模拟 +¥800」后进度与任务文字随之更新 |
-| **＋ 定义新目标** | 你用自然语言描述期限、偏好和约束 | Along Agent 校验后自动更新，后续通过聊天调整 |
-
-> [!NOTE]
-> 上述理财示例仍用演示数据。真实目标中的 OKX 由 iPhone 原生验证只读权限、采集交易账户摘要及有界的近三个月成交、账单，凭证只存本机钥匙串；Host 保存私有规范化明细，计算分币种费用与普通交易收益分量，再通过来源能力交给 Agent 按目标读取。不支持转账或交易。见 [设备采集通用规则](docs/device-data-sources.md)。
+在 iPhone 的「设置」管理设备数据和配对，从「我的记忆」查看 Along 记住的背景、偏好和长期约束。记忆可以通过聊天补充、纠正或撤回。要结束一个目标，可以从目标对话页确认删除。[设置与授权](docs/user-settings.md#42-数据源) · [我的记忆](docs/agent-memory-design.md#我的记忆) · [删除目标](docs/goal-agent-flow.md#删除目标)
 
 ## 它是怎么工作的
 
-新事件链路的目标流程（聊天与健康跟进已实现，真机验收边界见阶段 B/C）：
+Along Host 负责配对和同步。Along Agent 基于 DSH Super Agent，保存目标、任务与对话，判断是否需要采取行动。iPhone 保留离线缓存，并在连接恢复后同步待发内容。[架构与开发入口](docs/agent-architecture.md)
 
 ```mermaid
 flowchart LR
     A[聊天 / 授权健康摘要 / 任务反馈] --> B[可靠接收并保存]
     B --> C{是否需要行动?}
     C -- 否 --> Q[只更新事实与展示]
-    C -- 是 --> D[DSH Agent 判断]
+    C -- 是 --> D[Along Agent 判断]
     D --> E[程序校验]
     E -- 通过 --> F[自动更新目标与任务]
     F --> G[同步到手机]
@@ -92,37 +54,33 @@ flowchart LR
 
 ## 快速开始
 
-健康情境可用广州样本回放。`node examples/guangzhou-health-replay.mjs` 输出完整合成数据集，加上 `--stage short-sleep` 或 `--stage friday-weekend` 会输出各阶段的合成观察摘要。每个阶段只使用当时已出现的睡眠、运动和外部材料。脚本只输出本地样本。
-
 ### 只想看看
 
-直接打开 [在线体验](https://artstur.github.io/along/)。健康和理财示例都能在纯网页里用演示数据跑通。
+打开[在线体验](https://artstur.github.io/along/)，用演示数据体验「本周运动 120 分钟」或「三个月存下 ¥10,000 应急金」。在理财示例中模拟存入 ¥800，可以看到进度和下一步一起更新。
 
-### 本地运行
+### 和 iPhone 配对
 
-在 Mac 上开发事件协议时，将 `artstur/along` 和 `artstur/along-superagent` 相邻检出，Agent 目录名保留为 `along-superagent`。在 Along 根目录运行：
+在 App 的「设置 → Along 服务」输入云端 HTTPS 地址和一次性连接码。App 更新可沿用已有配对。使用私有 CA 的部署需要在 iPhone 上安装并信任根证书。[安装与配对](ios/README.md#在-iphone-上运行) · [云端部署](deploy/README.md#https-入口)
+
+### 只调网页
+
+安装 Node.js 22.19 或更新版本，在仓库根目录运行以下命令。默认打开 `http://localhost:4173`。网页源码在 `web/`，修改后刷新即可。
+
+```sh
+npm install
+npm run dev
+```
+
+### 本机联调 Along Agent
+
+在 Mac 安装 DSH、Node.js 和 pnpm。在当前仓库旁检出 [Along Agent](https://github.com/artstur/along-superagent)，目录名用 `along-superagent`。从 Along 根目录启动本机联调。
 
 ```sh
 npm install
 npm run activate
 ```
 
-它会构建相邻的 Agent 和 App 内置页面，首次创建独立的 `along-phone` DSH profile，并启动 DSH 与 Along Host。优先复用桌面 DSH 的模型设置。缺少模型配置或 API Key 时在终端询问，Key 隐藏输入并保存在 Mac 的 0600 凭证文件中。Ctrl+C 关闭本次服务，重跑沿用 `~/.along/phone-test/` 的数据。本机需安装 DSH、Node/npm 和 pnpm。[本机启动与排障](docs/stage-b-tech-design.md#一条命令激活本机服务)
-
-只调试网页或演示数据时，在 Along 根目录运行：
-
-```sh
-npm install        # 会安装项目自带的 Node 22.23.4
-npm run dev        # http://localhost:4173，仅监听 127.0.0.1
-```
-
-没有打包器：`web/` 就是前端唯一源码，改完刷新即可。
-
-### 和 iPhone 配对
-
-打开 iPhone App 的「设置 → Along 服务」，输入云端部署提供的 HTTPS 地址和一次性配对码。首次配对和换服务都走这个入口。已有云端配对随 App 更新继续使用。私有 CA 需要在 iPhone 系统设置中安装并信任其根证书。
-
-iPhone App 的签名、安装与 HealthKit 读取口径见 [ios/README.md](ios/README.md)。
+启动器构建相邻的 Agent 和 App 内置页面，随后启动 Along Agent 与 Host。优先复用桌面 DSH 的模型配置。按 Ctrl+C 停止，重启时沿用 `~/.along/phone-test/` 下的测试工作区。[本机启动与排障](docs/stage-b-tech-design.md#一条命令激活本机服务)
 
 ## 配置
 
@@ -140,9 +98,9 @@ iPhone App 的签名、安装与 HealthKit 读取口径见 [ios/README.md](ios/R
 | `ALONG_TLS_DAYS` / `ALONG_TLS_CN` | `30` / `Along Local Agent` | 本地自签证书的天数与 CN，只在生成证书时生效。云端形态不再自签：`ALONG_TLS_CN` 是期望的 DNS 主机名，Host 读状态目录里预签发的 CA 叶证书（`tls/current`），缺证或不合规则监听前拒启（[CA 方案](docs/iphone-ca-profile-design.md)） |
 | `ALONG_PAIR_FAIL_LIMIT` | `10` | 公网配对失败窗口上限，按来源（连接 IP）分桶计数。某来源满窗时对该来源停止验码，可将上限调低 |
 
-## 隐私与安全
+远程通知的 APNs 配置见[部署手册](deploy/README.md#构建与启动)和[iPhone 签名说明](ios/README.md#新协议任务通知)。
 
-Along 处理的是健康这类敏感数据，所以边界写得很死：
+## 隐私与安全
 
 | 原则 | 具体做法 |
 | --- | --- |
@@ -150,8 +108,6 @@ Along 处理的是健康这类敏感数据，所以边界写得很死：
 | 凭证只留服务端 | 模型、桥接和 APNs 凭证只保存在服务端安全存储（Mac 或云主机的卷/secrets/env），绝不发给 iPhone 或网页，也不写进运行结果和日志；配对 token 只在配对响应出现一次，服务端只存哈希 |
 | 部署面收敛 | Mac 本地模式默认不发布公网入口。基础云端 Compose 对外只开放 443 一个端口提供 Along 服务；公共 IP 叠加另开放 80 用于 HTTP-01。其他实测入口见[部署说明](deploy/README.md)。云端配对码另有按来源（连接 IP）失败限速 |
 | TLS 信任 | iPhone 使用云端 HTTPS：服务端读预签发的 CA 叶证书；若由 nginx 终止公网 TLS，手机校验 nginx 的证书。iPhone 按系统信任评估校验链/主机名/有效期，公网 IPv4 核对 IP SAN。仅私有 CA 需要安装根描述文件并开启完全信任（[CA 方案](docs/iphone-ca-profile-design.md)） |
-| 通过聊天纠正 | Along Agent 校验目标变更后自动生效 |
-| 忘记与历史分开 | 新架构中「忘记这件事」撤回对应记忆，不删除历史聊天；旧聊天不能重新激活已撤回的记忆 |
 
 连接凭证的哈希只保存在服务端状态目录的 `pairings.json`（每用户一条；本地模式在 `~/.along/agent-host/` 或 `~/.along/phone-test/host/`，云端在 `/opt/along/data/host`），连接信息同时保存在 iPhone Keychain。
 
@@ -175,8 +131,6 @@ Along 处理的是健康这类敏感数据，所以边界写得很死：
 └── deploy/                                # 云端部署入口
 ```
 
-`host/` 会从 `../web/` 引用共享校验逻辑，所以这些共享文件必须同时能在浏览器和 Node 里运行。
-
 ## 开发与发布
 
 ```sh
@@ -184,34 +138,21 @@ npm run check   # CI 同款：语法检查 + 全部测试
 npm run build   # 产出 dist/（GitHub Pages）与 ios/AlongHealth/Web/（App 内置页面）
 ```
 
-新增前端文件或更新资源版本时，按[项目约定](AGENTS.md)第 2 节同步构建白名单、离线缓存与 iOS 壳。第 3 节列出 CI 检查的范围。
-
-各端发布方式如下。
+前端文件登记、缓存版本和 App 内置资源的更新步骤见[项目约定](AGENTS.md#2-一份源码两份产物)。
 
 - GitHub Pages：手动触发工作流（GitHub Actions → Deploy GitHub Pages → Run workflow，或 `gh workflow run pages.yml --ref main`），依次执行 `npm ci`、`npm run check`、`npm run build` 并发布 `dist/`。
   工作流固定使用 `macos-15-intel`，在 ARM macOS 队列容量不足时保留真实 Swift/Keychain 回归。发布以 Pages 成功回执和线上资源比对为准。Build 成功且产物仍有效时，可单独重跑 Deploy job。每次重跑全部 job 会生成该次构建专用的产物名。
 - iPhone：配置好设备和签名后，运行 `./tools/install-ios.sh` 构建、安装并核对 Build 号。[真机安装](ios/README.md#一键安装到真机)
 - Linux 云端：Multica 每小时触发部署器检查两个仓库的主干。查当前运行版本用部署机上的 `/usr/local/libexec/along/auto-deploy.sh status`。[部署手册](deploy/README.md#日常操作)
 
-## 新协议任务通知与到期复查
-
-iPhone 在已同步的任务到点时提醒。Along Agent 得出需要告知的推荐或执行结果后，通过通知引导用户回到对应目标和任务。一次性提醒只执行一次，每日续排使用用户已表达的持续委托。复查以持久事件和工单为准，缺少新摘要时可以等待或询问。
-
-- Agent 在既有同步项的 `payload.notification` 标记已生效且需要告知的结果，包括稳定 `event_id`、`kind`（`recommendation_ready` 或 `task_result`）和 `revision`。归属使用该同步项的 `goalId`、可选 `taskId` 和配对用户。普通执行进度和 keep 保持安静。
-- iPhone 从通过校验的有效任务快照维护本地系统队列。授权设备通过配对连接向 `POST /notifications/device` 登记 APNs token、环境、用户和通知作用域。撤权和本地排程回执使用同一作用域；iPhone 只打开作用域与当前绑定相符的远程通知。宿主单独消费 Agent 的持久同步记录，iPhone 挂起时仍可将新结果发送至 APNs。远程开启状态随同步页返回；缺少远程能力时，已授权手机在前台同步可补收近期结果。
-- Host 使用专属于 Along 的 Apple APNs 令牌签名密钥。为 Host 进程设置 `ALONG_APNS_KEY_FILE`（私有 P-256 .p8，0600）、`ALONG_APNS_KEY_ID` 和 `ALONG_APNS_TEAM_ID`。App 标识为 `com.artstur.along`。开发和生产设备使用各自签名环境，发布包应具备对应的 aps-environment。设备令牌和签名材料留在私有目录，通知正文只提示用户打开 Along 阅读。
-- 验收覆盖重复同步、改期和取消、授权与配对切换、服务重启、失败重试、实际复评及跨日续排。iOS 系统接受排程、通知中心实际送达、点开定位分别记录。远程送达需要有效签名与 provider，并单独在 App 挂起时验证。
-
-已取得的 iOS 系统排程回执通过 `POST /notifications/scheduled` 回传。Agent 为到点的任务产生 `reminder_due`，Host 遇到同一目标、任务和触发时刻已有本地回执时抑制远程副本。用户一直未打开 App 时，服务端次日才生成的安排可在到点走 APNs。手机完全离线期间，系统仍可能展示断线前已经预约的旧时刻，重连后按当前任务校准。
-
-Host 逐事件保存待发记录。APNs 拒收或短时失败后，已授权 iPhone 下次拉取同步页也能接手近期推荐，即使业务游标已经前进；原生处理后返回回执。到期提醒的远程补送及结果交接只在十分钟有效期内重试。提供方接受请求和设备确实展示分别验收。
+用 `node examples/guangzhou-health-replay.mjs` 输出健康情境的合成样本。加 `--stage short-sleep` 或 `--stage friday-weekend` 可查看对应阶段的观察摘要。
 
 ## 当前边界
 
-- **健康更新按授权触发**。锁屏读取、系统唤醒与网络可达仍受环境限制，真机边界见[阶段 C](docs/stage-c-tech-design.md)。
-- **通知由 iOS 处理**。新事件链路维护已同步任务的本地预约，明确的推荐与任务结果可走配对通知通道；普通进度和 keep 保持安静。APNs 需要对应签名与 Host 配置，预约成功、提供方接单、设备展示与点开应分别验收，详见[新协议通知](#新协议任务通知与到期复查)。
+- **健康摘要按授权自动补传**。iPhone 在前台及系统允许的后台机会发送摘要，Along Agent 按目标判断是否需要跟进。[阶段 C 与真机验收](docs/stage-c-tech-design.md)
+- **iPhone 预约已同步的提醒**。已配置 APNs 时，Host 也可发送需要告知的推荐与结果。[任务与通知职责](docs/agent-architecture.md#任务与通知职责)
 - **iPhone 的 Agent 处理依赖已配对的云端 Host 与 Along Agent 可达**。断网仍可读已保存内容，待发数据在连接恢复后同步。GitHub Pages 提供静态网页。
-- **OKX 支持 iPhone 只读历史复盘**。其他理财示例仍为演示。原生采集近三个月有界成交与账单，保留完整/截断/不可用覆盖状态；Agent 可读取分币种费用和实际普通交易分量，策略归属与完整收益仍依赖真实成本、规则和数据覆盖。见[历史契约](docs/okx-trade-history.md)。不转账、不交易。
+- **OKX 支持 iPhone 只读历史复盘**。经授权采集账户摘要及有界的近三个月成交和账单，API Key 留在 iPhone 钥匙串。策略归属与完整收益依赖真实成本、规则和数据覆盖。[OKX 历史接入契约](docs/okx-trade-history.md)
 - **个人团队签名**。Xcode 个人团队的配置文件通常 7 天后到期，需要重新构建安装。
 
 ## 相关文档
