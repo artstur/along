@@ -25,7 +25,7 @@ const settle=async()=>{for(let i=0;i<6;i++)await new Promise(r=>setImmediate(r))
 const sources=dom=>dom.app.innerHTML.split('aria-label="数据源"')[1]?.split('aria-label="Along 服务"')[0]??'';
 let serial=0;
 
-async function app({storage={},paired=false,health=null,healthRefresh=null,request=null,source=null}={}) {
+async function app({storage={},paired=false,health=null,healthRefresh=null,request=null,source=null,copyMemory=null}={}) {
   const base={};
   if (paired) {
     base[AGENT_KEY]=JSON.stringify({baseURL:HOST,token:'b'.repeat(64),trustPolicy:'system-pki-v1',bindingScopeId:'scope-1'});
@@ -48,7 +48,7 @@ async function app({storage={},paired=false,health=null,healthRefresh=null,reque
       if (input.path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID};
       return {};},
     notification:async()=>({scheduled:true}),
-    ...(source?{source}:{})};
+    ...(source?{source}:{}),...(copyMemory?{copyMemory}:{})};
   if (request) globalThis.window.AlongAgentBridge.request=request;
   await import('../web/app.mjs?settings='+ ++serial);
   await settle();
@@ -464,4 +464,37 @@ test('a second nickname save follows the first acknowledged edit',async()=>{
   await settle();
   assert.equal(nickname,'第二次');
   assert.deepEqual(writes,[{nickname:'第一次',revision:0},{nickname:'第二次',revision:1}]);
+});
+
+test('我的记忆 renders plain text, copies the displayed document and discards replies after leaving',async()=>{
+  const text='偏好 <em>轻徒步</em>。';
+  const copies=[];
+  let delayed=false,finish;
+  let version='a'.repeat(64);
+  const dom=await app({paired:true,copyMemory:async (...items)=>copies.push(items),request:async ({path})=>{
+    if (path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID};
+    if (path==='/memory/document') {
+      if (delayed) return new Promise(resolve=>{finish=resolve;});
+      return {version,workspace_version:0,updated_at:'2026-11-30T01:00:00Z',sections:[{title:'活动偏好',paragraphs:[text]}]};
+    }
+    return {items:[]};
+  }});
+  await dom.click({action:'open-settings'});
+  assert.match(dom.app.innerHTML,/我的记忆/);
+  await dom.click({action:'memory-open'});
+  await settle();
+  assert.match(dom.app.innerHTML,/更新于/);
+  assert.match(dom.app.innerHTML,/偏好 &lt;em&gt;轻徒步&lt;\/em&gt;/);
+  assert.doesNotMatch(dom.app.innerHTML,/<em>轻徒步/);
+  await dom.click({action:'memory-copy'});
+  assert.deepEqual(copies,[['活动偏好\n\n'+text,'scope-1']]);
+  delayed=true;
+  await dom.fireWindow('along-foreground');
+  assert.equal(typeof finish,'function');
+  await dom.click({action:'memory-back'});
+  finish({version:'b'.repeat(64),workspace_version:0,updated_at:null,sections:[{title:'旧回复',paragraphs:['过时正文']}]});
+  await settle();
+  assert.doesNotMatch(dom.app.innerHTML,/过时正文|轻徒步/);
+  await dom.click({action:'memory-copy'});
+  assert.equal(copies.length,1);
 });

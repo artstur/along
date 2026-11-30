@@ -113,6 +113,15 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .settings-header .back-button.icon-only { justify-content: center; margin: 0 0 0 -11px; }
 .settings-content .settings-section { margin-top: 21px; }
 .settings-content .section-heading { margin-bottom: 11px; }
+.settings-memory-link { display:flex; justify-content:space-between; align-items:center; width:100%; min-height:46px; margin-top:18px; padding:0 2px; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.settings-memory-link span { color:#888; font-size:19px; }
+.memory-copy { margin-left:auto; min-height:44px; white-space:nowrap; }
+.memory-date { margin:4px 0 18px; color:#666; font-size:var(--text-caption); }
+.memory-document { line-height:1.7; overflow-wrap:anywhere; }
+.memory-document section + section { margin-top:24px; }
+.memory-document h2 { margin-bottom:8px; }
+.memory-document p { white-space:pre-wrap; }
+.memory-document p + p { margin-top:8px; }
 .settings-form { display: flex; gap: 10px; margin-top: 0; }
 .settings-form input { flex: 1; min-width: 0; min-height: 44px; padding: 10px 13px; border: 1px solid #dededd; border-radius: 11px; background: #fff; color: #222; font: inherit; font-size: 16px; }
 .settings-form .button { min-height: 44px; }
