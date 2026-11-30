@@ -111,8 +111,38 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .settings-header { display: flex; align-items: center; gap: 5px; min-height: 44px; }
 .settings-header h1 { margin: 0; font-size: 26px; line-height: 1.25; letter-spacing: -.6px; }
 .settings-header .back-button.icon-only { justify-content: center; margin: 0 0 0 -11px; }
-.settings-content .settings-section { margin-top: 21px; }
+.settings-content .settings-section { margin-top: 24px; }
 .settings-content .section-heading { margin-bottom: 11px; }
+.settings-account-card { overflow: hidden; border: 1px solid #e6e6e5; border-radius: 16px; background: #fff; }
+.settings-nickname { padding: 14px; }
+.settings-memory-link { display: grid; grid-template-columns: 36px minmax(0, 1fr) 16px; align-items: center; gap: 12px; width: 100%; min-height: 72px; margin: 0; padding: 12px 14px; border: 0; border-top: 1px solid #ececeb; background: #fff; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.settings-memory-link:active { background: #f5f5f4; }
+.settings-memory-symbol { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #f1f1f0; color: #555; }
+.settings-memory-symbol svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
+.settings-memory-text { display: grid; min-width: 0; gap: 3px; }
+.settings-memory-text strong { font-size: var(--text-body); font-weight: 620; }
+.settings-memory-link .settings-memory-copy { color: #666; font-size: var(--text-caption); line-height: 1.45; }
+.settings-memory-link .settings-memory-chevron { color: #888; font-size: 22px; line-height: 1; text-align: right; }
+.memory-page .settings-header { position: relative; justify-content: center; min-height: 48px; margin-bottom: 18px; }
+.memory-page .settings-header h1 { font-size: 22px; letter-spacing: -.35px; }
+.memory-page .settings-header .back-button.icon-only { position: absolute; left: 0; margin: 0; border-radius: 50%; background: #ededec; }
+.memory-page .settings-header .back-button.icon-only:active { background: #e4e4e3; opacity: 1; }
+.memory-card { padding: 22px; border: 1px solid #e5e5e4; border-radius: 20px; background: #fff; box-shadow: 0 6px 20px #00000004; }
+.memory-card-header { padding-bottom: 18px; border-bottom: 1px solid #ececeb; }
+.memory-card-header h2 { font-size: 22px; line-height: 1.35; letter-spacing: -.35px; }
+.memory-date { margin: 6px 0 0; color: #666; font-size: var(--text-caption); line-height: 1.5; }
+.memory-document { padding-top: 20px; overflow-wrap: anywhere; }
+.memory-document section + section { margin-top: 28px; }
+.memory-document h3 { margin-bottom: 10px; font-size: 18px; line-height: 1.45; letter-spacing: -.2px; }
+.memory-document p { color: #4d4d4d; font-size: var(--text-body-large); line-height: 1.8; white-space: pre-wrap; text-wrap: pretty; }
+.memory-document p + p { margin-top: 10px; }
+.memory-document > p[role="status"] { color: #666; }
+.memory-retry { margin-top: 16px; }
+@media (max-width: 360px) {
+  .memory-card { padding: 19px 16px; }
+  .settings-nickname { padding: 12px; }
+  .settings-memory-link { padding-right: 12px; padding-left: 12px; }
+}
 .settings-form { display: flex; gap: 10px; margin-top: 0; }
 .settings-form input { flex: 1; min-width: 0; min-height: 44px; padding: 10px 13px; border: 1px solid #dededd; border-radius: 11px; background: #fff; color: #222; font: inherit; font-size: 16px; }
 .settings-form .button { min-height: 44px; }
@@ -123,14 +153,15 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .settings-content .source-tag.error { background: #fae9e6; color: #9d4e43; }
 .settings-content .settings-source-card { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; grid-template-areas: "icon heading action" "icon detail detail"; column-gap: 10px; row-gap: 2px; padding: 12px 14px; border-color: #e6e6e5; border-radius: 16px; }
 .settings-content .settings-source-card + .settings-source-card { margin-top: 10px; }
-.settings-content .settings-source-card .connection-symbol { grid-area: icon; align-self: start; margin-top: 3px; }
+.settings-content .settings-source-card .connection-symbol { grid-area: icon; align-self: start; margin-top: 3px; background: #f1f1f0; color: #555; }
+.settings-content .settings-source-card .connection-symbol svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
 .settings-content .settings-source-card .connection-copy { display: contents; }
 .settings-content .settings-source-card .connection-name { grid-area: heading; align-self: center; flex-wrap: nowrap; min-height: 44px; }
 .settings-content .settings-source-card .connection-name strong { white-space: nowrap; }
 .settings-content .settings-source-card .connection-copy p { grid-area: detail; min-width: 0; margin-top: 0; color: #666; line-height: 1.55; overflow-wrap: anywhere; }
 .settings-content .settings-source-card .connection-agent-action { grid-area: action; align-self: center; }
-.settings-content .settings-manage-action { min-width: 54px; min-height: 44px; margin-right: -8px; padding: 0 8px; border: 0; background: transparent; color: #555; font-size: 14px; font-weight: 520; }
-.settings-content .settings-manage-action:active { background: #f4f4f3; }
+.settings-content .settings-quiet-action { min-width: 54px; min-height: 44px; margin-right: -8px; padding: 0 8px; border: 0; background: transparent; color: #555; font-size: 14px; font-weight: 520; }
+.settings-content .settings-quiet-action:active { background: #f4f4f3; }
 .settings-action-chevron { margin-left: 3px; color: #888; font-size: 17px; }
 .settings-service-card { padding: 12px 14px; border: 1px solid #e6e6e5; border-radius: 16px; background: #fff; }
 .settings-service-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
@@ -158,6 +189,11 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .settings-content .settings-reset-section { margin-top: 18px; }
 .settings-content .settings-reset-button { width: 100%; min-height: 46px; padding: 10px 16px; border-radius: 12px; color: #555; font-size: 14px; font-weight: 560; }
 .settings-content .settings-reset-button:active { background: #f0f0ef; }
+@media (max-width: 360px) {
+  .settings-content .settings-source-card { padding-right: 12px; padding-left: 12px; }
+  .settings-content .settings-source-card .connection-name { flex-wrap: wrap; row-gap: 4px; }
+  .settings-content .settings-source-card .connection-agent-action { min-width: 76px; padding-right: 12px; padding-left: 12px; }
+}
 
 .button { border: 1px solid #222; border-radius: 10px; padding: 10px 15px; background: #222; color: #fff; font-size: var(--text-body); font-weight: 580; }
 .button.secondary { border-color: #dedede; background: #fff; color: #333; }
