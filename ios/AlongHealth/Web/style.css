@@ -153,14 +153,15 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .settings-content .source-tag.error { background: #fae9e6; color: #9d4e43; }
 .settings-content .settings-source-card { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; grid-template-areas: "icon heading action" "icon detail detail"; column-gap: 10px; row-gap: 2px; padding: 12px 14px; border-color: #e6e6e5; border-radius: 16px; }
 .settings-content .settings-source-card + .settings-source-card { margin-top: 10px; }
-.settings-content .settings-source-card .connection-symbol { grid-area: icon; align-self: start; margin-top: 3px; }
+.settings-content .settings-source-card .connection-symbol { grid-area: icon; align-self: start; margin-top: 3px; background: #f1f1f0; color: #555; }
+.settings-content .settings-source-card .connection-symbol svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
 .settings-content .settings-source-card .connection-copy { display: contents; }
 .settings-content .settings-source-card .connection-name { grid-area: heading; align-self: center; flex-wrap: nowrap; min-height: 44px; }
 .settings-content .settings-source-card .connection-name strong { white-space: nowrap; }
 .settings-content .settings-source-card .connection-copy p { grid-area: detail; min-width: 0; margin-top: 0; color: #666; line-height: 1.55; overflow-wrap: anywhere; }
 .settings-content .settings-source-card .connection-agent-action { grid-area: action; align-self: center; }
-.settings-content .settings-manage-action { min-width: 54px; min-height: 44px; margin-right: -8px; padding: 0 8px; border: 0; background: transparent; color: #555; font-size: 14px; font-weight: 520; }
-.settings-content .settings-manage-action:active { background: #f4f4f3; }
+.settings-content .settings-quiet-action { min-width: 54px; min-height: 44px; margin-right: -8px; padding: 0 8px; border: 0; background: transparent; color: #555; font-size: 14px; font-weight: 520; }
+.settings-content .settings-quiet-action:active { background: #f4f4f3; }
 .settings-action-chevron { margin-left: 3px; color: #888; font-size: 17px; }
 .settings-service-card { padding: 12px 14px; border: 1px solid #e6e6e5; border-radius: 16px; background: #fff; }
 .settings-service-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
