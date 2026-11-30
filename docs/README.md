@@ -18,7 +18,7 @@
 | 设置、账号与工作区重置 | [用户设置页](user-settings.md) | 昵称同步、个人记忆入口、连接状态及重置范围 |
 | iPhone 授权采集 | [设备数据来源](device-data-sources.md) | 健康摘要、目标私有 OKX 报告以及账号内地理位置 |
 | 目标卡与动态任务 | [目标重要进展](goal-agent-flow.md#目标重要进展)、[动态任务](dynamic-task-design.md)、[任务详情](task-detail-layout.md) | 查询进展的证据规则、任务期次、跟进状态和执行记录 |
-| Agent 运行时、派工及长期记忆 | [Along Agent 本机运行图](https://github.com/artstur/along-superagent/blob/main/docs/along/009-current-runtime.md) | 2026-11-16 的 Mac 快照，不能作为现行云拓扑或数据库版本依据 |
+| Agent 运行时、派工及长期记忆 | [Along Agent 实施与验收](https://github.com/artstur/along-superagent/blob/main/docs/along/003-implementation.md#1-现有能力与扩展位置) | 服务端入口、业务库版本与能力状态 |
 
 ## 设计与验收依据
 
@@ -31,6 +31,7 @@
 ## 兼容与历史参考
 
 - [云端部署设计](cloud-deploy-multi-user.md)与[公网安全加固记录](cloud-security-hardening.md) · 保留早期编排和安全决策，现行部署见[部署手册](../deploy/README.md)。
+- [Along Agent 本机运行图](https://github.com/artstur/along-superagent/blob/main/docs/along/009-current-runtime.md) · 2026-11-16 的 Mac 快照。
 - [新目标返回修复](bugfix-new-goal-back.md)：PR #16 的行为与验收标准；后续归档问题见本轮质量记录。
 - [左上角图标连点缩放修复](bugfix-brand-double-tap-zoom.md)：Bug#4 的正确行为、局部 `touch-action` 方案与模拟器手势实测；真机复测待做。
 - [App 页面双指缩放修复](bugfix-pinch-page-zoom.md)：Bug#5 的正确行为、各层实测对比（原生容器与 CSS 都拦不住，只有 viewport 有效）与模拟器手势实测；真机复测待做。
