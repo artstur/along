@@ -140,7 +140,7 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     // A request disappears from pending when it fires. Retain that occurrence through the remote retry window.
     const justFired=previous.scheduled.filter(r=>Date.parse(r.scheduledAt)<=now()&&Date.parse(r.scheduledAt)+lifetime>now())
       .map(r=>({...r,fired:true}));
-    const rows=input.reminders.map(({goalId,taskId,revision,scheduledAt,occurrenceId,repeat,timezone,weekday,firstScheduledAt,wallTime})=>
+    const rows=input.reminders.filter(r=>!previous.deletedGoals?.includes(r.goalId)).map(({goalId,taskId,revision,scheduledAt,occurrenceId,repeat,timezone,weekday,firstScheduledAt,wallTime})=>
       ({goalId,taskId,revision,scheduledAt,...(occurrenceId?{occurrenceId}:{}),...(repeat?{repeat,timezone,firstScheduledAt,...(weekday?{weekday}:{}),...(wallTime?{wallTime}:{})}:{})}));
     const next=[...justFired.filter(r=>!rows.some(n=>sameOccurrence(r,n))),...rows];
     if (JSON.stringify(next)!==JSON.stringify(previous.scheduled)) save({...previous,scheduled:next});
@@ -157,8 +157,21 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     if (!ownsState(who)||!Number.isSafeInteger(afterSeq)||afterSeq<=(state.workspaceAfterSeq??0)) return;
     save({...state,workspaceAfterSeq:afterSeq,cursor:Math.max(state.cursor,afterSeq),queue:[],scheduled:[]});
   }
+  function retireGoals(who,goalIds) {
+    if (!ownsState(who)) return;
+    const deletedGoals=[...new Set([...(state.deletedGoals??[]),...goalIds.filter(id)])];
+    if (deletedGoals.length===(state.deletedGoals?.length??0)) return;
+    save({...state,deletedGoals,queue:state.queue.filter(q=>!deletedGoals.includes(q.route.goalId)),
+      scheduled:state.scheduled.filter(row=>!deletedGoals.includes(row.goalId))});
+  }
+  function retirePageGoals(who,page) {
+    retireGoals(who,page.items.filter(item=>item.userId===who.userId&&item.kind==='goal_updated'&&
+      item.payload?.deleted===true&&item.payload.snapshot?.goal?.id===item.goalId&&
+      item.payload.snapshot.goal.status==='archived').map(item=>item.goalId));
+  }
   function decorate(who,page,input={}) {
     advanceWorkspace(who,page.workspace?.afterSeq);
+    retirePageGoals(who,page);
     let fallback=[];
     if (input.notificationFallback===true&&ownsState(who)) {
       const ids=input.notificationReceipts??[];
@@ -182,12 +195,14 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
   }
   function ingest(page,who) {
     advanceWorkspace(who,page.workspace?.afterSeq);
+    retirePageGoals(who,page);
     let {cursor}=state;
     let queue=state.queue.filter(q=>q.expires>now());
     const seen=state.seen.filter(s=>s.expires>now());
     for (const item of page.items) {
       if (!Number.isSafeInteger(item.seq)||item.seq<=cursor||item.userId!==who.userId) throw Error('通知同步记录无效');
       cursor=item.seq;
+      if (state.deletedGoals?.includes(item.goalId)) continue;
       const detail=item.payload?.snapshot;
       if (detail?.goal?.id===item.goalId&&item.goalId) queue=queue.filter(q=>q.route.goalId!==item.goalId||relevant(q.route,detail));
       const route=notification(item,who);
@@ -230,5 +245,5 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
       }
     } catch {afterFailure=now()+3000;} finally {busy=false;inFlight=null;}
   }
-  return {active,register,scheduled,decorate,dispatch,advanceWorkspace};
+  return {active,register,scheduled,decorate,dispatch,advanceWorkspace,retireGoals};
 }

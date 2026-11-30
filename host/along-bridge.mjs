@@ -111,7 +111,8 @@ export function createBridge({url,token=null}) {
       try { body=await response.json(); } catch { /* 非 JSON 响应：按未就绪处理。 */ }
       if (!body||body.service!=='along-source'||body.ready!==true) throw new HostError('DSH Along Source 尚未就绪',503);
       if (!capabilities) return true;
-      return body.workspaceReset===1?{workspaceReset:1,workspaceVersion:body.workspaceVersion}:{};
+      return {...(body.workspaceReset===1?{workspaceReset:1,workspaceVersion:body.workspaceVersion}:{}),
+        ...(body.goalDelete===1?{goalDelete:1}:{})};
     },
   };
 }
