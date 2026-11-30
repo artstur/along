@@ -157,7 +157,7 @@ function authorized(req) {
   refreshPairings();
   return findPairing(pairings,token);
 }
-const newLinkPaths = new Set(['/events', '/sync', '/sync/ack', '/profile', '/workspace/reset', '/goals/delete', '/notifications/device', '/notifications/scheduled']);
+const newLinkPaths = new Set(['/sources/location', '/events', '/sync', '/sync/ack', '/profile', '/workspace/reset', '/goals/delete', '/notifications/device', '/notifications/scheduled']);
 function requireBridgeCredential() {
   if (!bridgeToken) throw new HostError('未配置桥接凭证：设置 ALONG_BRIDGE_TOKEN_FILE 后重启 Along 服务',503);
 }
@@ -248,6 +248,11 @@ async function handleAlongNewLink(req,res,path) {
   await ensurePairingRegistered(who);
   if (!registeredUsers.has(who.userId)) throw new HostError('配对身份尚未登记到 Along，请稍后重试',503);
   if (!stillPaired(who)) throw new HostError('配对已变更',403);
+  if (path==='/sources/location') {
+    const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/location-events',{value:input,identity:who}));
+    if (!stillPaired(who)) throw new HostError('配对已变更',403);
+    return respond(res,status,result);
+  }
   if (path==='/profile') {
     const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/profile',{value:input,identity:who}));
     if (!stillPaired(who)) throw new HostError('配对已变更',403);
@@ -276,7 +281,7 @@ async function handleAlongNewLink(req,res,path) {
   }
   if (path==='/events') {
     const eventType=input?.payload?.event_type??input?.event_type;
-    if(typeof eventType==='string'&&eventType.startsWith('along.source_')) {
+    if(typeof eventType==='string'&&(eventType.startsWith('along.source_')||eventType==='along.location_observed')) {
       return respond(res,400,{status:'rejected',event_id:input?.event_id,reason:'native_source_route_required'});
     }
     // /events 在 Along Agent 侧含 DSH 投递触发，15s 不够 → 30s（§2.4.3）。
