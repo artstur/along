@@ -15,7 +15,8 @@
 | Along Host 云端部署实测（三容器栈、两层证书、命名空间锚点、MiniMax 接线） | [Host 云端部署经验](host-cloud-deploy.md) | 实测事实与踩过的坑；编排见 `deploy/docker-compose.cloud.yml` |
 | iPhone 根证书描述文件、系统信任与旧叶指纹迁移 | [CA 描述文件与 TLS 迁移](iphone-ca-profile-design.md) | 私有 CA 路径；公共 CA 的公网 IP 入口见部署文档，不要求安装私有根 |
 | iPhone 安装、桥接、HealthKit 与签名 | [iPhone README](../ios/README.md) | 系统和设备要求以当前工具链为准 |
-| 设置、账号与工作区重置 | [用户设置页](user-settings.md) | 昵称离线保存、配对就绪后同步。重置前可查清除范围及保留的长期偏好 |
+| 设置、账号与工作区重置 | [用户设置页](user-settings.md) | 昵称同步、个人记忆入口、连接状态及重置范围 |
+| iPhone 授权采集 | [设备数据来源](device-data-sources.md) | 健康摘要、目标私有 OKX 报告以及账号内地理位置 |
 | 目标卡与动态任务 | [目标重要进展](goal-agent-flow.md#目标重要进展)、[动态任务](dynamic-task-design.md)、[任务详情](task-detail-layout.md) | 查询进展的证据规则、任务期次、跟进状态和执行记录 |
 | Agent 运行时、派工及长期记忆 | [Along Agent 本机运行图](https://github.com/artstur/along-superagent/blob/main/docs/along/009-current-runtime.md) | 2026-11-16 的 Mac 快照，不能作为现行云拓扑或数据库版本依据 |
 

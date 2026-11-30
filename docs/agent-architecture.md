@@ -9,7 +9,8 @@ Along 提供 iPhone、Web 和 Host；相邻 `../along-superagent/` 是 Along Age
 | A：业务基座 | 存储、配对、事件队列与版本机制已实现；[阶段 A 设计](stage-a-tech-design.md)与[集成记录](https://github.com/artstur/along-superagent/blob/main/docs/along/005-phase-a-integration.md) |
 | B：聊天闭环 | 最小聊天、自动建目标与聊天纠正已实现；[阶段 B 实施与启动](stage-b-tech-design.md) |
 | C：健康跟进 | 前后台队列补传摘要。新观测由 Router 逐目标判断，接受后才建立 Worker 工单。定时复查沿用已保存的计划。见[健康派工规则](https://github.com/artstur/along-superagent/blob/main/docs/along/024-proactive-health-and-results.md#router-admission-for-health-observations)、[阶段 C](stage-c-tech-design.md)；需重新安装 App，真机后台机会仍待验收 |
-| D：长期记忆 | Along Agent 主干支持有作用域的聊天记忆、任务反馈、授权观测和分页查看。详见[来源与验收](agent-memory-design.md) |
+| 地理位置 | iPhone 原生采集前台定位与系统到访，Host 代理投递，Agent 按账号持久化。相关工单可按需读取。见[接入契约](device-data-sources.md#地理位置接入) |
+| D：长期记忆 | 支持有作用域的聊天记忆、任务反馈、授权观测及「我的记忆」只读文档。详见[来源与验收](agent-memory-design.md) |
 | E：批量作业 | [定时记忆维护](https://github.com/artstur/along-superagent/blob/main/docs/along/008-scheduled-maintenance.md)已接通，可配置 `alongMaintenanceTime`；完整复盘、Skill 自动发布及回退待实现 |
 | 运行拓扑 | 本机用 `npm run activate`。云端见[部署入口](../deploy/README.md)。Host 通过桥接凭证代理[事件、同步与目标操作](goal-agent-flow.md)，Along Agent 是目标、任务和对话的持久写端。 |
 
@@ -34,7 +35,7 @@ App 仅连接声明 `eventProtocol: 1` 的服务。离线工作区校验绑定�
 
 多目标冲突优先遵守用户明确的优先级和硬约束，其余由 Agent 自动协调，无法同时满足硬约束时才询问。数据授权的管理和撤回见[设备采集规则](device-data-sources.md)。
 
-配对后的账号操作由 Host 代理。`POST /profile` 读取或按版本保存昵称。`POST /workspace/reset` 重置整个账号的工作区，其他设备在同步后切换版本。`POST /goals/delete` 删除指定目标，并通过原有同步流移除该目标。见[重置目标和任务](user-settings.md#8-重置目标和任务)与[删除目标](goal-agent-flow.md#删除目标)。
+配对后的账号操作由 Host 代理。`POST /profile` 读取或按版本保存昵称。`POST /memory/document` 读取本人当前有效的[个人记忆文档](agent-memory-design.md#读取接口与-app)。`POST /workspace/reset` 重置整个账号的工作区，其他设备在同步后切换版本。`POST /goals/delete` 删除指定目标，并通过原有同步流移除该目标。见[重置目标和任务](user-settings.md#8-重置目标和任务)与[删除目标](goal-agent-flow.md#删除目标)。
 
 ## 任务与通知职责
 
