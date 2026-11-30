@@ -230,7 +230,10 @@ async function refreshAgentConnection() {
   if (!config.token) return;
   const seq=++agentProbeSeq;
   agentConnection={status:'checking',error:'',httpStatus:null};
-  if (screen==='agent'||screen==='settings') render();
+  if (screen==='agent'||screen==='settings') {
+    if (eventWorkspace) renderEventUpdate();
+    else render();
+  }
   try {
     const status=await agentCall(config,'/connection/status',{});
     if (agentConfig!==config||seq!==agentProbeSeq) return;
@@ -979,7 +982,7 @@ function renderEventUpdate() {
   // move the composer to a fresh conversation; that scope must use its own persisted draft.
   const input=app.querySelector('#agent-form textarea');
   const sameScope=input?.dataset.draftScope===eventWorkspace.view().draftScope;
-  const draft=input?.value,selection=input?.selectionStart;
+  const draft=input?.value,selectionStart=input?.selectionStart,selectionEnd=input?.selectionEnd;
   const focused=document.activeElement===input;
   const scroller=app.querySelector('.agent-scroll');
   const scrollTop=scroller?.scrollTop??0;
@@ -991,7 +994,7 @@ function renderEventUpdate() {
   render();
   restoreResultReading(app,reading,{scrollTo:options=>pageScroller.scrollTo(options)});
   const next=app.querySelector('#agent-form textarea');
-  if (sameScope&&next&&typeof draft==='string') {next.value=draft;if (focused) {next.focus();next.setSelectionRange?.(selection,selection);}}
+  if (sameScope&&next&&typeof draft==='string') {next.value=draft;if (focused) {next.focus();next.setSelectionRange?.(selectionStart,selectionEnd);}}
   const nextScroller=app.querySelector('.agent-scroll');
   if (scroller&&nextScroller) {
     const top=follow?lastMessageScrollTop(nextScroller):(anchoredScrollTop(nextScroller,anchor)??scrollTop);
