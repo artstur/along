@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=147';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=147';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=147';
-import {recommendationCard} from './recommendations.mjs?v=147';
-import {dataSourceProvider} from './data-sources.mjs?v=147';
-import {taskResultBodyRelevant} from './task-results.mjs?v=147';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=147';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=147';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=147';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=148';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=148';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=148';
+import {recommendationCard} from './recommendations.mjs?v=148';
+import {dataSourceProvider} from './data-sources.mjs?v=148';
+import {taskResultBodyRelevant} from './task-results.mjs?v=148';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=148';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=148';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=148';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -496,9 +496,17 @@ function okxGoal() {
   if (hasOkx(active)) return active;
   return list.find(hasOkx)||null;
 }
+function settingsSourceIcon(kind) {
+  const paths={
+    health:'<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21.2l8.8-8.8a5.5 5.5 0 0 0 0-7.8Z"/>',
+    location:'<circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+  };
+  return `<svg viewBox="0 0 24 24" focusable="false">${paths[kind]}</svg>`;
+}
 function sourceCard(symbol,name,status,action,settings=false) {
   const manage=settings&&action.label==='管理';
-  return `<div class="connection-card${settings?' settings-source-card':''}"><div class="connection-symbol" aria-hidden="true">${symbol}</div><div class="connection-copy"><div class="connection-name"><strong>${esc(name)}</strong><span class="source-tag ${esc(status.kind)}">${esc(status.label)}</span></div><p>${esc(status.detail)}</p></div><button class="agent-action connection-agent-action${manage?' settings-manage-action':''}" data-action="${esc(action.id)}" ${action.disabled?'disabled':''}>${esc(action.label)}${manage?'<span class="settings-action-chevron" aria-hidden="true">›</span>':''}</button></div>`;
+  const quiet=settings&&(manage||action.label==='刷新');
+  return `<div class="connection-card${settings?' settings-source-card':''}"><div class="connection-symbol" aria-hidden="true">${symbol}</div><div class="connection-copy"><div class="connection-name"><strong>${esc(name)}</strong><span class="source-tag ${esc(status.kind)}">${esc(status.label)}</span></div><p>${esc(status.detail)}</p></div><button class="agent-action connection-agent-action${quiet?' settings-quiet-action':''}" data-action="${esc(action.id)}" ${action.disabled?'disabled':''}>${esc(action.label)}${manage?'<span class="settings-action-chevron" aria-hidden="true">›</span>':''}</button></div>`;
 }
 async function updateLocationStatus(action='status') {
   const bridge=window.AlongAgentBridge;
@@ -522,6 +530,7 @@ window.addEventListener('along-location-status',()=>{
 function locationSourceCard() {
   if (!window.AlongAgentBridge?.location) return '';
   const current=nativeLocationStatus;
+  const icon=settingsSourceIcon('location');
   const states={
     unpaired:{label:'未配对',kind:'none',detail:'配对 Along 后即可连接。',disabled:true},
     off:{label:'未连接',kind:'none',detail:'读取当前位置和系统到访记录。',action:'连接'},
@@ -531,9 +540,9 @@ function locationSourceCard() {
   };
   const permission=current?.permission;
   const state=states[permission];
-  if (state) return sourceCard('⌖','地理位置',state,{id:'settings-location',label:state.action??'连接',disabled:state.disabled},true);
+  if (state) return sourceCard(icon,'地理位置',state,{id:'settings-location',label:state.action??'连接',disabled:state.disabled},true);
   if (permission!=='foreground'&&permission!=='always') {
-    return sourceCard('⌖','地理位置',{label:'检查中',kind:'pending',detail:'正在读取 iPhone 定位权限。'},
+    return sourceCard(icon,'地理位置',{label:'检查中',kind:'pending',detail:'正在读取 iPhone 定位权限。'},
       {id:'settings-location',label:'连接',disabled:true},true);
   }
   const detail=permission==='always'?'当前位置与系统到访':'当前位置';
@@ -541,8 +550,8 @@ function locationSourceCard() {
     :current.error?{label:'采集或同步失败',kind:'error'}
     :current.last_synced_at?{label:'已连接',kind:'real'}
     :{label:'已授权',kind:'none'};
-  return sourceCard('⌖','地理位置',{...status,detail},
-    {id:'settings-location',label:permission==='foreground'?'允许后台':'同步'},true);
+  const label=permission==='foreground'?'允许后台':current.pending||current.error?'重试':'刷新';
+  return sourceCard(icon,'地理位置',{...status,detail},{id:'settings-location',label},true);
 }
 
 function clearMemoryDocument() {
@@ -613,6 +622,7 @@ function settingsPage(pairOpen=false) {
   // 草稿只在它所属的作用域里有效：换绑之后回到别的身份，就该看到那边已存的（或空的）值。
   const scope=currentProfileScope();
   const draft=nicknameDraftScope===scope?(nicknameDraft??nickname):nickname;
+  const nicknameDirty=cleanNickname(draft)!==nickname;
   const userId=currentUserId();
   const health=healthSourceStatus();
   const healthAction=eventWorkspace?'event-health-connect':'connect-health';
@@ -631,7 +641,7 @@ function settingsPage(pairOpen=false) {
         <div class="settings-nickname">
           <form id="nickname-form" class="settings-form" data-scope="${esc(scope)}">
             <input name="nickname" type="text" maxlength="${NICKNAME_MAX}" aria-label="昵称" placeholder="你的昵称" value="${esc(draft)}">
-            <button class="button" ${connectionBusy?'disabled':''}>保存</button>
+            <button class="button" type="submit" ${connectionBusy||!nicknameDirty?'disabled':''}>保存</button>
           </form>
           ${userId?'':'<p class="settings-note">还没有配对 Along。昵称先保存在本机，配对后归到该身份下。</p>'}
         </div>
@@ -644,13 +654,13 @@ function settingsPage(pairOpen=false) {
     </section>
     <section class="settings-section" aria-label="数据源">
       <div class="section-heading"><h2>数据源</h2></div>
-      ${sourceCard('♥','Apple Health',health,healthButton,true)}
+      ${sourceCard(settingsSourceIcon('health'),'Apple Health',health,healthButton,true)}
       ${locationSourceCard()}
       ${okx?sourceCard('O','OKX',okxSourceStatus(okx),{id:'event-okx-connect',label:okxStates.get(okx.id)?.state==='connected'?'管理':'连接'},true):''}
     </section>
     <section class="settings-section" aria-label="Along 服务">
       <div class="section-heading"><h2>Along 服务</h2></div>
-      <div class="settings-service-card"><div class="settings-service-head"><div class="settings-service-status ${esc(serverLabel.kind)}"><i aria-hidden="true"></i><strong>${esc(serverLabel.label)}</strong></div>${agentConfig.token?`<button class="agent-action settings-retry-action" data-action="settings-retry-connection" ${connectionBusy?'disabled':''}>重试连接</button>`:''}</div><p>${esc(serverLabel.detail)}</p></div>
+      <div class="settings-service-card"><div class="settings-service-head"><div class="settings-service-status ${esc(serverLabel.kind)}"><i aria-hidden="true"></i><strong>${esc(serverLabel.label)}</strong></div>${agentConfig.token&&agentConnection.status!=='ready'?`<button class="agent-action settings-retry-action" data-action="settings-retry-connection" ${connectionBusy?'disabled':''}>重试连接</button>`:''}</div><p>${esc(serverLabel.detail)}</p></div>
       <details class="agent-setup settings-pair" data-agent-connection data-settings-pair${!agentConfig.token||pairOpen?' open':''}><summary>${agentConfig.token?'重新配对':'连接 Along'}</summary>${pairForm()}</details>
     </section>
     ${eventWorkspace&&agentConnection.workspaceReset===1?`<section class="settings-section settings-reset-section" aria-label="重置目标和任务">
@@ -1257,6 +1267,9 @@ app.addEventListener('input', event => {
   if (event.target.matches?.('#nickname-form [name="nickname"]')) {
     nicknameDraft=event.target.value;
     nicknameDraftScope=currentProfileScope();
+    // 只更新保存按钮，不重画输入框，避免输入过程中丢失焦点或光标。
+    const save=app.querySelector('#nickname-form button[type="submit"]');
+    save.disabled=connectionBusy||cleanNickname(nicknameDraft)===profileNickname();
     return;
   }
   if (!event.target.matches('#agent-form textarea')) return;
