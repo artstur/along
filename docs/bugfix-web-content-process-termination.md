@@ -9,7 +9,7 @@ App 内置页面由 WKWebView 加载。**WebContent 进程退出是 WebKit 的�
 ## 现象与定位
 
 - 现象：iPhone 上打开 Along（首次打开常见，退到后台一段时间后回到前台也会），整屏显示「页面暂时无法加载 / 页面进程意外退出，请重新打开 App」。
-- 这段文案在仓库里只有一处：`ios/AlongHealth/Sources/AlongShellView.swift` 的 `webViewWebContentProcessDidTerminate`。它把内容进程退出当成不可恢复的致命错误：既不重载页面，也不给第二条出路；SwiftUI 的 `ContentUnavailableView` 又盖在 WebView 上面，把整个页面换成一张要用户重启 App 的图。
+- 这段文案在**修复前**只出现在 `ios/AlongHealth/Sources/AlongShellView.swift` 的 `webViewWebContentProcessDidTerminate`（修好后它落在 `WebPageRecovery` 里，全仓库仍只有一份）。那个回调把内容进程退出当成不可恢复的致命错误：既不重载页面，也不给第二条出路；SwiftUI 的 `ContentUnavailableView` 又盖在 WebView 上面，把整个页面换成一张要用户重启 App 的图。
 - 同一层的两条相邻路径把可恢复事件也当成致命错误：
   - `didFailProvisionalNavigation` / `didFail` 收到 `WKError.webContentProcessTerminated`（内容进程在加载途中死掉）时，直接把 `error.localizedDescription` 当成失败页文案；
   - 被取消的导航（`NSURLErrorCancelled`，外壳主动 `decisionHandler(.cancel)` 时会走到这里）也落进同一条路——导航被取消不是加载失败，页面其实好好的，却会被盖成同一张失败页。
@@ -19,8 +19,8 @@ App 内置页面由 WKWebView 加载。**WebContent 进程退出是 WebKit 的�
 
 只改 `ios/AlongHealth/Sources/AlongShellView.swift` 一个文件的导航错误处理。不动 `web/`、`host/`、不动数据与接口、不加新入口或开关。
 
-1. 新增 `WebPageRecovery.failureMessage(afterAttempts:)`：重试还有余地时返回 nil，壳要自己重新加载页面；重试用完才返回那句失败文案。**失败文案全仓库只有这一份**，壳里不另写——否则重试与失败会各说各话。
-2. 新增 `recoverWebPage(_:)`：还有余地就清掉失败文案、回到「正在加载 Along…」进度态、`webView.reload()`；没有余地才显示失败页。
+1. 新增 `WebPageRecovery`（不依赖 UIKit 的状态机）：`next()` 给出下一步——前三次 `.reload`（自己重新加载页面），第四次起 `.fail(失败文案)`；`reset()` 清零预算。**失败文案全仓库只有这一份**，壳里不另写——否则重试与失败会各说各话。
+2. 新增 `recoverWebPage(_:)`：拿到 `.reload` 就清掉失败文案、回到「正在加载 Along…」进度态、`webView.reload()`；拿到 `.fail` 才显示失败页。
 3. `webViewWebContentProcessDidTerminate` 改走恢复路径。
 4. 导航失败统一走 `handleNavigationFailure(_:webView:)`：被取消的导航直接放行；内容进程终止走恢复路径；其余错误维持现在的失败页文案。
 5. 页面成功加载（`didFinish`）时把重载预算清零，之后再出问题仍有完整预算。
@@ -33,18 +33,19 @@ App 内置页面由 WKWebView 加载。**WebContent 进程退出是 WebKit 的�
 
 用户可见改动只在原生代码，网页资源不变 → 不升 `web/index.html` 的 `?v=`、不升 Service Worker 缓存名、不升壳的 `build=`；需要重新安装 App 才好验证，`ios/AlongHealth/Info.plist` 的 `CFBundleVersion` 从 117 提到 118。
 
-回归测试 `test/ios-web-content-recovery.test.mjs`（6 条）。测试不按名字猜接缝，而是从真实 Swift 源码里**按内容发现**恢复路径与处置判断，再把它们放进模拟环境里真跑：
+回归测试 `test/ios-web-content-recovery.test.mjs`（7 条）。测试不按名字猜接缝，而是从真实 Swift 源码里**按内容发现**状态机与调用方，把它们连同桩环境一起编译并真跑：
 
-1. 从真实源码切出处置判断编译运行：前 3 次给出重载，第 4 次才放弃并给出明确文案。
-2. 把真实的恢复路径放进模拟环境（假的 WebView、假的 bridge），连续触发 4 次内容进程退出，断言用户真正看到的结果：前 3 次页面自己加载回来，第 4 次不再重载并显示失败页。
-3. 那句失败文案在原生源码里只有一份来源。
-4. `didFinish` 清零重载预算。
-5. 终止回调走恢复路径，且不直接写失败文案。
-6. 认内容进程终止的那条路径走恢复路径；被取消的导航在写失败文案之前就被放行。
+1. 从真实源码切出状态机编译运行：前 3 次给出重载，第 4 次才失败，预算清零后又从重载开始。
+2. 把真实的终止回调与恢复路径放进模拟环境（假的 WebView、假的 bridge），连续触发 4 次内容进程退出，断言用户真正看到的结果：前 3 次页面自己加载回来（加载态、无失败文案、重载次数对得上），第 4 次不再重载、转成失败页。
+3. 加载途中内容进程退出（`WKError.webContentProcessTerminated`）也要走恢复路径，不能直接变成失败页。
+4. 被取消的导航不是加载失败：不能让页面变成失败页，也不能触发重载。
+5. 那句失败文案在原生源码里只有一份来源。
+6. `didFinish` 清零重载预算。
+7. 终止回调走恢复路径，且不直接写失败文案。
 
-回退检测（在 `/tmp` 的副本上做，仓库不动）：15 个「保留用户可见原始 bug」的变体必须让上面的测试变红——终止回调改回直接写失败文案、处置判断喂常量 99 或 0、喂 `counter ± 1`、放弃分支漏写 `return`、决策结果被忽略、无限重载、内容进程终止不重载、恢复路径不重新加载、失败文案在壳里另写一份，全部变红。
+回退检测（在 `/tmp` 的副本上做，仓库不动）：15 个「保留用户可见原始 bug」的变体必须让上面的测试变红——终止回调改回直接写失败文案、终止回调把预算清零（永远重载）、终止回调的恢复是死代码、放弃分支漏写 `webLoading = false`（永远转圈）、被取消的导航没有提前放行、状态机永远失败或永远重载、预算差一位、内容进程终止不走恢复路径、失败文案在壳里另写一份，全部变红。
 
-同时 9 个「行为等价、只是写法不同」的变体必须仍然绿——处置判断写成自由函数或 struct、失败文案放进文件级常量、用 `guard let` 代替 `if let`、两条导航失败回调各自内联判断、局部变量与计数器与函数改名，全部仍然绿。
+同时 6 个「行为等价、只是写法不同」的变体必须仍然绿——状态变量与函数改名、失败文案放进文件级常量、`switch` 改写成 `if/else`、把加载态抽成兄弟方法、状态变量写成带类型标注，全部仍然绿。
 
 ## 验收标准
 
