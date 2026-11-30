@@ -10,9 +10,15 @@
 >
 > 同时清理重复、过时和互相矛盾的文档，整理 README 与文档导航、链接和命名。明确区分当前实现、目标设计、历史验收和待验项；保留历史证据，失效操作给出替代入口。接口和参数以当前源码为准。
 >
-> 遵守简化产品、Mac 凭证、健康汇总、Agent 输出校验、聊天纠正及理财演示边界。Along 运行 `npm run check`，修改前端后运行 `npm run build` 并核对 Web/iOS 产物及缓存版本；Along Agent 运行 `npm run check`（类型、测试和构建）。根据影响做本地运行验收。独立只读代理在固定提交上核实复现、修复与回归，处理有效发现至通过。
+> 遵守简化产品、Mac 凭证、健康汇总、Agent 输出校验、聊天纠正及理财演示边界。Along 运行 `npm run check`，修改前端后运行 `npm run build` 并核对 Web/iOS 产物及缓存版本；Along Agent 运行 `pnpm check`（类型、测试和构建）。根据影响做本地运行验收。独立只读代理在固定提交上核实复现、修复与回归，处理有效发现至通过。
 >
 > 验证后分别提交、推送并维护 PR，写明根因、设计取舍、依赖、测试与回退检测证据、文档整理及遗留。结束条件是两仓库都有经验证的实际改进、可审阅 PR 和可重跑证据；构建、模拟、本地运行、公开部署及真机验收分别报告。
+
+## 2026-11-30 Along 主干清理
+
+目标是让沿用事件协议的代码和文档只保留当前使用的入口。以 Along `5163184` 为基线，查找旧 Host 页面删除后无引用的私有函数和样式；核对静态模板、动态类名与测试，逐项保留分组规则中仍有引用的选择器。同步删除旧 Host 的工作流和离线评估草案，以当前事件队列、部署入口与 iPhone 通知契约接替。记忆设计的实施状态以 Along Agent 主干为准，运行验收继续分开记录。
+
+验收要求：`npm run check` 通过，前端源码、`dist/` 和 iPhone 内置资源一致，Web 与 iOS 壳版本同步，清理后的文档链接可达。当前配对、旧数据恢复、通知期次和事件接口继续由原回归覆盖。
 
 ## 本轮范围（2026-11-16）
 
@@ -125,10 +131,9 @@ python3 docs/verification/pr-61/replay.py
 | `test/pairing-host-verify.test.mjs` | `randomBytes` |
 | `test/tier2-orchestration.test.mjs` | `existsSync` |
 
-### 已记录、未删除的候选
+### 当时保留的候选
 
-- **`POST /goal/chat`（`host/agent-host.mjs:758`）**：全仓反查 `web/`、`ios/AlongHealth/Sources/`、`deploy/`、`test/`、`docs/` 均无调用方。属接口语义，删除需要裁决，留待单独评估。
-- **`POST /goal/event` 与 `host/codex-agent.mjs`**：仓库文档已记录该路径为休眠路径（`docs/cloud-deploy-multi-user.md:54`、`:66`「`web/` 无任何调用 `/goal/event` 的代码……属休眠路径」）。它仍在 iPhone 连接自检白名单里（`ios/AlongHealth/Sources/AlongShellView.swift:1169`），且被 `docs/cloud-security-hardening.md` 记为 Mac 真实功能；删除会改变接口语义，不在本轮范围。
+- `POST /goal/chat`、`POST /goal/event` 和 `host/codex-agent.mjs` 后续随旧 Host 编排在[移除运行时切换的提交](https://github.com/artstur/along/commit/ac61de3)退役。
 - **7 处只被本文件使用的 `export` 修饰**（`host/okx-history.mjs` 的 `OKX_HISTORY_TYPES`、`host/source-event-bridge.mjs` 的 `SourceBridgeError`、`deploy/superagent-preset-lockdown.mjs` 的 `rootEntryIds` / `presetRegistryRow` / `globalDenials`、`examples/guangzhou-health-replay.mjs` 的 `makeRequest`、`test/fixtures/okx-history.mjs` 的 `START`）：符号本身都在本文件内被使用，死的只是 `export` 关键字。收窄模块公开面属于接口变更，未纳入本轮。
 
 ### 结论与验证

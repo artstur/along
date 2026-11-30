@@ -156,7 +156,7 @@ docker compose -f deploy/docker-compose.yml up -d
 
 ## 环境变量
 
-见 `env.example`（逐项注释）。补充口径：
+见 [env.example](env.example)。
 
 
 ## V-1 预置（Tier 2 验证项，验收 #9）
@@ -177,7 +177,6 @@ docker run --rm --entrypoint sh -w /opt/along-superagent along-agent:local \
 - **恢复/搬运 secret 文件后统一 `chmod 600`**：相邻仓库备份脚本只有备份链路、恢复未实现（恢复演练在阶段 E）；手工 `cp`/`mv` 或未来的恢复链路都可能改变权限位，搬运后先核对再启动。
 - `model-credentials` 只填一个 DeepSeek API key，可带结尾换行。Along Agent 启动时读取。更新后重建 Along Agent 容器。
 - secrets 只经 compose 挂载进容器（`/run/secrets/*`），不进构建上下文（`.dockerignore` 白名单）、不进镜像层（可用 `docker history` 抽查）、不进日志。
-- 每次 `dsh --profile along-headless` 都从 stdin 读取请求，使用独立的工作目录、`HOME` 和 `DSH_HOME`。该 profile 只加载模型与会话所需的插件，工具注册表为空。容器根文件系统只读，临时目录位于 `/tmp` 的 tmpfs，运行结束后清理。
 
 ## 固定公网 IPv4 直连
 

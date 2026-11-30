@@ -45,69 +45,18 @@ iPhone 的原话通过阶段 A 事件队列进入 Mac；Worker 读取服务端�
 - Playwright 390×844（原生桥/响应替身）：目标和任务自动展示，草稿及焦点跨空轮询保持，没有横向溢出、旧接口请求或控制台错误。
 - Xcode 27.2 对 generic iOS 目标的无签名构建成功；尚未在实际 iPhone 上安装、配对或验证离线重连。健康新协议已在后续阶段 C 实现，见 [阶段 C](stage-c-tech-design.md)；完整迁移恢复仍待后续验收。记忆宿主接线已于后续实现，见 `../along-superagent/docs/along/006-memory-implementation.md` §5；定时记忆维护后续已实现，见相邻工程 `docs/along/008-scheduled-maintenance.md`，完整复盘和 Skill 作业仍待实现。
 
-## 本地验证与手机连接
+## 本地开发与验收
 
-下文保留阶段 B 的本机启动和 Build 51 验收步骤。现在 Mac 上的 `npm run activate` 用于开发和验证事件协议。Build 95 起，真机通过「设置 → Along 服务」配对云端 HTTPS，操作见 [iPhone 指南](../ios/README.md#在-iphone-上运行)。
+### 一条命令激活本机服务
 
-### 一条命令激活本机服务（2026-11-16）
+相邻检出 Along 与 Along Agent，在 Along 根目录运行 `npm ci` 和 `npm run activate`。需要本机有 Node/npm、pnpm 与 DSH。
 
-目标：真机首次连接不再要求手动创建 profile、编辑 YAML、初始化 Source 或设置 Host 环境变量。在 Along 根目录执行 `npm run activate`，启动前台运行的 DSH 和 Along Host。
+`tools/activate.mjs` 构建 Along Agent 和手机内置资源，首次初始化独立的 `along-phone` profile 与 `~/.along/phone-test/` 状态目录。已有同名但非启动器管理的 profile 会被保留，启动器会报告冲突。已有模型配置优先复用，缺少配置或密钥时在终端询问。新写入的密钥只保存于本机私有凭证文件。
 
-范围与实现：启动器位于 `tools/activate.mjs`，使用相邻的 `../along-superagent` 开发仓库；检查依赖并构建 Along Agent 和手机内置资源。首次创建专用 `along-phone` profile，数据存在 `~/.along/phone-test/`，不接管旧手机库。首次从同一 DSH_HOME 的 desktop profile 复制模型供应商和默认模型两个配置项，凭证不打印，生成文件为 0600；不复制其他桌面插件、会话或探针。没有可复用模型配置时在终端询问接口地址、模型和 API 类型；默认模型缺少 API Key 时隐藏输入并原子保存为本机 0600 凭证文件，通过 DSH 原生 credentials-local 读取，不把 Key 写进命令参数或导入 Host/Worker 环境；后续免输。已有 DSH 凭证和环境凭证可直接复用。非交互环境缺凭证时明确报错，不挂起或伪装就绪。新库经 Along Agent 自己的 Store 初始化 Along enabled、GitHub disabled 和 auto；重跑不改既有库、模型、暂停或授权设置。已有非启动器管理的同名 profile 拒绝覆盖。启动器串行检查 DSH 健康和 Along Bridge 后启动 Host，终端直接显示手机配对信息；端口占用或并发启动明确退出。Ctrl+C/子进程异常时优雅关闭本次创建的子进程，不停止其他 DSH profile。不会自动安装 App、授予健康权限或配置 Hy-Memory。
+启动器检查 DSH 与桥接是否可用，然后启动本机 Host。Ctrl+C 关闭本次进程。重跑用同一测试工作区。本机 Host 用于验证协议，iPhone 真机从设置配对云端 HTTPS，见 [iPhone 指南](../ios/README.md#在-iphone-上运行)。
 
-验收：首次运行完成 profile、Source 与资源准备，DSH 与 Bridge 就绪后打印 Host 配对信息；重跑沿用目标、对话、配对和用户配置；并发启动、端口占用及未知同名 profile 不覆盖文件或重复启动；启动失败和 Ctrl+C 清理本次子进程。自动测试覆盖配置复制边界、重复初始化和失败清理，运行 `npm run check`，本机真实启动/关闭验证不发送模型请求或健康数据。手机安装、配对与 HealthKit 仍按下述真机流程验收。
+本地验收在 Along 运行 `npm run check` 与 `npm run build`，在 Along Agent 运行 `pnpm check`。隔离联调依次验证现象描述仅产生答复、明确行动意图产生目标、聊天纠正产生新版本，以及断网重连后同一事件重投。真机 HTTPS 配对、HealthKit 和后台执行机会单独验收。
 
-实施记录（2026-11-16）：`npm run activate` 已接通，`npm run check` 302 项通过，其中新增启动器测试 10 项。真实 DSH/Host 已验证本机桌面模型复用、首次初始化、Bridge 就绪、配对信息输出、重复启动拒绝、Host 退出联动关闭 DSH 及 Ctrl+C 清理。另在隔离 DSH_HOME 中用合成 Key 完成终端隐藏输入、0600 持久保存、原生 credentials-local 装载及第二次免输启动；未向模型发送请求，因此不代表合成 Key 通过供应商认证。未知同名 profile 保留、实际监听地址的端口冲突检测及不停止无关服务均已复验。Key 缺省保存路径为 `~/.along/phone-test/model-credentials.yaml`，不会写入仓库；临时验证服务均已停止，手机验收尚未执行。
-
-不需要 iPhone 的验证：
-
-```sh
-cd /Users/zwh/personal/along-superagent
-pnpm check
-pnpm exec vitest run tests/along-phaseB.spec.ts
-cd /Users/zwh/personal/Along
-npm run check
-npm run build
-```
-
-手机连接新链路需要一个已配置可用模型的**独立 Along DSH profile**。按 Along Agent 的 `docs/006-deployment.md` 安装本地 bundle、启用 `dsh-superagent-along` 并关闭 GitHub 插件。给该 profile 的配置加入绝对路径，例如新建本地测试数据：
-
-```yaml
-- id: dsh-superagent
-  config:
-    stateDir: /Users/zwh/.along/stage-b-local/dsh
-    alongStateDir: /Users/zwh/.along/stage-b-local/data
-    alongBridgeTokenFile: /Users/zwh/.along/stage-b-local/data/bridge-token
-- id: dsh-superagent-github
-  disabled: true
-- id: dsh-superagent-along
-  disabled: false
-```
-
-这个 profile 的持久 Source 设置必须同时为 Along enabled、GitHub disabled（只关闭插件不足以选择本地部署）。对**新建且尚未启动的测试目录**，可在 Along Agent 根目录初始化；已有正式数据按迁移/备份流程处理，不用此步骤替代迁移：
-
-```sh
-node --experimental-transform-types --input-type=module <<'JS'
-import {Store} from './src/app/store.ts';
-const store=new Store('/Users/zwh/.along/stage-b-local/dsh/orchestrator.sqlite');
-const settings=store.settings();
-store.saveSettings({...settings,sources:{...settings.sources,
-  along:{enabled:true,config:{}},github:{enabled:false,config:{}}}});
-store.close();
-JS
-```
-
-先启动该 DSH profile；它首次启动生成桥接凭证，再在另一个终端运行：
-
-```sh
-cd /Users/zwh/personal/Along
-ALONG_EVENT_INGEST=on \
-ALONG_BRIDGE_TOKEN_FILE=/Users/zwh/.along/stage-b-local/data/bridge-token \
-ALONG_SUPERAGENT_URL=http://127.0.0.1:3082 \
-npm run agent-host
-```
-
-`ALONG_SUPERAGENT_URL` 应与这个 profile 的实际回环端口一致。随后 `npm run build`，在 Xcode 中重新安装 App（资源版本 58、Bundle 51），按 Host 打印的地址、指纹与一次性码配对。验收顺序：发「最近睡得不好」应得到回应而无新目标；再发「我想改善睡眠，先从睡前放下手机开始」应自动出现目标和任务；继续发纠正应自动更新。Agent 运行期间可以继续补充要求。Mac 暂不可达时显示待同步，恢复连接后同号补传；不能把网页上的替身验证当成 HealthKit、HTTPS 配对或真机后台验收。
 # 目标数据源推荐与官方接入入口（2026-11-17）
 
 主分类 ui，依赖 Along Agent 的目标级数据源推荐和同步契约。用户可观察验收：OKX 交易目标显示 Agent 推荐的 OKX，并可从 App 点击进入 OKX 官方 API 设置；没有健康关联的目标不显示 Apple Health。原健康目标继续使用原生授权和管理。
