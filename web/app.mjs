@@ -55,6 +55,8 @@ let activeGoal = storedActiveGoal==='finance'?'finance':'health';
 let screen = 'home';
 // 设置页从哪儿进的：返回时回到那一页，不把用户丢回首页。
 let settingsFrom = 'home';
+let nativeLocationStatus;
+let locationStatusRequest = 0;
 // 设置页里正在输入、尚未保存的昵称。null 表示没在编辑，页面显示已保存的值。
 // 草稿要带上它属于哪一对身份：换绑到另一台 Host（或另一个 UID）之后，
 // 上一对身份的草稿不能跟着飘过去，也不能被误存进新身份。
@@ -496,6 +498,51 @@ function sourceCard(symbol,name,status,action,settings=false) {
   const manage=settings&&action.label==='管理';
   return `<div class="connection-card${settings?' settings-source-card':''}"><div class="connection-symbol" aria-hidden="true">${symbol}</div><div class="connection-copy"><div class="connection-name"><strong>${esc(name)}</strong><span class="source-tag ${esc(status.kind)}">${esc(status.label)}</span></div><p>${esc(status.detail)}</p></div><button class="agent-action connection-agent-action${manage?' settings-manage-action':''}" data-action="${esc(action.id)}" ${action.disabled?'disabled':''}>${esc(action.label)}${manage?'<span class="settings-action-chevron" aria-hidden="true">›</span>':''}</button></div>`;
 }
+async function updateLocationStatus(action='status') {
+  const bridge=window.AlongAgentBridge;
+  if (!bridge?.location) return;
+  const request=++locationStatusRequest;
+  try {
+    const value=await bridge.location(action);
+    if (request!==locationStatusRequest) return;
+    nativeLocationStatus=value;
+  } catch {
+    if (request!==locationStatusRequest) return;
+    nativeLocationStatus={permission:'unavailable'};
+  }
+  if (screen==='settings') render();
+}
+
+window.addEventListener('along-location-status',()=>{
+  if (screen==='settings') void updateLocationStatus();
+});
+
+function locationSourceCard() {
+  if (!window.AlongAgentBridge?.location) return '';
+  const current=nativeLocationStatus;
+  const states={
+    unpaired:{label:'未配对',kind:'none',detail:'配对 Along 后即可连接。',disabled:true},
+    off:{label:'未连接',kind:'none',detail:'读取当前位置和系统到访记录。',action:'连接'},
+    restricted:{label:'系统限制',kind:'error',detail:'这台 iPhone 无法授权 Along 使用位置。',disabled:true},
+    denied:{label:'未授权',kind:'error',detail:'在 iPhone 设置中允许 Along 使用位置。',action:'打开设置'},
+    unavailable:{label:'读取失败',kind:'error',detail:'暂时无法读取位置连接状态。',action:'重试'},
+  };
+  const permission=current?.permission;
+  const state=states[permission];
+  if (state) return sourceCard('⌖','地理位置',state,{id:'settings-location',label:state.action??'连接',disabled:state.disabled},true);
+  if (permission!=='foreground'&&permission!=='always') {
+    return sourceCard('⌖','地理位置',{label:'检查中',kind:'pending',detail:'正在读取 iPhone 定位权限。'},
+      {id:'settings-location',label:'连接',disabled:true},true);
+  }
+  const detail=permission==='always'?'当前位置与系统到访':'当前位置';
+  const status=current.pending?{label:'等待同步',kind:'pending'}
+    :current.error?{label:'采集或同步失败',kind:'error'}
+    :current.last_synced_at?{label:'云端已接收',kind:'real'}
+    :{label:'已授权',kind:'none'};
+  return sourceCard('⌖','地理位置',{...status,detail},
+    {id:'settings-location',label:permission==='foreground'?'允许后台':'同步'},true);
+}
+
 function settingsPage(pairOpen=false) {
   const nickname=profileNickname();
   // 正在输入的昵称先记在草稿里：后台同步会重画整页，不能把用户打到一半的字抹掉。
@@ -525,6 +572,7 @@ function settingsPage(pairOpen=false) {
     <section class="settings-section" aria-label="数据源">
       <div class="section-heading"><h2>数据源</h2></div>
       ${sourceCard('♥','Apple Health',health,healthButton,true)}
+      ${locationSourceCard()}
       ${okx?sourceCard('O','OKX',okxSourceStatus(okx),{id:'event-okx-connect',label:okxStates.get(okx.id)?.state==='connected'?'管理':'连接'},true):''}
     </section>
     <section class="settings-section" aria-label="Along 服务">
@@ -1164,6 +1212,7 @@ app.addEventListener('click', async event => {
     // 页面不能拿上一次缓存的「等待同步」继续骗用户。
     const okx=okxGoal();
     if (okx) {okxStale.add(okx.id);queueOkxStatus(okx.id);}
+    void updateLocationStatus();
     render();
     return;
   }
@@ -1171,6 +1220,7 @@ app.addEventListener('click', async event => {
   if (action==='workspace-reset') {openWorkspaceReset();return;}
   if (action==='goal-delete') {openGoalDelete();return;}
   if (action==='settings-retry-connection') {void refreshAgentConnection().then(()=>render());return;}
+  if (action==='settings-location') {void updateLocationStatus(nativeLocationStatus?.permission==='unavailable'?'status':'connect');return;}
   if (action==='settings-retry-health') {void refreshFromNative(true).then(()=>render());return;}
   if (action==='new-goal') {beginNewGoal();return;}
   if (eventWorkspace) {

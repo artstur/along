@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		131C00000001000000000001 /* LocationEventDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 131C00000001000000000002 /* LocationEventDelivery.swift */; };
 		D835B508AA142127BD7E38F4 /* PhoneSourceCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AB712E316BBFCB655F0DACB /* PhoneSourceCoordinator.swift */; };
 		BE6BD603E12635289BA119B9 /* OKXDeviceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB6F39A3AF6432764E5AAC60 /* OKXDeviceClient.swift */; };
 		DFFA4F5CA2B314F98619B400 /* DeviceDataCollectors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87296F657FEAE582FDE4E276 /* DeviceDataCollectors.swift */; };
@@ -22,6 +23,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		131C00000001000000000002 /* LocationEventDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationEventDelivery.swift; sourceTree = "<group>"; };
 		2AB712E316BBFCB655F0DACB /* PhoneSourceCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSourceCoordinator.swift; sourceTree = "<group>"; };
 		EB6F39A3AF6432764E5AAC60 /* OKXDeviceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OKXDeviceClient.swift; sourceTree = "<group>"; };
 		87296F657FEAE582FDE4E276 /* DeviceDataCollectors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceDataCollectors.swift; sourceTree = "<group>"; };
@@ -46,6 +48,7 @@
 				EB6F39A3AF6432764E5AAC60 /* OKXDeviceClient.swift */,
 				87296F657FEAE582FDE4E276 /* DeviceDataCollectors.swift */,
 				B772D822E27080B31DCD625A /* DeviceEventQueue.swift */,
+				131C00000001000000000002 /* LocationEventDelivery.swift */,
 				9BBFF439D907DDD983B94E22 /* HealthKitReader.swift */,
 				142972353AE352839663BD5F /* HealthModels.swift */,
 				DE66DFD80001000000000002 /* TaskNotificationSupport.swift */,
@@ -163,6 +166,7 @@
 				BE6BD603E12635289BA119B9 /* OKXDeviceClient.swift in Sources */,
 				DFFA4F5CA2B314F98619B400 /* DeviceDataCollectors.swift in Sources */,
 				3393B362679AFC9A15D81EC0 /* DeviceEventQueue.swift in Sources */,
+				131C00000001000000000001 /* LocationEventDelivery.swift in Sources */,
 				361D36E0A388C9F3D0C516A3 /* HealthKitReader.swift in Sources */,
 				9BB4B7FC6CF6944AFB13B0C5 /* HealthModels.swift in Sources */,
 				DE66DFD80001000000000001 /* TaskNotificationSupport.swift in Sources */,

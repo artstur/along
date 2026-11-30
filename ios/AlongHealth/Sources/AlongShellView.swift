@@ -415,6 +415,9 @@ struct AlongWebView: UIViewRepresentable {
         configuration.userContentController = controller
         configuration.setURLSchemeHandler(BundledWebSchemeHandler(), forURLScheme: "along")
         let webView = WKWebView(frame: .zero, configuration: configuration)
+        LocationEventDelivery.shared.onStatusChange = { [weak webView] in
+            webView?.evaluateJavaScript("window.dispatchEvent(new Event('along-location-status'))")
+        }
         webView.scrollView.bounces = false
         context.coordinator.attach(webView)
         EventTaskNotifications.shared.attach(context.coordinator)
@@ -486,6 +489,11 @@ struct AlongWebView: UIViewRepresentable {
           agentPending.set(id, {resolve, reject});
           window.webkit.messageHandlers.alongAgent.postMessage({id, operation: 'source', action, goalId});
         }),
+        location: action => new Promise((resolve, reject) => {
+          const id = newId();
+          agentPending.set(id, {resolve, reject});
+          window.webkit.messageHandlers.alongAgent.postMessage({id, operation: 'location', action});
+        }),
         dailyReminderStatus: value => window.AlongAgentBridge.notification('dailyReminderStatus', value),
         pendingGoalReminder: goalKey => window.AlongAgentBridge.notification('upcomingGoalReminder', {goalKey}),
         notification: (action, value = null) => new Promise((resolve, reject) => {
@@ -556,6 +564,19 @@ struct AlongWebView: UIViewRepresentable {
             } else if message.name == "alongHealthClear" {
                 Task { @MainActor in bridge.clearHealth(id: id, webView: webView) }
             } else {
+                if body["operation"] as? String == "location" {
+                    guard origin.protocol == "along", origin.host == "app",
+                          let action = body["action"] as? String, ["status", "connect"].contains(action) else {
+                        Self.deliverAlongResult(id: id, result: ["ok": false, "error": "请在 Along App 中连接位置"], webView: webView)
+                        return
+                    }
+                    Task { @MainActor in
+                        let location = LocationEventDelivery.shared
+                        if action == "connect" { location.action() }
+                        Self.deliverAlongResult(id: id, result: ["ok": true, "value": location.status()], webView: webView)
+                    }
+                    return
+                }
                 if body["operation"] as? String == "source" {
                     guard origin.protocol == "along", origin.host == "app",
                           let goalID = body["goalId"] as? String,
@@ -607,6 +628,7 @@ struct AlongWebView: UIViewRepresentable {
                                 guard origin.protocol == "along", origin.host == "app",
                                       let value = body["value"] as? [String: Any] else { throw AgentBridgeError.invalidConfiguration }
                                 guard let saved = AlongConnectionStore.savePairedConnection(value) else { throw AgentBridgeError.invalidConfiguration }
+                                LocationEventDelivery.shared.restore()
                                 result = ["ok": true, "value": saved]
                             } else { result = ["ok": true, "value": try Self.connectionOperation(body)] }
                         }
@@ -706,7 +728,7 @@ struct AlongWebView: UIViewRepresentable {
                   components.user == nil, components.password == nil,
                   components.path.isEmpty, components.query == nil, components.fragment == nil,
                   let path = input["path"] as? String,
-                  (["/pair", "/connection/status", "/events", "/sync", "/sync/ack", "/profile", "/workspace/reset", "/goals/delete"].contains(path) || (privateNotificationRequest && ["/notifications/device","/notifications/scheduled"].contains(path)) || (privateSourceRequest && path == "/sources/device")),
+                  (["/pair", "/connection/status", "/events", "/sync", "/sync/ack", "/profile", "/workspace/reset", "/goals/delete"].contains(path) || (privateNotificationRequest && ["/notifications/device","/notifications/scheduled"].contains(path)) || (privateSourceRequest && ["/sources/device", "/sources/location"].contains(path))),
                   let body = input["body"] as? [String: Any],
                   let url = URL(string: base + path)
             else { throw AgentBridgeError.invalidConfiguration }

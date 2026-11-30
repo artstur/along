@@ -164,6 +164,34 @@ test('device intake persists a scoped observation, blocks credentials and emits 
   assert.equal((await call({...base,action:'status'})).json.state,'disconnected');
 });
 
+test('location intake forwards only the paired identity and preserves Agent receipts',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'along-location-intake-')),agent=await stubAlongAgent();
+  let host;
+  t.after(async()=>{await host?.stop();await agent.close();rmSync(dir,{recursive:true,force:true});});
+  const token='e'.repeat(64),userId='u_aaaa1111',deviceId='d_aaaa1111';
+  writeFileSync(join(dir,'pairings.json'),JSON.stringify([{hash:sha256hex(token),user_id:userId,device_id:deviceId}]),{mode:0o600});
+  writeFileSync(join(dir,'bridge-token'),BRIDGE_TOKEN,{mode:0o600});
+  const path='/along-source/api/location-events';
+  const event={event_id:'location-1',timezone:'Asia/Shanghai',observation:{
+    kind:'current',latitude:22.5,longitude:113.9,horizontal_accuracy_meters:100,observed_at:new Date().toISOString()
+  }};
+  agent.script.set(path,request=>({body:{status:'accepted',event_id:request.body.event_id}}));
+  host=await spawnHost({dir,agentPort:agent.port});
+  const call=(body,headers={authorization:`Bearer ${token}`})=>phoneCall(host.port,'/sources/location',{method:'POST',headers,body});
+  assert.equal((await call(event,{})).status,401);
+  assert.equal((await call({...event,user_id:USER_B})).status,400);
+  assert.deepEqual((await call(event)).json,{status:'accepted',event_id:event.event_id});
+  const forwarded=agent.calls.filter(row=>row.path===path);
+  assert.equal(forwarded.length,1);
+  assert.equal(forwarded[0].headers['x-along-user'],userId);
+  assert.equal(forwarded[0].headers['x-along-device'],deviceId);
+  assert.deepEqual(forwarded[0].body,event);
+  agent.script.set(path,request=>({status:409,body:{status:'conflict',event_id:request.body.event_id}}));
+  const conflict=await call(event);
+  assert.equal(conflict.status,409);
+  assert.equal(conflict.json.event_id,event.event_id);
+});
+
 test('private cloud accepts iPhone OKX history and returns a report only to the paired goal',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'along-cloud-okx-history-'));
   const agent=await stubAlongAgent();
