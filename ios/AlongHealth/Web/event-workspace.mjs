@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=149';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=149';
-import {validateGoalReply} from './goal-agent-core.mjs?v=149';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=149';
-import {safeRecommendation} from './recommendations.mjs?v=149';
-import {safeDataSources} from './data-sources.mjs?v=149';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=149';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=149';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=150';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=150';
+import {validateGoalReply} from './goal-agent-core.mjs?v=150';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=150';
+import {safeRecommendation} from './recommendations.mjs?v=150';
+import {safeDataSources} from './data-sources.mjs?v=150';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=150';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=150';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -191,7 +191,17 @@ function cleanTaskExecution(value) {
   }
   const failures=value.failures??[];
   if (!Array.isArray(failures)||failures.length>20||failures.some(f=>!text(f?.reason,240)||!absoluteTime(f.at))) return {};
-  return {execution:{version:1,count:value.count,records,...(failures.length?{failures:failures.map(({reason,at})=>({reason,at}))}:{})}};
+  const inProgress=[];
+  if (Array.isArray(value.inProgress)&&value.inProgress.length<=20) {
+    for (const item of value.inProgress) {
+      if (!record(item)||!eventId(item.id)||seen.has(item.id)||!absoluteTime(item.at)||
+          !['waiting_data','retrying'].includes(item.state)) continue;
+      seen.add(item.id);
+      inProgress.push({id:item.id,at:item.at,state:item.state});
+    }
+  }
+  return {execution:{version:1,count:value.count,records,...(failures.length?{failures:failures.map(({reason,at})=>({reason,at}))}:{}),
+    ...(inProgress.length?{inProgress}:{})}};
 }
 
 // Optional trusted trigger metadata is display context, never permission to execute on the client.
