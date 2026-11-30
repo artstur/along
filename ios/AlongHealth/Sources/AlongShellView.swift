@@ -49,6 +49,53 @@ enum HealthImportAdmission {
     }
 }
 
+// 内容进程退出后的恢复状态机：不依赖 UIKit，测试可以把它连同调用方一起编译并真跑。
+// 内容进程退出是 WebKit 的正常生命周期事件（系统回收、内存压力、渲染进程崩溃），
+// 不是只能靠「重新打开 App」解决的死路：外壳先自己重载，重试用完才显示失败页。
+// 失败文案只在这里有一份，壳里不另写——否则重试与失败会各说各话。
+struct WebPageRecovery {
+    enum Action: Equatable {
+        /// 还有重试余地，壳要自己重新加载页面。
+        case reload
+        /// 重试用完了，只能显示失败页。
+        case fail(String)
+    }
+
+    private static let retryLimit = 3
+    private static let failureMessage = "页面进程意外退出，请重新打开 App"
+
+    /// 已经用掉几次重试；到达上限后保持在上限。
+    private var attempts = 0
+
+    /// 当前在飞的那次加载。用身份标识记录，不依赖 WebKit 类型：取消回调到达时，
+    /// 只有「正在飞的那次」才真的结束了，被顶掉的那次取消不算。
+    private var pendingLoad: AnyObject?
+
+    /// 有没有加载正在进行（包括我们自己发起的重载）。
+    var hasLoadInFlight: Bool { pendingLoad != nil }
+
+    /// 下一步怎么走：前三次自己重载，第四次起才让用户看到失败页。
+    mutating func nextAction() -> Action {
+        guard attempts < Self.retryLimit else { return .fail(Self.failureMessage) }
+        attempts += 1
+        return .reload
+    }
+
+    /// 一次加载开始。
+    mutating func loadStarted(_ token: AnyObject) { pendingLoad = token }
+
+    /// 一次加载结束（成功或失败）。被顶掉的那次不算。
+    mutating func loadEnded(_ token: AnyObject) {
+        if pendingLoad === token { pendingLoad = nil }
+    }
+
+    /// 页面真的加载成功才结束在飞状态并恢复完整重试预算。
+    mutating func loadSucceeded(_ token: AnyObject) {
+        attempts = 0
+        loadEnded(token)
+    }
+}
+
 @MainActor
 final class AlongBridgeModel: ObservableObject {
     struct OkxPresentation: Identifiable { let id = UUID(); let goalID: String }
@@ -520,6 +567,8 @@ struct AlongWebView: UIViewRepresentable {
         private weak var edgeBackGesture: UIScreenEdgePanGestureRecognizer?
         private var pendingNotificationOpen: [String: String]?
         private var webReady = false
+        // 内容进程退出后的重载预算：页面成功加载一次就清零，避免一直重载。
+        private var recovery = WebPageRecovery()
 
         init(bridge: AlongBridgeModel) {
             self.bridge = bridge
@@ -813,6 +862,7 @@ struct AlongWebView: UIViewRepresentable {
                 }
             }
 #endif
+            recovery.loadSucceeded(navigation)
             bridge.webLoading = false
             bridge.webError = nil
             webReady = true
@@ -822,27 +872,61 @@ struct AlongWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             webReady = false
+            recovery.loadStarted(navigation)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                      withError error: Error) {
             print("Along provisional navigation failed: \(error.localizedDescription)")
-            webReady = false
-            bridge.webLoading = false
-            bridge.webError = error.localizedDescription
+            recovery.loadEnded(navigation)
+            handleNavigationFailure(error, webView: webView)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             print("Along navigation failed: \(error.localizedDescription)")
+            recovery.loadEnded(navigation)
+            handleNavigationFailure(error, webView: webView)
+        }
+
+        /// 导航失败统一走这一条处置：内容进程退出按可恢复事件自己重载；
+        /// 被取消的导航不是加载失败（外壳主动取消外部链接、重载时被顶掉的旧加载都会走到这里）；
+        /// 其余错误维持失败页。
+        private func handleNavigationFailure(_ error: Error, webView: WKWebView) {
+            let failure = error as NSError
+            if failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled {
+                // 页面已经好了、或者还有别的加载正在进行：这次取消不用管。
+                if webReady || recovery.hasLoadInFlight { return }
+                // 没有加载在进行：这次加载确实没成（首屏被取消，或我们自己的重载又被取消），
+                // 自己再试一次，不能把用户留在永远转圈的空白页上。
+                recoverWebPage(webView)
+                return
+            }
             webReady = false
+            if failure.domain == WKError.errorDomain && failure.code == WKError.Code.webContentProcessTerminated.rawValue {
+                recoverWebPage(webView)
+                return
+            }
             bridge.webLoading = false
             bridge.webError = error.localizedDescription
         }
 
+        /// 内容进程退出后自己把页面重新加载回来；重试有上限，连续失败才显示失败页。
+        private func recoverWebPage(_ webView: WKWebView) {
+            webReady = false
+            switch recovery.nextAction() {
+            case .reload:
+                bridge.webLoading = true
+                bridge.webError = nil
+                webView.reload()
+            case .fail(let message):
+                bridge.webLoading = false
+                bridge.webError = message
+            }
+        }
+
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             print("Along web content process terminated")
-            bridge.webLoading = false
-            bridge.webError = "页面进程意外退出，请重新打开 App"
+            recoverWebPage(webView)
         }
 
         // Only a person tapping a public HTTPS source may leave the bundled page.
