@@ -25,7 +25,7 @@ const settle=async()=>{for(let i=0;i<6;i++)await new Promise(r=>setImmediate(r))
 const sources=dom=>dom.app.innerHTML.split('aria-label="数据源"')[1]?.split('aria-label="Along 服务"')[0]??'';
 let serial=0;
 
-async function app({storage={},paired=false,health=null,healthRefresh=null,request=null,source=null}={}) {
+async function app({storage={},paired=false,health=null,healthRefresh=null,request=null,source=null,locationBridge=null}={}) {
   const base={};
   if (paired) {
     base[AGENT_KEY]=JSON.stringify({baseURL:HOST,token:'b'.repeat(64),trustPolicy:'system-pki-v1',bindingScopeId:'scope-1'});
@@ -48,7 +48,8 @@ async function app({storage={},paired=false,health=null,healthRefresh=null,reque
       if (input.path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID};
       return {};},
     notification:async()=>({scheduled:true}),
-    ...(source?{source}:{})};
+    ...(source?{source}:{}),
+    ...(locationBridge?{location:locationBridge}:{})};
   if (request) globalThis.window.AlongAgentBridge.request=request;
   await import('../web/app.mjs?settings='+ ++serial);
   await settle();
@@ -263,6 +264,25 @@ test('the data source section shows the real connection state and can retry a fa
   assert.ok(dom.calls.includes('health-connect'),'健康连接走既有的原生授权流程');
 });
 
+test('a connected location uses a quiet refresh with unified icons and errors restore retry',async()=>{
+  let value={permission:'always',last_synced_at:'2026-11-30T15:00:00Z'};
+  const calls=[];
+  const dom=await app({paired:true,locationBridge:async action=>{calls.push(action);return value;}});
+  await dom.click({action:'open-settings'});
+  await settle();
+  assert.equal((sources(dom).match(/<svg/g)||[]).length,2,'健康与位置都使用统一的 SVG 图标');
+  assert.doesNotMatch(sources(dom),/>♥<|>⌖</,'设置页不再混用文字符号');
+  assert.match(sources(dom),/settings-quiet-action" data-action="settings-location"[^>]*>刷新/,'正常位置只显示弱化的刷新');
+  assert.doesNotMatch(sources(dom),/>同步</,'不再把重新采集位置称为同步');
+  await dom.click({action:'settings-location'});
+  await settle();
+  assert.deepEqual(calls,['status','connect'],'刷新仍走既有原生采集与上报');
+  value={permission:'always',error:'location failed'};
+  await dom.click({action:'settings-location'});
+  await settle();
+  assert.match(sources(dom),/data-action="settings-location"[^>]*>重试/,'位置失败时恢复重试操作');
+});
+
 test('a native readback without any value is not reported as connected',async()=>{
   const dom=await app({paired:true,healthRefresh:async()=>({steps:null,selectedTypes:['steps'],contextReviewAllowed:true})});
   await settle();
@@ -293,12 +313,25 @@ test('an unpaired user can complete pairing from the settings page',async()=>{
   assert.equal(JSON.parse(dom.storage.get(AGENT_KEY)).token,'c'.repeat(64),'配对凭据按既有方式落盘');
 });
 
-test('a paired user keeps connecting after an upgrade and can retry a broken connection',async()=>{
-  const dom=await app({paired:true});
+test('a healthy service hides retry and a broken connection restores it until recovery',async()=>{
+  let available=false,probes=0;
+  const dom=await app({paired:true,request:async input=>{
+    if (input.path==='/connection/status') {
+      probes++;
+      if (!available) throw Error('offline');
+      return {along:true,ready:true,eventProtocol:1,userId:UID};
+    }
+    return {};
+  }});
   await dom.click({action:'open-settings'});
-  assert.match(dom.app.innerHTML,/已连接/,'已配对且检查通过时显示已连接');
+  assert.match(dom.app.innerHTML,/服务暂不可用/);
+  assert.match(dom.app.innerHTML,/data-action="settings-retry-connection"/,'失败时显示重试');
+  available=true;
   await dom.click({action:'settings-retry-connection'});
-  assert.ok(dom.calls.includes('/connection/status'),'重试走既有的连接检查');
+  await settle();
+  assert.match(dom.app.innerHTML,/已连接/,'恢复后显示已连接');
+  assert.doesNotMatch(dom.app.innerHTML,/data-action="settings-retry-connection"/,'正常已连接时不显示重试');
+  assert.equal(probes,2,'重试仍走既有连接检查');
   assert.equal(JSON.parse(dom.storage.get(AGENT_KEY)).token,'b'.repeat(64),'重试不换掉已有凭据');
 });
 
@@ -323,6 +356,22 @@ test('the settings page returns to where it was opened from',async()=>{
   await dom.click({action:'open-settings'});
   await dom.click({action:'settings-back'});
   assert.doesNotMatch(dom.app.innerHTML,/data-action="open-settings"[\s\S]*数据源/,'返回后不再显示设置页');
+});
+
+test('nickname save is enabled only by an effective edit and disabled again after saving',async()=>{
+  const scope=`${ORIGIN}|${UID}`;
+  const dom=await app({paired:true,storage:{[PROFILE_KEY]:JSON.stringify({version:2,nicknames:{[scope]:'旧名字'}})}});
+  await dom.click({action:'open-settings'});
+  assert.match(dom.app.innerHTML,/<button class="button" type="submit" disabled>保存<\/button>/,'未修改时保存置灰');
+  const save=dom.app.querySelector('#nickname-form button[type="submit"]');
+  const input=value=>dom.app.dispatch('input',{target:{matches:selector=>selector.includes('nickname'),value}});
+  await input('新名字');
+  assert.equal(save.disabled,false,'有修改时保存可用');
+  await input('  旧名字  ');
+  assert.equal(save.disabled,true,'清洗后没有实际修改时仍置灰');
+  await input('新名字');
+  await dom.submitForm('nickname-form',{nickname:'新名字'});
+  assert.match(dom.app.innerHTML,/<button class="button" type="submit" disabled>保存<\/button>/,'保存后重新置灰');
 });
 
 test('a nickname being typed survives a background redraw and is not saved until the user does',async()=>{
