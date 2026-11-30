@@ -395,6 +395,7 @@ test('cancelling the confirmation sends nothing and keeps the task as it was',as
   const {dom,calls}=await pageFixture();
   await dom.click({action:'event-task-complete',taskId:'t_open'});
   assert.match(document.querySelector('#sheet').innerHTML,/确认完成/);
+  assert.match(document.querySelector('#sheet').innerHTML,/<h2 id="sheet-title">确认完成<\/h2>/);
   const before=calls.length;
   await sheetClick({action:'event-task-complete-cancel'});
   await new Promise(r=>setTimeout(r,20));
