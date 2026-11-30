@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=143';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=143';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=143';
-import {recommendationCard} from './recommendations.mjs?v=143';
-import {dataSourceProvider} from './data-sources.mjs?v=143';
-import {taskResultBodyRelevant} from './task-results.mjs?v=143';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=143';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=143';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=143';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=144';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=144';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=144';
+import {recommendationCard} from './recommendations.mjs?v=144';
+import {dataSourceProvider} from './data-sources.mjs?v=144';
+import {taskResultBodyRelevant} from './task-results.mjs?v=144';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=144';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=144';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=144';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -230,7 +230,10 @@ async function refreshAgentConnection() {
   if (!config.token) return;
   const seq=++agentProbeSeq;
   agentConnection={status:'checking',error:'',httpStatus:null};
-  if (screen==='agent'||screen==='settings') render();
+  if (screen==='agent'||screen==='settings') {
+    if (eventWorkspace) renderEventUpdate();
+    else render();
+  }
   try {
     const status=await agentCall(config,'/connection/status',{});
     if (agentConfig!==config||seq!==agentProbeSeq) return;
@@ -824,15 +827,15 @@ function openEventTaskCompleteConfirm(taskId) {
   const task=goal?.tasks.find(item=>item.id===taskId&&item.status==='open');
   if (!task||task.trigger?.actor==='agent'||waitingTaskPrerequisites(task,goal.tasks).length) return;
   const copy=recurringPlan(task)
-    ?'确认后完成本次安排，任务会继续按原计划续排，仍在动态任务里。'
+    ?'本次将移入已完成；下一期到准备时间后会出现在待完成。'
     :'确认后任务会移入历史任务。';
-  show(`<div class="sheet-head"><h2>确认完成</h2><button class="icon-button" data-action="close" aria-label="关闭">×</button></div><p class="sheet-copy">确认「${esc(task.content)}」已完成？${copy}</p><div class="sheet-actions"><button class="button sheet-main-button" data-action="event-task-complete-confirm" data-task-id="${esc(task.id)}">确认完成</button><button class="button secondary" data-action="event-task-complete-cancel">取消</button></div>`);
+  show(`<div class="sheet-head"><h2 id="sheet-title">确认完成</h2><button class="icon-button" data-action="close" aria-label="关闭">×</button></div><p class="sheet-copy">确认「${esc(task.content)}」已完成？${copy}</p><div class="sheet-actions"><button class="button sheet-main-button" data-action="event-task-complete-confirm" data-task-id="${esc(task.id)}">确认完成</button><button class="button secondary" data-action="event-task-complete-cancel">取消</button></div>`);
 }
 function openWorkspaceReset() {
   if (!eventWorkspace||agentConnection.workspaceReset!==1||connectionBusy||resetSubmitting) return;
   if (eventWorkspace.pendingReset()) {void confirmWorkspaceReset(eventWorkspace);return;}
   resetConfirmation={workspace:eventWorkspace,version:eventWorkspace.workspaceVersion()};
-  show('<div class="sheet-head"><h2>重置目标和任务？</h2></div><p class="sheet-copy">将清空此账号的目标、任务和相关对话，删除历史工单，停止提醒。已记住的长期偏好会保留。</p><div class="sheet-actions"><button class="button secondary" data-action="workspace-reset-cancel" autofocus>取消</button><button class="button secondary destructive" data-action="workspace-reset-confirm">重置</button></div>');
+  show('<div class="sheet-head"><h2 id="sheet-title">重置目标和任务？</h2></div><p class="sheet-copy">将清空此账号的目标、任务和相关对话，删除历史工单，停止提醒。已记住的长期偏好会保留。</p><div class="sheet-actions"><button class="button secondary" data-action="workspace-reset-cancel" autofocus>取消</button><button class="button secondary destructive" data-action="workspace-reset-confirm">重置</button></div>');
 }
 async function confirmWorkspaceReset(workspace,expectedVersion) {
   if (workspace!==eventWorkspace||connectionBusy||resetSubmitting) return;
@@ -979,7 +982,7 @@ function renderEventUpdate() {
   // move the composer to a fresh conversation; that scope must use its own persisted draft.
   const input=app.querySelector('#agent-form textarea');
   const sameScope=input?.dataset.draftScope===eventWorkspace.view().draftScope;
-  const draft=input?.value,selection=input?.selectionStart;
+  const draft=input?.value,selectionStart=input?.selectionStart,selectionEnd=input?.selectionEnd;
   const focused=document.activeElement===input;
   const scroller=app.querySelector('.agent-scroll');
   const scrollTop=scroller?.scrollTop??0;
@@ -991,7 +994,7 @@ function renderEventUpdate() {
   render();
   restoreResultReading(app,reading,{scrollTo:options=>pageScroller.scrollTo(options)});
   const next=app.querySelector('#agent-form textarea');
-  if (sameScope&&next&&typeof draft==='string') {next.value=draft;if (focused) {next.focus();next.setSelectionRange?.(selection,selection);}}
+  if (sameScope&&next&&typeof draft==='string') {next.value=draft;if (focused) {next.focus();next.setSelectionRange?.(selectionStart,selectionEnd);}}
   const nextScroller=app.querySelector('.agent-scroll');
   if (scroller&&nextScroller) {
     const top=follow?lastMessageScrollTop(nextScroller):(anchoredScrollTop(nextScroller,anchor)??scrollTop);
@@ -1040,7 +1043,7 @@ window.__alongNavigateBack = () => {
 };
 
 function connectInfo() {
-  show(`<div class="sheet-head"><h2>连接 Apple Health</h2><button class="icon-button" data-action="close" aria-label="关闭">×</button></div><p class="sheet-copy">只有 iPhone App 可以读取 Apple Health。你可逐项选择、预览摘要，再决定是否导入本机 Along。</p><div class="permission-list"><span>步数</span><span>健身</span><span>体重</span><span>睡眠</span></div><button class="button sheet-main-button" data-action="health-demo">先体验演示数据</button><p class="sheet-footnote">演示数据不会显示为真实连接。</p>`);
+  show(`<div class="sheet-head"><h2 id="sheet-title">连接 Apple Health</h2><button class="icon-button" data-action="close" aria-label="关闭">×</button></div><p class="sheet-copy">只有 iPhone App 可以读取 Apple Health。你可逐项选择、预览摘要，再决定是否导入本机 Along。</p><div class="permission-list"><span>步数</span><span>健身</span><span>体重</span><span>睡眠</span></div><button class="button sheet-main-button" data-action="health-demo">先体验演示数据</button><p class="sheet-footnote">演示数据不会显示为真实连接。</p>`);
 }
 async function connectHealth() {
   if (!window.AlongHealthBridge?.connect) { connectInfo(); return; }
