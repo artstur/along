@@ -6,7 +6,7 @@
 
 `/pair` 回执必须带 `eventProtocol: 1`，Host 配置桥接凭证后由 `/connection/status` 确认当前协议、就绪状态和绑定用户。App 切换到服务端拥有的目标空间：`agent-form` → `event-workspace.mjs` → 按用户隔离的持久事件队列 → Host `/events` → Along Agent Inbox → DSH 路由和 Along Worker 工具 → 校验后自动提交 → `/sync` 快照与持久对话 → 客户端整页校验、缓存提交 → `/sync/ack`。网络失败保留原事件号，ack 失败跨重启重试。目标内容和计划通过聊天改变。
 
-Worker 通过 `along_conversation_read` 读取库内原话，无目标的连续聊天也可读；现象描述调用 `along_chat_reply` 回应而不建目标，明确行动意图调用 `along_changes_commit` 创建目标与任务，再保存答复。纠正立即提升输入版本，服务端同时检查触发消息是否已经被后续原话取代，旧工作不能仅换成最新版本号继续提交。普通进度同步与 keep 不触发系统通知；明确的推荐、任务结果与到时提醒通道见[新协议通知](../README.md#新协议任务通知与到期复查)。授权摘要经[健康事件链路](stage-c-tech-design.md)触发按目标复评。
+Worker 通过 `along_conversation_read` 读取库内原话，无目标的连续聊天也可读；现象描述调用 `along_chat_reply` 回应而不建目标，明确行动意图调用 `along_changes_commit` 创建目标与任务，再保存答复。纠正立即提升输入版本，服务端同时检查触发消息是否已经被后续原话取代，旧工作不能仅换成最新版本号继续提交。普通进度同步与 keep 不触发系统通知；明确的推荐、任务结果与到时提醒通道见[任务与通知职责](agent-architecture.md#任务与通知职责)。授权摘要经[健康事件链路](stage-c-tech-design.md)触发按目标复评。
 
 目标聊天展示用户原话和 Agent 的直接答复。后台生成的推荐在对应任务详情展示，用户可从详情发起反馈。宿主按消息来源标注 `audience`，客户端前台同步时按页补齐旧记录的分类。参与开发和验收时使用隔离身份，正式维护走内部 ChangeSet、健康或到期事件。[聊天与后台执行边界](bugfix-goal-prompt.md#8-目标对话与后台执行边界2026-11-17)
 
