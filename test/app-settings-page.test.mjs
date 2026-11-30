@@ -143,6 +143,51 @@ test('workspace reset confirms once, reuses a lost receipt, and opens an empty w
   assert.equal(dom.read(EVENT_KEY).userId,UID);
 });
 
+test('the goal conversation confirms deletion and returns to the remaining goal or the empty workspace',async()=>{
+  const deletes=[];
+  const items=['g_first','g_second'].map((goalId,index)=>({seq:index+1,userId:UID,kind:'goal_updated',goalId,payload:{snapshot:{
+    goal:{id:goalId,domain:'custom',status:'active',currentRevision:1},
+    revision:{goalId,revision:1,status:'active',title:['一个用于验证目标删除的长目标名称','另一个目标'][index]},tasks:[],
+  }}}));
+  const dom=await app({paired:true,request:async ({path,body})=>{
+    if (path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID,goalDelete:1};
+    if (path==='/sync') return {workspace:{version:0,afterSeq:0},items:items.filter(i=>i.seq>body.after_seq)};
+    if (path==='/sync/ack') return {acked:body.seqs.length};
+    if (path!=='/goals/delete') throw Error(path);
+    deletes.push(body);
+    if (deletes.length===1) throw Error('response lost after commit');
+    return body;
+  }});
+  const dialog=document.querySelector('#sheet');
+  const choose=action=>dialog.dispatch('click',{target:{closest:()=>({dataset:{action}})}});
+  assert.doesNotMatch(dom.app.innerHTML,/data-action="goal-delete"/);
+  await dom.click({action:'event-chat'});
+  assert.match(dom.app.innerHTML,/goal-conversation-title/);
+  await dom.click({action:'goal-delete'});
+  assert.match(dialog.innerHTML,/一个用于验证目标删除的长目标名称/);
+  assert.match(dialog.innerHTML,/任务、对话、工单和提醒/);
+  await choose('goal-delete-cancel');
+  assert.deepEqual(deletes,[]);
+  await dom.click({action:'goal-delete'});
+  await choose('goal-delete-confirm');
+  await settle();
+  assert.match(dom.app.innerHTML,/重试删除/);
+  await dom.click({action:'goal-delete'});
+  await settle();
+  assert.deepEqual(deletes,[deletes[0],deletes[0]]);
+  assert.equal(deletes[0].goal_id,'g_first');
+  assert.doesNotMatch(dom.app.innerHTML,/一个用于验证目标删除的长目标名称/);
+  assert.match(dom.app.innerHTML,/另一个目标/);
+  await dom.click({action:'event-chat'});
+  await dom.click({action:'goal-delete'});
+  await choose('goal-delete-confirm');
+  await settle();
+  assert.equal(deletes[2].goal_id,'g_second');
+  assert.deepEqual(dom.read(`along.event-workspace.v1:${UID}`).goals,{});
+  assert.match(dom.app.innerHTML,/新建/);
+  assert.doesNotMatch(dom.app.innerHTML,/data-action="goal-delete"/);
+});
+
 test('a nickname can be set and is shown again after a restart, and the UID is untouched',async()=>{
   const dom=await app({paired:true});
   await dom.click({action:'open-settings'});

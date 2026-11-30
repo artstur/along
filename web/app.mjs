@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=141';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=141';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=141';
-import {recommendationCard} from './recommendations.mjs?v=141';
-import {dataSourceProvider} from './data-sources.mjs?v=141';
-import {taskResultBodyRelevant} from './task-results.mjs?v=141';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=141';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=141';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=141';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=142';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=142';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=142';
+import {recommendationCard} from './recommendations.mjs?v=142';
+import {dataSourceProvider} from './data-sources.mjs?v=142';
+import {taskResultBodyRelevant} from './task-results.mjs?v=142';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=142';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=142';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=142';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -67,6 +67,7 @@ let agentConfig=validConfig(readStored(AGENT_KEY,{}))??{};
 let agentConnection = {status:agentConfig.token?'checking':'unconfigured',error:''};
 let eventWorkspace=null,eventWorkspaceBinding=null;
 let resetConfirmation=null,resetSubmitting=null;
+let goalDeleteConfirmation=null,goalDeleteSubmitting=null;
 const okxStates=new Map();
 const okxPending=new Map();
 // 待回读的 OKX 目标：设置页重开时标记一次，原生状态回读后就清掉。
@@ -110,8 +111,9 @@ function disconnectEventWorkspace() {
   okxStates.clear();okxPending.clear();okxStale.clear();
   focusedEventRecommendation=null;selectedEventTaskId=null;pendingRecommendationOpen=null;eventTaskDetailOrigin='home';
   waitingForSavedGoal=false;
-  if (resetConfirmation) sheet.close();
+  if (resetConfirmation||goalDeleteConfirmation) sheet.close();
   resetConfirmation=null;resetSubmitting=null;
+  goalDeleteConfirmation=null;goalDeleteSubmitting=null;
   lastNotificationProjection='';lastNotificationCheck=0;
 }
 function connectEventWorkspace(userId) {
@@ -127,6 +129,7 @@ function connectEventWorkspace(userId) {
     const binding={key:bindingKey};
     const workspace=createEventWorkspace({config:{...agentConfig,userId,storageScope},
       canSync:()=>agentConnection.status==='ready',canReset:()=>agentConnection.workspaceReset===1,
+      canDelete:()=>agentConnection.goalDelete===1,
       onWorkspaceReset:()=>{
         if (eventWorkspace!==workspace) return;
         selectedEventTaskId=null;focusedEventRecommendation=null;pendingRecommendationOpen=null;
@@ -134,11 +137,22 @@ function connectEventWorkspace(userId) {
         agentBusy=false;agentBusyOwner=null;waitingForSavedGoal=false;eventTaskDetailOrigin='home';
         notificationGeneration++;lastNotificationProjection='';
         if (resetConfirmation) {resetConfirmation=null;sheet.close();}
+        if (goalDeleteConfirmation) {goalDeleteConfirmation=null;sheet.close();}
         settingsFrom='home';
         if (screen!=='settings') screen='home';
       },onResetConfirmed:()=>{
         if (eventWorkspace!==workspace) return;
         screen='home';settingsFrom='home';notice('已重置');
+      },onGoalDeleted:(goalId,wasSelected)=>{
+        if (eventWorkspace!==workspace) return;
+        if (goalDeleteConfirmation?.goalId===goalId) {goalDeleteConfirmation=null;sheet.close();}
+        if (pendingRecommendationOpen?.route.goalId===goalId) pendingRecommendationOpen=null;
+        okxStates.delete(goalId);okxPending.delete(goalId);okxStale.delete(goalId);
+        if (wasSelected) {
+          selectedEventTaskId=null;focusedEventRecommendation=null;eventTaskDetailOrigin='home';
+          agentBusy=false;agentBusyOwner=null;
+          if (screen!=='settings') screen='home';
+        }
       },onChange:()=>{
         if (eventWorkspace===workspace) renderEventUpdate();
       },
@@ -230,7 +244,7 @@ async function refreshAgentConnection() {
     if (status.along!==true||status.ready!==true||!validUserId(status.userId))
       throw Error('Along 服务尚未就绪');
     connectEventWorkspace(status.userId);
-    agentConnection={status:'ready',error:'',httpStatus:null,workspaceReset:status.workspaceReset};
+    agentConnection={status:'ready',error:'',httpStatus:null,workspaceReset:status.workspaceReset,goalDelete:status.goalDelete};
     render();
     void eventWorkspace.sync();
     void syncNickname();
@@ -602,6 +616,7 @@ async function openEventNotification(route,synced=false) {
   }
   const goal=eventWorkspace.view().goals[route.goalId];
   if (!goal||goal.status!=='active') {
+    if (eventWorkspace.goalDeleted(route.goalId)) return;
     if (eventWorkspace.workspaceVersion()) {pendingRecommendationOpen=null;screen='home';render();}
     else if (!synced&&['recommendation_ready','task_result'].includes(route.kind)) {
       pendingRecommendationOpen={route,binding:eventWorkspaceBinding};void eventWorkspace.sync();
@@ -836,6 +851,31 @@ async function confirmWorkspaceReset(workspace,expectedVersion) {
     await workspace.sync({afterCurrent:true});
   }
 }
+function openGoalDelete() {
+  const workspace=eventWorkspace;
+  if (!workspace||agentConnection.goalDelete!==1||agentConnection.status!=='ready'||goalDeleteSubmitting) return;
+  const view=workspace.view(),goal=view.goals[view.activeGoalId];
+  if (screen!=='agent'||goal?.status!=='active') return;
+  if (workspace.pendingGoalDelete()?.goal_id===goal.id) {
+    void confirmGoalDelete({workspace,goalId:goal.id});
+    return;
+  }
+  goalDeleteConfirmation={workspace,goalId:goal.id,version:workspace.workspaceVersion()};
+  show(`<div class="sheet-head"><h2 id="sheet-title">删除目标？</h2></div><p class="sheet-copy">确认删除「${esc(goal.title)}」吗？该目标的任务、对话、工单和提醒也会清除。此操作无法撤销。</p><div class="sheet-actions"><button type="button" class="button secondary" data-action="goal-delete-cancel" autofocus>取消</button><button type="button" class="button secondary destructive" data-action="goal-delete-confirm">确认删除</button></div>`);
+}
+async function confirmGoalDelete({workspace,goalId,version}) {
+  if (workspace!==eventWorkspace||goalDeleteSubmitting) return;
+  goalDeleteSubmitting=workspace;
+  render();
+  try {
+    if (await workspace.deleteGoal(goalId,version)&&eventWorkspace===workspace) notice('已删除目标');
+  } catch (error) {
+    if (eventWorkspace===workspace) notice(workspace.pendingGoalDelete()?'正在确认删除结果':error?.message||'删除未完成');
+  } finally {
+    if (goalDeleteSubmitting===workspace) {goalDeleteSubmitting=null;render();}
+  }
+  if (eventWorkspace===workspace&&!workspace.pendingGoalDelete()) await workspace.sync({afterCurrent:true});
+}
 async function completeEventTask(taskId) {
   if (!eventWorkspace||!taskId) return;
   const workspace=eventWorkspace;
@@ -918,7 +958,10 @@ function eventWorkspacePage() {
   // 等待行只显示三个动态点：状态文字留在 DOM 里但退出视觉布局，读屏仍能播报「Agent 正在回复…」。
   const waiting=view.awaiting?`<div class="agent-message assistant pending" role="status"><div class="agent-thinking"><span aria-hidden="true"><i></i><i></i><i></i></span><p class="agent-thinking-status">Agent 正在回复…</p></div></div>`:'';
   const emptyNewGoal=newGoal&&!history&&!waiting;
-  const conversation=`${newGoal?'':`<div class="agent-title"><h1>${esc(goal?.title||'')}</h1></div>`}<div class="agent-messages" role="log" aria-live="polite">${history}${waiting||(history?'':'<p class="agent-empty">说说你的想法，Along 会和你一起理清下一步。</p>')}</div>`;
+  const canDelete=goal?.status==='active'&&agentConnection.goalDelete===1;
+  const pendingDeletion=canDelete?eventWorkspace.pendingGoalDelete():null;
+  const deleteEntry=canDelete?`<button type="button" class="goal-delete-entry" data-action="goal-delete" ${goalDeleteSubmitting||agentConnection.status!=='ready'||pendingDeletion&&pendingDeletion.goal_id!==goal.id?'disabled':''}>${goalDeleteSubmitting?'删除中…':pendingDeletion?'重试删除':'删除目标'}</button>`:'';
+  const conversation=`${newGoal?'':`<div class="agent-title${deleteEntry?' goal-conversation-title':''}"><h1>${esc(goal?.title||'')}</h1>${deleteEntry}</div>`}<div class="agent-messages" role="log" aria-live="polite">${history}${waiting||(history?'':'<p class="agent-empty">说说你的想法，Along 会和你一起理清下一步。</p>')}</div>`;
   const goalCard=goal?`<section class="goal-card"><h1>${esc(goal.title)}</h1>${goal.summary?`<p class="event-goal-summary">${esc(goal.summary)}</p>`:''}${goalProgress?`<p class="event-goal-summary event-goal-progress">${esc(goalProgress)}</p>`:''}${goal.metric?`<p class="goal-note">${esc(goal.metric.target)} ${esc(goal.metric.unit)} · ${esc(goal.metric.period)}</p>`:''}<div class="card-actions"><button class="agent-action" data-action="event-chat">聊聊这个目标</button></div></section>`:'';
   const taskPanel=screen==='automatic'?automaticTasksPage(automatic,!eventWorkspace.historyExhausted(true))
     :screen==='history'?eventTaskHistory(goal,pendingCompletions)
@@ -1124,6 +1167,7 @@ app.addEventListener('click', async event => {
   }
   if (action==='settings-back') {screen=settingsFrom||'home';render();return;}
   if (action==='workspace-reset') {openWorkspaceReset();return;}
+  if (action==='goal-delete') {openGoalDelete();return;}
   if (action==='settings-retry-connection') {void refreshAgentConnection().then(()=>render());return;}
   if (action==='settings-retry-health') {void refreshFromNative(true).then(()=>render());return;}
   if (action==='new-goal') {beginNewGoal();return;}
@@ -1278,6 +1322,7 @@ window.addEventListener('along-notification-open',event=>{
   lastNotificationProjection='';
   void openEventNotification(detail).catch(()=>{});
 });
+sheet.addEventListener('cancel',()=>{goalDeleteConfirmation=null;});
 sheet.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
   if (action === 'close') sheet.close();
@@ -1285,6 +1330,11 @@ sheet.addEventListener('click', event => {
     const confirmation=resetConfirmation;
     resetConfirmation=null;sheet.close();
     if (action==='workspace-reset-confirm'&&confirmation) void confirmWorkspaceReset(confirmation.workspace,confirmation.version);
+  }
+  if (action==='goal-delete-cancel'||action==='goal-delete-confirm') {
+    const confirmation=goalDeleteConfirmation;
+    goalDeleteConfirmation=null;sheet.close();
+    if (action==='goal-delete-confirm'&&confirmation) void confirmGoalDelete(confirmation);
   }
   if (action === 'event-task-complete-cancel') sheet.close();
   if (action === 'event-task-complete-confirm') {

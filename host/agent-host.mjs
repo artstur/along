@@ -157,7 +157,7 @@ function authorized(req) {
   refreshPairings();
   return findPairing(pairings,token);
 }
-const newLinkPaths = new Set(['/events', '/sync', '/sync/ack', '/profile', '/workspace/reset', '/notifications/device', '/notifications/scheduled']);
+const newLinkPaths = new Set(['/events', '/sync', '/sync/ack', '/profile', '/workspace/reset', '/goals/delete', '/notifications/device', '/notifications/scheduled']);
 function requireBridgeCredential() {
   if (!bridgeToken) throw new HostError('未配置桥接凭证：设置 ALONG_BRIDGE_TOKEN_FILE 后重启 Along 服务',503);
 }
@@ -262,6 +262,17 @@ async function handleAlongNewLink(req,res,path) {
       return respond(res,status,result);
     }
     return respond(res,status,{error:status===409?'工作区已更新，请同步后重新确认':'重置请求无效'});
+  }
+  if (path==='/goals/delete') {
+    const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/goals/delete',{value:input,identity:who}));
+    if (!stillPaired(who)) throw new HostError('配对已变更',403);
+    if (status===200) {
+      if (result?.goal_id!==input?.goal_id||result?.request_id!==input?.request_id||
+          result?.workspace_version!==input?.workspace_version) throw new HostError('删除回执不匹配',502);
+      notificationService(who.userId).retireGoals(who,[result.goal_id]);
+      return respond(res,status,result);
+    }
+    return respond(res,status,{error:status===409?'工作区已更新，请同步后重新确认':status===404?'目标已不可用':'删除请求未完成'});
   }
   if (path==='/events') {
     const eventType=input?.payload?.event_type??input?.event_type;
@@ -402,7 +413,8 @@ const server=createServer(proxySocket?{}:{key:tlsKey,cert:tlsCert},async(req,res
       if (!stillPaired(who)) throw new HostError('配对已变化',403);
       if (capabilities.workspaceVersion>0&&req.headers['x-along-workspace-protocol']!=='1')
         throw new HostError('请更新 Along App 后继续同步',426);
-      return respond(res,200,{along:true,ready:true,eventProtocol:1,userId:who.userId,workspaceReset:capabilities.workspaceReset});
+      return respond(res,200,{along:true,ready:true,eventProtocol:1,userId:who.userId,
+        workspaceReset:capabilities.workspaceReset,goalDelete:capabilities.goalDelete});
     }
     if (req.method==='POST'&&newLinkPaths.has(path)) return await handleAlongNewLink(req,res,path);
     return respond(res,404,{error:'未找到接口'});

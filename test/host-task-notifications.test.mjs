@@ -113,6 +113,29 @@ test('a workspace reset retires queued notices and resumes at the new sync bound
   assert.deepEqual(f.sent.map(route=>route.eventId),['event:3']);
   assert.deepEqual(service.decorate(f.who,{workspace,items:[]},{notificationFallback:true}).notificationFallback,[]);
 });
+test('a deleted goal cannot re-enter the notification queue or schedule after restart',async t=>{
+  const f=fixture(t);
+  const service=taskNotifications({...f.options,send:async()=> 'retry'});
+  const kept=f.item(2);
+  kept.goalId=kept.payload.snapshot.goal.id=kept.payload.snapshot.tasks[0].goalId='g_keep';
+  service.register(f.who,f.input);
+  f.pages.push(f.item(1),kept);
+  await service.dispatch();
+  const tombstone={...f.item(3),kind:'goal_updated',payload:{deleted:true,snapshot:{goal:{id:'g_test',status:'archived'}}}};
+  const page=service.decorate(f.who,{items:[tombstone]},{notificationFallback:true});
+  assert.deepEqual(page.notificationFallback.map(route=>route.goalId),['g_keep']);
+  const reopened=taskNotifications(f.options);
+  const reminder=goalId=>({goalId,taskId:'t_test',revision:2,scheduledAt:new Date(f.options.now()+20_000).toISOString()});
+  assert.equal(reopened.scheduled(f.who,{...f.input,reminders:[reminder('g_test'),reminder('g_keep')]}).accepted,1);
+  f.pages.push(tombstone,f.item(4));
+  f.tick(3_000);
+  await reopened.dispatch();
+  assert.deepEqual(f.sent,[]);
+  const state=JSON.parse(readFileSync(join(f.dir,'notification-device.u_test.json'),'utf8'));
+  assert.deepEqual(state.queue.map(entry=>entry.route.goalId),['g_keep']);
+  assert.deepEqual(state.scheduled.map(entry=>entry.goalId),['g_keep']);
+  assert.equal(state.cursor,4);
+});
 test('revocation during fetch, re-pairing, absent provider and invalid device stay scoped',async t=>{
   const f=fixture(t);
   let resolve;
