@@ -64,6 +64,9 @@ struct WebPageRecovery {
     /// 已经用掉几次重试。
     private(set) var attempts = 0
 
+    /// 已经发起过重载、还没等到页面重新加载成功。
+    var isRecovering: Bool { attempts > 0 }
+
     /// 下一步怎么走：前三次自己重载，第四次起才让用户看到失败页。
     mutating func next() -> Action {
         attempts += 1
@@ -823,7 +826,14 @@ struct AlongWebView: UIViewRepresentable {
         /// 其余错误维持失败页。
         private func handleNavigationFailure(_ error: Error, webView: WKWebView) {
             let failure = error as NSError
-            if failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled { return }
+            if failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled {
+                // 页面好好的、或者我们正在自己重载：这次取消不用管。
+                if webReady || recovery.isRecovering { return }
+                // 首屏被取消：页面还没出来，又没有别的加载在进行——自己再试一次，
+                // 不能把用户留在永远转圈的空白页上。
+                recoverWebPage(webView)
+                return
+            }
             webReady = false
             if failure.domain == WKError.errorDomain && failure.code == WKError.Code.webContentProcessTerminated.rawValue {
                 recoverWebPage(webView)
@@ -842,6 +852,7 @@ struct AlongWebView: UIViewRepresentable {
                 bridge.webError = nil
                 webView.reload()
             case .fail(let message):
+                webReady = false
                 bridge.webLoading = false
                 bridge.webError = message
             }
