@@ -100,14 +100,16 @@ flowchart LR
 
 ### 本地运行
 
-在 Mac 上开发事件协议时，将两个仓库相邻检出。在 Along 根目录运行：
+在 Mac 上开发事件协议时，将 `artstur/along` 和 `artstur/along-superagent` 相邻检出，Agent 目录名保留为 `along-superagent`。在 Along 根目录运行：
 
 ```sh
 npm install
 npm run activate
 ```
 
-它会构建相邻的 `../along-superagent` 和 App 内置页面，首次创建独立的 `along-phone` DSH profile，初始化新链路并启动 DSH 与 Along Host。优先复用桌面 DSH 的模型设置；缺少模型配置或 API Key 时在终端询问，Key 隐藏输入并仅保存在 Mac 的 0600 凭证文件中，后续免输。Ctrl+C 关闭本次服务。数据在 `~/.along/phone-test/`，重跑沿用原数据。本机需安装 DSH、Node/npm 和 pnpm。详情见[一条命令激活](docs/stage-b-tech-design.md#一条命令激活本机服务)。
+它会构建相邻的 Agent 和 App 内置页面，首次创建独立的 `along-phone` DSH profile，并启动 DSH 与 Along Host。优先复用桌面 DSH 的模型设置。缺少模型配置或 API Key 时在终端询问，Key 隐藏输入并保存在 Mac 的 0600 凭证文件中。Ctrl+C 关闭本次服务，重跑沿用 `~/.along/phone-test/` 的数据。本机需安装 DSH、Node/npm 和 pnpm。[本机启动与排障](docs/stage-b-tech-design.md#一条命令激活本机服务)
+
+只调试网页或演示数据时，在 Along 根目录运行：
 
 ```sh
 npm install        # 会安装项目自带的 Node 22.23.4
@@ -208,7 +210,7 @@ Host 逐事件保存待发记录。APNs 拒收或短时失败后，已授权 iPh
 
 - **健康更新按授权触发**。锁屏读取、系统唤醒与网络可达仍受环境限制，真机边界见[阶段 C](docs/stage-c-tech-design.md)。
 - **通知由 iOS 处理**。新事件链路维护已同步任务的本地预约，明确的推荐与任务结果可走配对通知通道；普通进度和 keep 保持安静。APNs 需要对应签名与 Host 配置，预约成功、提供方接单、设备展示与点开应分别验收，详见[新协议通知](#新协议任务通知与到期复查)。
-- **新一轮 Agent 处理依赖配对 Host 和运行时可达**。本机模式依赖 Mac，云端模式不要求 Mac 在线。断网仍可读已保存内容；事件工作区的待发数据待连接恢复后同步。GitHub Pages 是静态站，不运行 Agent。
+- **iPhone 的 Agent 处理依赖已配对的云端 Host 与 Along Agent 可达**。断网仍可读已保存内容，待发数据在连接恢复后同步。GitHub Pages 提供静态网页。
 - **OKX 支持 iPhone 只读历史复盘**。其他理财示例仍为演示。原生采集近三个月有界成交与账单，保留完整/截断/不可用覆盖状态；Agent 可读取分币种费用和实际普通交易分量，策略归属与完整收益仍依赖真实成本、规则和数据覆盖。见[历史契约](docs/okx-trade-history.md)。不转账、不交易。
 - **个人团队签名**。Xcode 个人团队的配置文件通常 7 天后到期，需要重新构建安装。
 
@@ -218,12 +220,3 @@ Host 逐事件保存待发记录。APNs 拒收或短时失败后，已授权 iPh
 - [架构与开发入口](docs/agent-architecture.md)：两工程分工、实现状态与交互边界
 - [iPhone 开发与安装](ios/README.md)：原生运行步骤、HealthKit 范围和数据口径
 - [项目约定](AGENTS.md)：参与开发前必读的构建、校验和隐私边界
-
-
-### 目标聊天与后台编排
-
-“聊聊这个目标”只显示用户本人的直接对话和 Agent 的直接答复。提醒补齐、健康跟进、续排和开发执行留在后台；需要用户回答的必要问题仍按原目标交互。后台生成的推荐在对应任务详情展示，点通知打开该详情，选择“聊聊这个方案”后可向 Agent 反馈。内部工作记录不会伪装成用户发言。
-
-宿主按真实来源维护消息 audience；旧客户端升级后首次前台同步会分页补齐历史分类，保留目标、任务、原提醒与草稿。离线旧缓存不做猜测删除；已存内部记录在完成该同步后从 chat 移除。开发与验收只使用隔离身份，正式维护沿宿主内部 ChangeSet 或健康/到期通道执行，不经正式用户聊天代发消息。
-
-等待 Agent 答复时，聊天里只显示三个动态点，不显示「Agent 正在回复…」文字；这段状态文字仍留在页面的无障碍树里，读屏照旧播报「Agent 正在回复…」，三个点本身不单独播报。验收：等待中气泡只有三个点且动画照常，本会话回复出现后整条等待气泡消失，读屏仍能播报等待状态。
