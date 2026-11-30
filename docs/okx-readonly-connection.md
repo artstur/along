@@ -2,9 +2,7 @@
 
 当前规则已由用户于2026-11-18改为[设备侧授权与采集](device-data-sources.md)：OKX凭证只在iPhone钥匙串，手机完成只读验证和获取，Host持久接收设备摘要后通过统一来源事件/按需读取交给Agent。下面PR31的Mac采集与凭证保存契约属于历史兼容；其connect/refresh已退役，仅保留旧状态清理，不向手机下载旧密钥。Host接收设备报告不等同Host独立请求OKX验签。
 
-主分类：data。依赖已合并的目标数据源推荐（PR28）及当前 main fe652f34248346d3025a1f608ad0eeb913dfb785。验收：在原目标点击“连接”，在原生安全表单填写只读 API 凭证，Host 验证真实权限并成功读取余额后，App 展示“已连接”、最近同步时间与账户摘要；重新打开仍能读取，断开后删除凭证。
-
-用户已明确要求连接真实 OKX 账户，只读授权取代本场景原来的演示数据限制，不包含交易、提现或自动策略执行。官方 Agent Trade Kit 当前 OAuth 示例包含 live:trade，不能冒充只读授权；本次采用 API Key / Secret / Passphrase。官方设置链接只负责创建密钥，不代表已连接。
+连接真实 OKX 账户使用 API Key、Secret 和 Passphrase。iPhone 在原目标的连接表单中校验实际只读权限，成功读取后才保存。现行验收覆盖原生读取、Host 持久接收、Agent 按需读回和断开后凭证清理。[设备采集与验收](device-data-sources.md#交付证据)
 
 ## PR31 历史实现契约（已由设备采集规则替代）
 
