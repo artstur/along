@@ -14,7 +14,7 @@ async function fixture(patch={},taskPatch={}) {
  await import('../web/app.mjs?private-history-detail='+ ++instance);await new Promise(r=>setTimeout(r,30));return {dom,calls};
 }
 test('an acknowledged private-history result without web recommendation is visible only inside its evidenced task detail',async()=>{
- const {dom,calls}=await fixture();assert.doesNotMatch(dom.app.innerHTML,/手续费 -1.25/);await dom.click({action:'event-task-detail',taskId:'t_private_detail'});assert.match(dom.app.innerHTML,/已记录 1 次执行/);assert.match(dom.app.innerHTML,/手续费 -1.25 USDT/);assert.match(dom.app.innerHTML,/策略规则仍待补充/);assert.doesNotMatch(dom.app.innerHTML,/recommendation-card|agent-composer/);assert.equal(calls.some(r=>r.path==='/events'),false);
+ const {dom,calls}=await fixture();assert.doesNotMatch(dom.app.innerHTML,/手续费 -1.25/);await dom.click({action:'event-task-detail',taskId:'t_private_detail'});assert.match(dom.app.innerHTML,/已完成 1 次执行/);assert.match(dom.app.innerHTML,/手续费 -1.25 USDT/);assert.match(dom.app.innerHTML,/策略规则仍待补充/);assert.doesNotMatch(dom.app.innerHTML,/recommendation-card|agent-composer/);assert.equal(calls.some(r=>r.path==='/events'),false);
 });
 test('foreign, stale, unrecorded and cancelled plain results never qualify, including open tasks without execution proof',async()=>{
  for(const [message,task] of [[{goalId:'g_foreign'},{}],[{taskId:'t_foreign'},{}],[{notificationEventId:'foreign_event'},{}],
@@ -26,4 +26,17 @@ test('foreign, stale, unrecorded and cancelled plain results never qualify, incl
 test('evidenced result text is escaped rather than interpreted as markup',async()=>{
  const {dom}=await fixture({text:'<img src=x onerror=alert(1)>\n策略规则仍待补充'});await dom.click({action:'event-task-detail',taskId:'t_private_detail'});
  assert.match(dom.app.innerHTML,/&lt;img src=x onerror=alert\(1\)&gt;/);assert.doesNotMatch(dom.app.innerHTML,/<img src=x/);assert.match(dom.app.innerHTML,/<br>/);
+});
+
+test('private task history interleaves results and in-progress occurrences, with terminal failures remaining visible',async()=>{
+ const {dom}=await fixture({}, {execution:{version:1,count:1,
+   records:[{id:'exec_done',kind:'research',outcome:'researched',executedAt:'2026-11-18T08:04:03Z',summary:'已保存历史分析'}],
+   inProgress:[{id:'exec_retry',state:'retrying',at:'2026-11-18T08:08:00Z'},{id:'exec_wait',state:'waiting_data',at:'2026-11-18T08:01:00Z'}],
+   failures:[{reason:'可核实的旧失败',at:'2026-11-18T07:00:00Z'}]}});
+ await dom.click({action:'event-task-detail',taskId:'t_private_detail'});
+ const html=dom.app.innerHTML;
+ assert.match(html,/已完成 1 次执行/);
+ assert.match(html,/<strong>正在重试<\/strong>[\s\S]*<strong>已保存历史分析<\/strong>[\s\S]*<strong>等待数据<\/strong>[\s\S]*<strong>执行失败<\/strong>/);
+ assert.match(html,/可核实的旧失败/);
+ assert.doesNotMatch(html,/暂无可核实的执行记录/);
 });

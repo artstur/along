@@ -46,13 +46,13 @@ test('the three home modules keep sources last and put plans only inside the bou
   assert.match(html,/data-action="event-task-pending" aria-current="page">待完成<\/button>/);
   assert.match(html,/data-action="event-task-history" >已完成<\/button>/);
   assert.match(html,/data-action="event-automatic-tasks" >跟进中<\/button>/);
-  assert.doesNotMatch(html,/recommendation-card|依据来源|已记录 2 次执行/);
+  assert.doesNotMatch(html,/recommendation-card|依据来源|已完成 2 次执行/);
   assert.doesNotMatch(html,/执行时间 · /);
   assert.doesNotMatch(html,/task-schedule-tag/);
   assert.match(html,/class="task-detail-link" data-action="event-task-detail" data-task-id="research_task"/);
   await dom.click({action:'event-task-detail',taskId:'research_task'});
   assert.match(dom.app.innerHTML,/class="content event-task-detail"/);
-  assert.match(dom.app.innerHTML,/已记录 2 次执行/);assert.match(dom.app.innerHTML,/已整理路线方案/);
+  assert.match(dom.app.innerHTML,/已完成 2 次执行/);assert.match(dom.app.innerHTML,/已整理路线方案/);
   assert.match(dom.app.innerHTML,/周末徒步方案/);assert.match(dom.app.innerHTML,/依据来源/);
   assert.match(dom.app.innerHTML,/Agent 安排[^<]*每周五/);
   assert.doesNotMatch(dom.app.innerHTML,/task-schedule-tag/);
@@ -145,7 +145,7 @@ test('untimed life tasks are not scheduled tasks and no execution evidence is no
   const dated=dom.app.innerHTML.split('id="event-task-dated_task"')[1].split('</article>')[0];
   assert.doesNotMatch(dated,/定时任务/);
   await dom.click({action:'event-task-detail',taskId:'outing_task'});
-  assert.match(dom.app.innerHTML,/已记录 0 次执行/);assert.match(dom.app.innerHTML,/暂无可核实的执行记录/);
+  assert.match(dom.app.innerHTML,/<h2>执行记录<\/h2>/);assert.match(dom.app.innerHTML,/暂无可核实的执行记录/);
   assert.doesNotMatch(dom.app.innerHTML,/已完成徒步|周末徒步方案/);
 });
 test('recommendation notifications open the exact task detail and retain its source and feedback',async()=>{
@@ -153,7 +153,7 @@ test('recommendation notifications open the exact task detail and retain its sou
   window.AlongAgentBridge.notification=async(name,value)=>{if(name==='eventTaskOpened')opened.push(value);return {};};
   document.getElementById=id=>dom.app.innerHTML.includes('id="'+id+'"')?{focus(){},scrollIntoView(){}}:null;
   await dom.fireWindow('along-notification-open',{detail:{userId:'detail_user',goalId:goal.id,taskId:'research_task',eventId:'bound',kind:'recommendation_ready'}});
-  assert.match(dom.app.innerHTML,/已记录 2 次执行/);assert.match(dom.app.innerHTML,/周末徒步方案/);
+  assert.match(dom.app.innerHTML,/已完成 2 次执行/);assert.match(dom.app.innerHTML,/周末徒步方案/);
   assert.match(dom.app.innerHTML,/event-task-back/);assert.doesNotMatch(dom.app.innerHTML,/agent-composer/);
   assert.equal(opened[0].taskId,'research_task');
   await dom.click({action:'event-recommendation-feedback',eventId:'bound'});
@@ -186,7 +186,7 @@ test('unfinished Agent one-offs show activation in pending, completed calculatio
  await dom.click({action:'event-task-history'});
  assert.match(dom.app.innerHTML,/<p>计算结果：1990 CNY<\/p>/);
  await dom.click({action:'event-task-detail',taskId:'calc_task'});
- assert.match(dom.app.innerHTML,/已记录 1 次执行/);assert.match(dom.app.innerHTML,/计算结果：1990 CNY/);assert.doesNotMatch(dom.app.innerHTML,/周末徒步方案|连接数据源|agent-composer/);
+ assert.match(dom.app.innerHTML,/已完成 1 次执行/);assert.match(dom.app.innerHTML,/计算结果：1990 CNY/);assert.doesNotMatch(dom.app.innerHTML,/周末徒步方案|连接数据源|agent-composer/);
  await dom.click({action:'event-task-back'});
  assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已完成<\/button>/);
  assert.doesNotMatch(dom.app.innerHTML,/event-task-history-back/);
