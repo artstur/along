@@ -26,6 +26,21 @@ git config --local along.iosBundleId com.artstur.along
 
 连接 iPhone 后，从要安装的检出目录运行 `./tools/install-ios.sh`。脚本生成内置网页资源，签名构建 Release 版，安装到指定真机，再回读并核对 Build 号。相同 Bundle ID 和签名身份的后续安装会覆盖对应 App。不同 Bundle ID 作为独立 App 安装，其本机数据和授权各自独立。Xcode 产物保存在该检出目录的 `ios/build/install/`。启用 APNs 时，Host topic 也使用 `com.artstur.along`。
 
+#### 安装通道
+
+脚本有两条安装通道，先用 Apple 官方通道，失败再回退：
+
+1. `xcrun devicectl`：走 CoreDevice。
+2. `pymobiledevice3`：直接走 usbmux 的 USB 通道，需要本机有 `uvx`（`brew install uv`）。
+
+有些机器上 CoreDevice 会把已经插上数据线的 iPhone 判成 `unavailable`（`xcrun devicectl list devices` 显示 unavailable、安装报 CoreDevice error 4016 / deviceIsUnavailable），此时第一条通道必然失败，但 usbmux 其实仍然可用，第二条通道能装上。所以看到 `unavailable` 不等于手机没插好，先看 `ioreg -p IOUSB -l | grep -i "USB Serial Number"` 确认线缆与设备枚举，再决定是重插数据线还是直接走回退通道。
+
+设备不可用时，构建会自动从 `platform=iOS,id=<device>` 退回 `generic/platform=iOS`；描述文件里的设备列表仍会校验目标机，不影响签名结果。
+
+#### 升级前先提高 Build 号
+
+重装前必须先提高 `ios/AlongHealth/Info.plist` 的 `CFBundleVersion`，否则装上去的是同号或更旧的包。脚本会回读设备上已安装的 Build 号，**发现设备上的版本更高时直接拒绝安装**，避免把新版本覆盖回旧版本。
+
 ### 页面滚动
 
 iPhone App 的顶部栏和页面外框固定在屏幕上。目标页与任务详情的长内容在工作区内滚动，聊天继续在消息区滚动，输入框跟随键盘。内置页面使用独立的工作区滚动容器，原生 WebView 关闭外层回弹。任务详情同步刷新时，从该滚动容器恢复同一份结果的阅读位置。普通网页沿用文档滚动。
