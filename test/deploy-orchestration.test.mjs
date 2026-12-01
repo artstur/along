@@ -38,6 +38,19 @@ const composeCli=probeCompose();
 
 // ---- compose 结构与路径基准（§3.1，验收 #5 静态部分） ------------------------------------------
 
+test('server Compose services use Shanghai local time',()=>{
+  const serviceSets={
+    'docker-compose.yml':['host','superagent'],
+    'docker-compose.cloud.yml':['anchor','host','superagent'],
+    'docker-compose.tier2.yml':['netns'],
+    'docker-compose.public-ip.yml':['edge','acme'],
+  };
+  for (const [file, names] of Object.entries(serviceSets)) {
+    const {services}=parseDocument(readFileSync(join(DEPLOY_DIR,file),'utf8')).toJS();
+    for (const name of names) assert.equal(services[name].environment.TZ,'Asia/Shanghai',`${file} ${name}`);
+  }
+});
+
 test('base Compose exposes only the Host and gives both services the same bridge secret',()=>{
   const {host,superagent}=composeDoc.services;
   assert.deepEqual(Object.keys(composeDoc.services).sort(),['host','superagent']);

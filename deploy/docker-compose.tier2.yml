@@ -31,6 +31,8 @@ services:
   netns:
     image: node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
     container_name: along-netns
+    environment:
+      TZ: Asia/Shanghai
     command: ["node","-e","setInterval(()=>{},1<<30)"]
     # 宿主机到 4176 的映射声明在这里：加入他人命名空间的容器**不能**自己发布端口
     # （docker 报 "conflicting options: port publishing and the container type network mode"），
