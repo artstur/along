@@ -30,6 +30,8 @@ services:
     # 只做两件事：持有命名空间；把 0.0.0.0:3083 转进 127.0.0.1:3082，
     # 让宿主的 nginx 面板够得到绑回环的 DSH 管理面（deploy/netns-proxy.mjs）。
     command: ["node", "/opt/netns-proxy.mjs", "3083", "3082"]
+    environment:
+      TZ: Asia/Shanghai
     volumes: ["./netns-proxy.mjs:/opt/netns-proxy.mjs:ro"]
     ports:
       - "127.0.0.1:4176:4176"    # Host 的 HTTPS 入口（Host 在本命名空间内监听）
@@ -63,8 +65,6 @@ services:
         condition: service_started
     environment:
       DSH_HOME: /var/lib/dsh
-      # 容器默认 UTC；记忆维护批次按本地小时调度（默认 03:00），不设 TZ 会落到
-      # 03:00 UTC = 北京 11:00，与 Mac 上「夜里跑」的语义不一致。
       TZ: Asia/Shanghai
       # 启动脚本（deploy/superagent-start.sh）的四个入口参数：profile 名、业务库目录、
       # 编排库目录，以及**仓库里的规范 patch**（Hy-Memory 接线与模型路由都在那份里）。
@@ -117,6 +117,7 @@ services:
       superagent:
         condition: service_started
     environment:
+      TZ: Asia/Shanghai
       ALONG_AGENT_STATE_DIR: /data
       ALONG_AGENT_HOST: "0.0.0.0"          # 共享命名空间里要对外监听，宿主靠 4176 发布进来
       ALONG_AGENT_PORT: "4176"

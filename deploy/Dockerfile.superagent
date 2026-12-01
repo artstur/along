@@ -94,6 +94,10 @@ RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list /etc/ap
  && python3.12 -c "import sqlite3, xml.parsers.expat; print('python3.12 与扩展模块自检通过')" \
  && git --version
 
+# Hy-Memory 等子进程使用环境变量白名单，从镜像读取本地时区。
+RUN test -r /usr/share/zoneinfo/Asia/Shanghai \
+ && ln -snf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
+
 # DSH 会往 HOME 写配置与凭据（V-1 实测把 HOME 指向独立目录）。根文件系统只读，
 # 所以 HOME 落在 DSH home 卷上（可写、持久）。
 ENV HOME=/var/lib/dsh/home \
