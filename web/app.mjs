@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=150';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=150';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=150';
-import {recommendationCard} from './recommendations.mjs?v=150';
-import {dataSourceProvider} from './data-sources.mjs?v=150';
-import {taskResultBodyRelevant} from './task-results.mjs?v=150';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=150';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=150';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=150';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=151';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=151';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=151';
+import {recommendationCard} from './recommendations.mjs?v=151';
+import {dataSourceProvider} from './data-sources.mjs?v=151';
+import {taskResultBodyRelevant} from './task-results.mjs?v=151';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=151';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=151';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=151';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -834,9 +834,12 @@ function eventTaskTime(task) {
 }
 function suggestionChoices(occurrenceId) {
   const view=eventWorkspace.view();
-  return (view.goals[view.activeGoalId]?.suggestions??[]).filter(s=>s.occurrenceId===occurrenceId&&Date.parse(s.expiresAt)>eventWorkspace.taskNow()).map(s=>{
+  const goal=view.goals[view.activeGoalId];
+  return (goal?.suggestions??[]).filter(s=>s.occurrenceId===occurrenceId&&Date.parse(s.expiresAt)>eventWorkspace.taskNow()).map(s=>{
     const pending=eventWorkspace.pendingSuggestion(s);
-    const control=(choice,label,option)=>`<button class="task-detail-link" data-action="event-suggestion" data-id="${esc(s.id)}" data-version="${s.version}" data-choice="${choice}" ${option?`data-option="${esc(option)}"`:''} ${pending?'disabled':''}>${label}</button>`;
+    // 准备时间前这条建议只读：一次性待办的卡片已经提前展示，操作不能跟着提前开放（ATS-156）。
+    const open=suggestionActionOpen(goal,s,eventWorkspace.taskNow());
+    const control=(choice,label,option)=>open?`<button class="task-detail-link" data-action="event-suggestion" data-id="${esc(s.id)}" data-version="${s.version}" data-choice="${choice}" ${option?`data-option="${esc(option)}"`:''} ${pending?'disabled':''}>${label}</button>`:'';
     return `<section class="event-suggestion">${s.title?`<strong>${esc(s.title)}</strong><p>${esc(s.detail)}</p><p>${esc(eventTaskStamp(s.scheduledAt,s.timezone))}</p>`:''}${s.options.map(o=>`<p>${esc(o.title)}${o.reason?' · '+esc(o.reason):''}${o.conditions?.length?' · '+esc(o.conditions.join('，')):''} ${control('accepted','接受',o.id)}</p>`).join('')}${pending?'提交中':control('ignored','忽略')}</section>`;
   }).join('');
 }
@@ -1094,8 +1097,12 @@ function eventWorkspacePage() {
     const o=task.occurrence;
     if (!o) return !acceptedCompletions.has(task.id);
     const data=o.steps??o.sleep??o.health;
-    return (data?Date.parse(data.endAt)>now:o.result==='pending')&&
-      !(Date.parse(o.rolloverAt)<=now)&&Date.parse(o.arrangement.prepare_at)<=now;
+    // 本次安排是否仍然待处理：数据判定的任务看统计窗口，人工安排看本次结果。
+    if (!(data?Date.parse(data.endAt)>now:o.result==='pending')) return false;
+    if (Date.parse(o.rolloverAt)<=now) return false;
+    // 一次性人工待办同步到客户端就出现在「待完成」，准备时间只约束操作窗口（ATS-156）。
+    if (immediateTodoVisible(task)) return true;
+    return Date.parse(o.arrangement.prepare_at)<=now;
   });
   const automatic=eventWorkspace.automaticTasks();
   const goalProgress=visibleGoalProgress(goal,eventWorkspace.taskNow());
