@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=150';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=150';
-import {validateGoalReply} from './goal-agent-core.mjs?v=150';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=150';
-import {safeRecommendation} from './recommendations.mjs?v=150';
-import {safeDataSources} from './data-sources.mjs?v=150';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=150';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=150';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=151';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=151';
+import {validateGoalReply} from './goal-agent-core.mjs?v=151';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=151';
+import {safeRecommendation} from './recommendations.mjs?v=151';
+import {safeDataSources} from './data-sources.mjs?v=151';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=151';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=151';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -287,6 +287,16 @@ export function occurrenceActions(o,now=Date.now()) {
   if (o.result!=='pending'||Date.parse(o.rolloverAt)<=now||Date.parse(a.prepare_at)>now||Date.parse(a.confirm_until)<=now) return [];
   if (Date.parse(a.action_at)<=now&&!(Date.parse(a.action_until)<=now)) return ['completed','ignored'];
   return ['ignored'];
+}
+// 一次性人工待办：进入当前目标的有效快照后立即在「待完成」可见（ATS-156）。
+// 准备时间只约束完成／忽略等操作窗口，不再约束卡片是否出现，否则提醒到点时用户找不到任务。
+// 周期安排（每周活动、每日／每周提醒）和由数据判定的健康任务沿用原有准备时间规则；
+// Agent 自己执行的任务由 Agent 分支和「跟进中」处理，不走这条路径。
+export function immediateTodoVisible(task) {
+  if (task.trigger?.actor==='agent') return false;
+  const o=task.occurrence;
+  if (!o||o.weekly||o.steps||o.sleep||o.health) return false;
+  return !recurringPlan(task);
 }
 export function historicalTask(task,now=Date.now()) {
   const data=task.occurrence?.steps??task.occurrence?.sleep??task.occurrence?.health;
