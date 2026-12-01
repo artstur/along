@@ -1,0 +1,202 @@
+// 一次性人工待办的首页可见性（ATS-156）。
+// Agent 把提醒存在次日 14:00、把准备时间存在次日 18:00，首页曾按准备时间过滤，
+// 用户在提醒到点时找不到任务。这组用例固定「同步到客户端就出现，准备时间只约束操作窗口」，
+// 同时钉住周期安排和由数据判定的任务仍按原准备时间展示，
+// 以及提前展示的卡片上绑定的建议保持只读。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {installDomStub} from './dom-stub.mjs';
+
+const config={baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
+const USER='u_app_b';
+const GOAL='g_todo_immediate';
+const ZONE='Asia/Shanghai';
+const settle=()=>new Promise(resolve=>setTimeout(resolve,30));
+
+// 事发形态：提醒在北京时间 14:00，准备时间在同一天的 18:00。
+// 原故障里的 14:00 来自任务外层的 scheduled_at，这次安排的 remind_at 是空的；
+// 原生提醒排程按外层 scheduled_at 下发（见 event-workspace.mjs 的提醒清单）。
+// 时间按真实时钟推算，提醒至少还有 3 小时才到，任何时候跑都成立。
+const HOUR=3600_000,DAY=24*HOUR;
+const beijingMidnight=Math.floor((Date.now()+8*HOUR)/DAY)*DAY;
+let remind=beijingMidnight+14*HOUR-8*HOUR;
+if (remind<Date.now()+3*HOUR) remind+=DAY;
+const prepare=remind+4*HOUR;
+const REMIND=new Date(remind).toISOString();
+const PREPARE=new Date(prepare).toISOString();
+const NOW=new Date().toISOString();
+const AFTER_PREPARE=new Date(prepare+30*60_000).toISOString();
+
+// 卡片上的时间走 Intl 的 zh-CN 格式，这里用同一套参数算出预期文案。
+function stamp(value) {
+  const date=new Date(value);
+  const year=new Intl.DateTimeFormat('en-US',{year:'numeric',timeZone:ZONE}).format(date);
+  const sameYear=year===new Intl.DateTimeFormat('en-US',{year:'numeric',timeZone:ZONE}).format(new Date());
+  return new Intl.DateTimeFormat('zh-CN',{...(sameYear?{}:{year:'numeric'}),month:'long',day:'numeric',
+    hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:ZONE}).format(date);
+}
+
+const arrangement=(over={})=>({title:'准备周一的体检材料',detail:'带上上次的体检单',
+  prepare_at:PREPARE,action_at:PREPARE,scheduled_at:PREPARE,
+  action_until:new Date(prepare+HOUR).toISOString(),confirm_until:new Date(prepare+2*HOUR).toISOString(),...over});
+
+// 一次性人工待办：提醒在 14:00，准备时间在 18:00。
+const oneOffTodo=()=>({id:'t_todo_once',goalId:GOAL,status:'open',content:'准备周一的体检材料',currentRevision:1,scheduledAt:REMIND,
+  trigger:{version:1,actor:'user',capability:'reminder',kind:'time',state:'scheduled',label:'按计划时间执行',conditions:[],notifyBefore:true},
+  reminderPlan:{state:'scheduled',source:'user',explanation:'按你要求的时间提醒',repeat:'once',timezone:ZONE},
+  occurrence:{id:'occ_once',taskId:'t_todo_once',revision:1,timezone:ZONE,result:'pending',arrangement:arrangement()}});
+
+// 人工周期安排：准备时间未到仍然不展示，这一期沿用原有规则。
+const recurringTodo=()=>({id:'t_daily',goalId:GOAL,status:'open',content:'晨间拉伸',currentRevision:1,scheduledAt:REMIND,
+  trigger:{version:1,actor:'user',capability:'reminder',kind:'time',state:'scheduled',label:'按计划时间执行',conditions:[],notifyBefore:true},
+  reminderPlan:{state:'scheduled',source:'user',explanation:'每天提醒我拉伸',repeat:'daily',timezone:ZONE},
+  occurrence:{id:'occ_daily',taskId:'t_daily',revision:1,timezone:ZONE,result:'pending',weekly:true,reminderRepeat:'daily',
+    rolloverAt:new Date(prepare+DAY).toISOString(),
+    arrangement:arrangement({title:'晨间拉伸',detail:'晨间拉伸十分钟',remind_at:REMIND})}});
+
+// 由数据判定的任务：统计窗口里的卡仍从准备时间起展示。
+const stepsTodo=()=>({id:'t_steps',goalId:GOAL,status:'open',content:'走满 8000 步',currentRevision:1,
+  trigger:{version:1,actor:'user',capability:'reminder',kind:'time',state:'scheduled',label:'按计划时间执行',conditions:[],notifyBefore:true},
+  occurrence:{id:'occ_steps',taskId:'t_steps',revision:1,timezone:ZONE,result:'pending',
+    steps:{target:8000,value:1200,endAt:new Date(prepare+5*HOUR).toISOString()},
+    arrangement:arrangement({title:'走满 8000 步',detail:'按当天累计步数核对'})}});
+
+// Agent 自己执行的单次任务：活跃时仍在「待完成」，不受这条规则影响。
+const agentTodo=()=>({id:'t_agent',goalId:GOAL,status:'open',content:'整理本周选课方案',currentRevision:1,scheduledAt:REMIND,
+  trigger:{version:1,actor:'agent',capability:'research',kind:'time',state:'scheduled',label:'按计划时间执行',conditions:[],notifyBefore:true},
+  reminderPlan:{state:'scheduled',source:'agent',explanation:'按计划时间整理',repeat:'once',timezone:ZONE}});
+
+// 这次安排上仍有效的路线建议：卡片提前展示时，它必须保持只读。
+const routeSuggestion=()=>({id:'s_route',version:1,sourceTaskId:'t_todo_once',occurrenceId:'occ_once',
+  expiresAt:new Date(prepare+2*HOUR).toISOString(),
+  title:'路线建议',detail:'湖边 B 线风景更好',scheduledAt:new Date(prepare+HOUR).toISOString(),timezone:ZONE,
+  options:[{id:'opt_b',title:'湖边 B 线',reason:'风景更好'}]});
+
+const snapshot=(tasks,suggestions)=>({occurrenceContract:1,goal:{id:GOAL,domain:'custom',status:'active',currentRevision:1},
+  revision:{goalId:GOAL,revision:1,status:'active',title:'安排好日常'},tasks,...(suggestions?{suggestions}:{})});
+
+async function pageFixture({now=NOW,tasks=[oneOffTodo()],suggestions,storage}={}) {
+  const dom=installDomStub({storage:storage??{'along.agent.v1':JSON.stringify(config)}});
+  document.visibilityState='visible';
+  const notifications=[];
+  const events=[];
+  const syncItems=[{seq:1,userId:USER,goalId:GOAL,kind:'goal_updated',payload:{snapshot:snapshot(tasks,suggestions)}}];
+  window.AlongAgentBridge={
+    request:async input=>{
+      if(input.path==='/connection/status')return {along:true,ready:true,runtime:'dsh-superagent',eventProtocol:1,userId:USER};
+      if(input.path==='/events'){events.push(input.body);return {status:'accepted',event_id:input.body.event_id};}
+      if(input.path==='/sync')return {items:syncItems.filter(item=>item.seq>(input.body.after_seq??0)),clock:{serverTime:now,nextBoundary:null},
+        notificationPlan:{complete:true,userId:USER,tasks}};
+      if(input.path==='/sync/ack')return {acked:input.body.seqs.length};
+      throw Error(`Unexpected endpoint: ${input.path}`);
+    },
+    notification:(_kind,value)=>{notifications.push(value);},
+  };
+  await import('../web/app.mjs?immediate-todo='+pageFixture.instance++);await settle();
+  return {dom,notifications,events};
+}
+pageFixture.instance=0;
+
+const card=(html,id)=>html.split(`id="event-task-${id}"`)[1]?.split('</article>')[0]??'';
+const suggestionEvents=events=>events.filter(event=>String(event.kind).startsWith('suggestion.'));
+
+test('a one-off manual todo appears as soon as it syncs, before its prepare time',async()=>{
+  const {dom,notifications}=await pageFixture();
+  const html=dom.app.innerHTML;
+  // 卡片已经出现在「待完成」里，不再等准备时间。
+  assert.match(html,/id="event-task-occ_once"/);
+  assert.match(html,/准备周一的体检材料/);
+  // 准备时间仍是 18:00，展示的时间没有提前；提醒时间没有被搬到卡片上。
+  assert.match(card(html,'occ_once'),new RegExp(stamp(PREPARE).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
+  assert.doesNotMatch(card(html,'occ_once'),new RegExp(stamp(REMIND).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
+  // 准备时间前不开放完成／忽略，卡片仍可打开详情。
+  assert.doesNotMatch(card(html,'occ_once'),/event-occurrence-action/);
+  assert.match(card(html,'occ_once'),/event-task-detail/);
+  // 提醒时间保持原值：14:00 的排程原样下发给原生侧。
+  const reminder=notifications.flatMap(value=>value.reminders??[]).find(item=>item.taskId==='t_todo_once');
+  assert.ok(reminder,'这一次安排仍然排了提醒');
+  assert.equal(reminder.scheduledAt,REMIND);
+  assert.equal(reminder.occurrenceId,'occ_once');
+});
+
+test('a recurring task stays hidden until its prepare time arrives',async()=>{
+  const {dom}=await pageFixture({tasks:[recurringTodo()]});
+  const html=dom.app.innerHTML;
+  assert.doesNotMatch(html,/id="event-task-occ_daily"/);
+  assert.doesNotMatch(html,/晨间拉伸/);
+});
+
+test('a data-evaluated task stays hidden until its prepare time arrives',async()=>{
+  const {dom}=await pageFixture({tasks:[stepsTodo()]});
+  const html=dom.app.innerHTML;
+  assert.doesNotMatch(html,/id="event-task-occ_steps"/);
+  assert.doesNotMatch(html,/走满 8000 步/);
+});
+
+test('the recurring and data-evaluated tasks show up once their prepare time arrives',async()=>{
+  const {dom}=await pageFixture({tasks:[recurringTodo(),stepsTodo(),oneOffTodo()],now:AFTER_PREPARE});
+  const html=dom.app.innerHTML;
+  assert.match(html,/id="event-task-occ_once"/);
+  assert.match(html,/id="event-task-occ_daily"/);
+  assert.match(html,/id="event-task-occ_steps"/);
+});
+
+test('the completion actions open at the prepare time, not before',async()=>{
+  const before=await pageFixture({tasks:[oneOffTodo()],now:NOW});
+  assert.doesNotMatch(card(before.dom.app.innerHTML,'occ_once'),/data-choice="completed"/);
+  assert.doesNotMatch(card(before.dom.app.innerHTML,'occ_once'),/data-choice="ignored"/);
+  const after=await pageFixture({tasks:[oneOffTodo()],now:AFTER_PREPARE});
+  const html=after.dom.app.innerHTML;
+  assert.match(card(html,'occ_once'),/data-choice="completed"/);
+  assert.match(card(html,'occ_once'),/data-choice="ignored"/);
+});
+
+test('an active one-off agent task still shows in the pending list',async()=>{
+  const {dom}=await pageFixture({tasks:[agentTodo()]});
+  assert.match(dom.app.innerHTML,/id="event-task-t_agent"/);
+});
+
+test('a repeated sync keeps exactly one card for the same occurrence',async()=>{
+  const {dom}=await pageFixture({tasks:[oneOffTodo()]});
+  await dom.tick(3000);await settle();
+  const html=dom.app.innerHTML;
+  assert.equal(html.split('id="event-task-occ_once"').length-1,1);
+});
+
+test('a route suggestion on an early-shown card stays read-only until the prepare time',async()=>{
+  const {dom,events}=await pageFixture({suggestions:[routeSuggestion()]});
+  const html=dom.app.innerHTML;
+  // 建议本身仍然可见（只读入口），但没有接受／忽略的操作。
+  assert.match(html,/路线建议/);
+  assert.match(html,/湖边 B 线/);
+  assert.doesNotMatch(html,/data-action="event-suggestion"/);
+  // 直接提交也会被客户端挡下：准备时间前不产生 suggestion.accepted。
+  await dom.click({action:'event-suggestion',id:'s_route',version:'1',choice:'accepted',option:'opt_b'});
+  await settle();
+  assert.deepEqual(suggestionEvents(events),[],'准备时间前不能提交这次建议');
+  assert.match(document.querySelector('#toast').textContent,/准备时间未到/);
+});
+
+test('the same suggestion cannot be submitted from the task detail opened from that card',async()=>{
+  const {dom,events}=await pageFixture({suggestions:[routeSuggestion()]});
+  await dom.click({action:'event-task-detail',taskId:'t_todo_once',occurrenceId:'occ_once'});
+  await settle();
+  const html=dom.app.innerHTML;
+  assert.match(html,/路线建议/);
+  assert.doesNotMatch(html,/data-action="event-suggestion"/);
+  await dom.click({action:'event-suggestion',id:'s_route',version:'1',choice:'accepted',option:'opt_b'});
+  await settle();
+  assert.deepEqual(suggestionEvents(events),[],'详情页同样不能提前提交这次建议');
+});
+
+test('the suggestion becomes actionable at the prepare time',async()=>{
+  const {dom,events}=await pageFixture({suggestions:[routeSuggestion()],now:AFTER_PREPARE});
+  const html=dom.app.innerHTML;
+  assert.match(html,/data-action="event-suggestion"/);
+  await dom.click({action:'event-suggestion',id:'s_route',version:'1',choice:'accepted',option:'opt_b'});
+  await settle();
+  const submitted=suggestionEvents(events);
+  assert.equal(submitted.length,1,'准备时间后这条建议仍可接受');
+  assert.equal(submitted[0].kind,'suggestion.accepted');
+  assert.equal(submitted[0].payload.suggestion_id,'s_route');
+});
