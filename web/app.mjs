@@ -1,6 +1,6 @@
 import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=151';
 import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=151';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, immediateTodoVisible, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=151';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, activeAgentTask, followingAgentTask, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=151';
 import {recommendationCard} from './recommendations.mjs?v=151';
 import {dataSourceProvider} from './data-sources.mjs?v=151';
 import {taskResultBodyRelevant} from './task-results.mjs?v=151';
@@ -834,9 +834,12 @@ function eventTaskTime(task) {
 }
 function suggestionChoices(occurrenceId) {
   const view=eventWorkspace.view();
-  return (view.goals[view.activeGoalId]?.suggestions??[]).filter(s=>s.occurrenceId===occurrenceId&&Date.parse(s.expiresAt)>eventWorkspace.taskNow()).map(s=>{
+  const goal=view.goals[view.activeGoalId];
+  return (goal?.suggestions??[]).filter(s=>s.occurrenceId===occurrenceId&&Date.parse(s.expiresAt)>eventWorkspace.taskNow()).map(s=>{
     const pending=eventWorkspace.pendingSuggestion(s);
-    const control=(choice,label,option)=>`<button class="task-detail-link" data-action="event-suggestion" data-id="${esc(s.id)}" data-version="${s.version}" data-choice="${choice}" ${option?`data-option="${esc(option)}"`:''} ${pending?'disabled':''}>${label}</button>`;
+    // 准备时间前这条建议只读：一次性待办的卡片已经提前展示，操作不能跟着提前开放（ATS-156）。
+    const open=suggestionActionOpen(goal,s,eventWorkspace.taskNow());
+    const control=(choice,label,option)=>open?`<button class="task-detail-link" data-action="event-suggestion" data-id="${esc(s.id)}" data-version="${s.version}" data-choice="${choice}" ${option?`data-option="${esc(option)}"`:''} ${pending?'disabled':''}>${label}</button>`:'';
     return `<section class="event-suggestion">${s.title?`<strong>${esc(s.title)}</strong><p>${esc(s.detail)}</p><p>${esc(eventTaskStamp(s.scheduledAt,s.timezone))}</p>`:''}${s.options.map(o=>`<p>${esc(o.title)}${o.reason?' · '+esc(o.reason):''}${o.conditions?.length?' · '+esc(o.conditions.join('，')):''} ${control('accepted','接受',o.id)}</p>`).join('')}${pending?'提交中':control('ignored','忽略')}</section>`;
   }).join('');
 }
