@@ -27,6 +27,7 @@ services:
     # 基础编排由 Host 持有命名空间，host 与 Along Agent 同时重建。
     ports: ["443:4176"]
     environment:
+      TZ: Asia/Shanghai
       ALONG_AGENT_STATE_DIR: /data
       ALONG_AGENT_HOST: "0.0.0.0"                 # 必配：容器内没有 en0，缺省回退 127.0.0.1，443 映射打不通（host/agent-host.mjs:68）
       ALONG_AGENT_PORT: "4176"
@@ -75,6 +76,7 @@ services:
     depends_on: [host]
     secrets: [bridge-token, model-credentials]
     environment:
+      TZ: Asia/Shanghai
       DSH_HOME: /var/lib/dsh
       ALONG_SUPERAGENT_PROFILE: along
       ALONG_SUPERAGENT_STATE_DIR: /var/lib/along-superagent

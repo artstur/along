@@ -85,6 +85,14 @@ Host 通过私有回环探测 `/along-source/api/goals/along-status-probe`，带
 
 基础 Compose 的默认 Agent pin 早于地理位置和个人记忆文档接口。用基础编排验收这些功能时，显式指定包含两条接口及位置初始化修复的 Agent 提交。源码核对使用的 Agent main 基线为 `4702238e71afe5edd9d96b03682d396bec6915a5`。独立 Linux 栈随部署器记录实际使用的两个提交，可用 `status` 核对。
 
+### 服务端运行时区
+
+Along 服务端的运行时区统一为 `Asia/Shanghai`（UTC+8）。宿主机的 nginx 和 systemd 使用宿主机时区，可用 `timedatectl show -p Timezone --value` 核对。独立 Linux、基础、Tier 2 和公网 IP 的 Compose 服务通过 `TZ` 取上海本地时间。Super Agent 镜像同时设置 `/etc/localtime`，让 Hy-Memory 等使用精简环境变量的子进程也读取上海时区。
+
+发布时按现有流程重新构建 Super Agent 镜像并重建容器，核对容器内 `date +%z` 和 Node 默认时区。Hy-Memory 启动后可用 `env -u TZ date +%z` 核对它使用的镜像默认值。以 `2026-11-30T15:59:59Z` 和 `2026-11-30T16:00:00Z` 校对上海日期在午夜切换，巡检报告按上海时间显示。
+
+任务按已登记的时区排程，周期和到期时间继续按原规则计算。持久化的 ISO/epoch、Docker 日志驱动的 UTC 时间戳和部署器的 UTC 锚点保留绝对时间语义。宿主 nginx 访问日志的偏移为 `+0800`，巡检合并各源时按带偏移的瞬间过滤。
+
 ### 云端记忆维护
 
 独立 Linux 栈使用 `alongMaintenanceTime: hourly`，每到上海时间整点检查记忆维护。手工用相邻 checkout 启动时，先核对 Agent 支持 `hourly` 取值。核验时核对已配对账号的下次到期时刻及一轮有新输入的处理结果。历史补录按 `alongMemory.backfillUsers` 配置，仅列出的账号参与，仓库默认配置为空。具体调度与补录行为见 [Along Agent 运维文档](https://github.com/artstur/along-superagent/blob/main/docs/along/008-scheduled-maintenance.md)。
@@ -251,7 +259,7 @@ ExecStart=/usr/bin/python3 /opt/along/along/deploy/public-ip-certificate.py rene
 Description=Check Along public IPv4 certificate every six hours
 
 [Timer]
-OnCalendar=*-*-* 00,06,12,18:20:00
+OnCalendar=*-*-* 00,06,12,18:20:00 Asia/Shanghai
 RandomizedDelaySec=10m
 Persistent=true
 
@@ -430,6 +438,38 @@ sudo systemctl daemon-reload
 每一行都带阶段前缀（`LOCK` / `FETCH` / `SHA` / `CHANGE` / `RELEASE` / `PATH-CHECK` /
 `BUILD` / `VERIFY` / `SWITCH` / `HEALTH` / `RECORD` / `CLEANUP` / `ROLLBACK`），日志只记
 版本、阶段和结果，不记凭证与请求内容。
+
+#### 跨日志的 24 小时巡检
+
+固定一个带时区的截止时刻，减去正好 24 小时作为起点。只统计 **起点 ≤ 记录时刻 < 截止**。
+用 UTC 对齐不同来源，报告需要北京时间时再转换显示。比如截止 `2026-12-01T03:30:00Z`
+与 `2026-12-01T11:30:00+08:00` 对应同一窗口，起点都是 `2026-11-30T03:30:00Z`。
+
+在有日志读取权限的机器上，从检出的仓库根目录运行下列命令。nginx 输入应涵盖整个窗口，从当前和
+轮转日志各读取一次，压缩文件先解压到标准输出。
+
+```bash
+set -o pipefail
+cutoff=2026-12-01T03:30:00Z
+window=$(node deploy/audit-window.mjs "$cutoff") || exit 1
+read -r start end <<< "$window"
+
+docker logs --timestamps --since "$start" --until "$end" along-host 2>&1 \
+  | node deploy/audit-window.mjs "$cutoff" iso | wc -l
+
+journalctl --quiet --utc -u along-auto-deploy.service --since "$start" --until "$end" -o short-iso-precise \
+  | node deploy/audit-window.mjs "$cutoff" iso | wc -l
+
+cat /var/log/nginx/access.log-20261201 /var/log/nginx/access.log \
+  | node deploy/audit-window.mjs "$cutoff" nginx-access | wc -l
+```
+
+筛选结果给原行加 UTC 时间前缀，精确到毫秒。nginx access log 使用行内偏移（例如 `+0800`），
+文件名只用于找轮转文件。
+关联 nginx error log 时，先核实产生日志的宿主时区再转换无偏移的时间字段。
+SQLite 采用同一对窗口端点，比如条件 `julianday(at) >= julianday(?) AND julianday(at) < julianday(?)`。
+报告应注明旧容器或轮转日志的覆盖缺口。维护任务的每天本地钟点仍按业务部署的 `TZ` 解释。
+本地回归用 `node --test test/audit-window.test.mjs`，覆盖 UTC、Asia/Shanghai、两个时区的跨日以及窗口边界。
 
 ### 隔离复测
 
