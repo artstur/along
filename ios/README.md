@@ -28,7 +28,7 @@ git config --local along.iosBundleId com.artstur.along
 
 #### 安装通道
 
-脚本有两条安装通道，先用 Apple 官方通道，失败再回退：
+脚本先尝试 Apple 官方通道。查不到设备上的安装状态或安装命令失败时，再切到 usbmux。
 
 1. `xcrun devicectl`：走 CoreDevice。
 2. `pymobiledevice3`：直接走 usbmux 的 USB 通道，需要本机有 `uvx`（`brew install uv`）。
@@ -39,7 +39,9 @@ git config --local along.iosBundleId com.artstur.along
 
 #### 升级前先提高 Build 号
 
-重装前必须先提高 `ios/AlongHealth/Info.plist` 的 `CFBundleVersion`，否则装上去的是同号或更旧的包。脚本会回读设备上已安装的 Build 号，**发现设备上的版本更高时直接拒绝安装**，避免把新版本覆盖回旧版本。
+升级前提高 `ios/AlongHealth/Info.plist` 的 `CFBundleVersion`。每条通道在调用安装命令前都要确认指定 Bundle ID 未安装，或设备上的 Build 号小于等于构建产物。设备 Build 更高时立即退出。查询失败、响应格式异常或已安装 App 缺少有效 Build 号时，该通道不会安装。usbmux 通过包含系统 App 的应用列表确认首装，整个列表为空时视为无法确认。两条通道都无法确认时，脚本在写入设备前退出。安装完成后仍需回读并核对 Build 号。
+
+用 `node --test test/install-ios.test.mjs` 验证脚本入口。模拟设备应允许首装和同号重装，支持重新查询后切换通道，并在设备版本更高或两条通道都无法确认时退出。失败场景检查安装命令的调用记录。
 
 ### 页面滚动
 
