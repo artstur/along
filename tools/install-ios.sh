@@ -17,6 +17,7 @@ team=$(read_setting along.iosTeam)
 bundle_id=$(read_setting along.iosBundleId)
 build_dir="$PWD/ios/build/install"
 app="$build_dir/Build/Products/Release-iphoneos/AlongHealth.app"
+state_parser=tools/ios-install-state.mjs
 
 # 安装有两条通道：
 #   1) devicectl —— Apple 官方 CoreDevice 通道
@@ -27,11 +28,14 @@ install_with_devicectl() {
   xcrun devicectl device install app --timeout 90 --device "$device" "$app"
 }
 
-read_installed_build_devicectl() {
+read_installed_build_devicectl() (
+  json=$(mktemp "${TMPDIR:-/tmp}/along-install-ios.XXXXXX") || return 1
+  trap 'rm -f "$json"' EXIT
   xcrun devicectl device info apps --timeout 20 --device "$device" \
-    --bundle-id "$bundle_id" --json-output - |
-    node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).result.apps[0]?.bundleVersion ?? ""'
-}
+    --include-default-apps --include-app-clips --bundle-id "$bundle_id" \
+    --json-output "$json" >/dev/null || return 1
+  node "$state_parser" core "$bundle_id" < "$json"
+)
 
 install_with_pymobiledevice3() {
   uvx --quiet --from pymobiledevice3 pymobiledevice3 apps install \
@@ -39,30 +43,28 @@ install_with_pymobiledevice3() {
 }
 
 read_installed_build_pymobiledevice3() {
-  local out
-  out=$(uvx --quiet --from pymobiledevice3 pymobiledevice3 apps list \
-    --type User --udid "$device" 2>/dev/null) || return 1
-  printf '%s' "$out" | node -e '
-let raw = "";
-process.stdin.on("data", (chunk) => (raw += chunk)).on("end", () => {
-  const start = raw.indexOf("{");
-  if (start < 0) return;
-  try {
-    const apps = JSON.parse(raw.slice(start));
-    const wanted = process.argv[1].toLowerCase();
-    const hit = Object.entries(apps).find(([key]) => key.toLowerCase() === wanted);
-    if (hit) process.stdout.write(String(hit[1].CFBundleVersion ?? ""));
-  } catch {}
-});' "$bundle_id"
+  uvx --quiet --from pymobiledevice3 pymobiledevice3 apps list \
+    --type Any --show-placeholders --udid "$device" |
+    node "$state_parser" usbmux "$bundle_id"
 }
 
-read_installed_build() {
-  local build=""
-  build=$(read_installed_build_devicectl 2>/dev/null || true)
-  if [[ -z "$build" ]]; then
-    build=$(read_installed_build_pymobiledevice3 2>/dev/null || true)
+check_before_install() {
+  local channel=$1 installed comparison
+  if ! installed=$("read_installed_build_$channel" 2>/dev/null); then
+    printf '%s 无法确认设备上的 Along 安装状态。\n' "$channel" >&2
+    return 1
   fi
-  printf '%s' "$build"
+  if [[ "$installed" == absent ]]; then
+    return 0
+  fi
+  comparison=$(node "$state_parser" compare "$installed" "$app_build") || return 1
+  if [[ "$comparison" == newer ]]; then
+    printf '设备上已安装 Build %s，高于本次构建的 %s，拒绝降级安装。\n' \
+      "$installed" "$app_build" >&2
+    printf '请先提高 ios/AlongHealth/Info.plist 的 CFBundleVersion 再安装。\n' >&2
+    exit 1
+  fi
+  [[ "$comparison" == older || "$comparison" == same ]]
 }
 
 npm run build
@@ -82,36 +84,35 @@ else
     "DEVELOPMENT_TEAM=$team" "PRODUCT_BUNDLE_IDENTIFIER=$bundle_id" build
 fi
 
-app_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
-app_build=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")
-if [[ "$app_id" != "$bundle_id" || -z "$app_build" ]]; then
+if ! app_id=$(plutil -extract CFBundleIdentifier raw -expect string "$app/Info.plist") ||
+   ! app_build=$(plutil -extract CFBundleVersion raw -expect string "$app/Info.plist") ||
+   [[ "$app_id" != "$bundle_id" ]] ||
+   ! node "$state_parser" validate "$app_build"; then
   printf '构建产物的 Bundle ID 或 Build 号无效。\n' >&2
   exit 1
 fi
 
-# 降级保护：设备上已有更高 Build 时直接拒绝，避免把新版本装回旧版本。
-installed_build=$(read_installed_build)
-if [[ "$installed_build" =~ ^[0-9]+$ && "$app_build" =~ ^[0-9]+$ && "$installed_build" -gt "$app_build" ]]; then
-  printf '设备上已安装 Build %s，高于本次构建的 %s，拒绝降级安装。\n' \
-    "$installed_build" "$app_build" >&2
-  printf '请先提高 ios/AlongHealth/Info.plist 的 CFBundleVersion 再安装。\n' >&2
-  exit 1
-fi
-
-installed_build=""
-if install_with_devicectl; then
-  installed_build=$(read_installed_build_devicectl 2>/dev/null || true)
+if check_before_install devicectl && install_with_devicectl; then
+  channel=devicectl
 else
-  printf 'devicectl 安装失败，改用 pymobiledevice3 的 usbmux 通道重试。\n' >&2
-  if ! install_with_pymobiledevice3; then
-    printf '两条安装通道都失败。请确认：数据线已插好、手机已解锁并信任此电脑、开发者模式已开启。\n' >&2
+  printf '改用 pymobiledevice3 的 usbmux 通道重新查询。\n' >&2
+  if ! check_before_install pymobiledevice3; then
+    printf '无法确认设备上的 Build，已停止安装。请确认数据线、解锁、设备信任和开发者模式。\n' >&2
     exit 1
   fi
-  installed_build=$(read_installed_build_pymobiledevice3 2>/dev/null || true)
+  if ! install_with_pymobiledevice3; then
+    printf 'usbmux 安装失败。请确认数据线、解锁、设备信任和开发者模式。\n' >&2
+    exit 1
+  fi
+  channel=pymobiledevice3
 fi
 
-if [[ "$installed_build" != "$app_build" ]]; then
-  printf '设备回读的 Build 号为 %s，预期为 %s。\n' "${installed_build:-未找到}" "$app_build" >&2
+if ! installed_build=$("read_installed_build_$channel" 2>/dev/null) || [[ "$installed_build" == absent ]]; then
+  printf '设备回读未能确认 Build %s。\n' "$app_build" >&2
+  exit 1
+fi
+if ! comparison=$(node "$state_parser" compare "$installed_build" "$app_build") || [[ "$comparison" != same ]]; then
+  printf '设备回读的 Build 号为 %s，预期为 %s。\n' "$installed_build" "$app_build" >&2
   exit 1
 fi
 printf 'Along Build %s 安装成功，设备回读确认。\n' "$app_build"
