@@ -61,7 +61,7 @@ const stepsTodo=()=>({id:'t_steps',goalId:GOAL,status:'open',content:'走满 800
     steps:{target:8000,value:1200,endAt:new Date(prepare+5*HOUR).toISOString()},
     arrangement:arrangement({title:'走满 8000 步',detail:'按当天累计步数核对'})}});
 
-// Agent 自己执行的单次任务：活跃时仍在「待完成」，不受这条规则影响。
+// Agent 自己执行的单次任务进入「跟进中」。
 const agentTodo=()=>({id:'t_agent',goalId:GOAL,status:'open',content:'整理本周选课方案',currentRevision:1,scheduledAt:REMIND,
   trigger:{version:1,actor:'agent',capability:'research',kind:'time',state:'scheduled',label:'按计划时间执行',conditions:[],notifyBefore:true},
   reminderPlan:{state:'scheduled',source:'agent',explanation:'按计划时间整理',repeat:'once',timezone:ZONE}});
@@ -75,7 +75,7 @@ const routeSuggestion=()=>({id:'s_route',version:1,sourceTaskId:'t_todo_once',oc
 const snapshot=(tasks,suggestions)=>({occurrenceContract:1,goal:{id:GOAL,domain:'custom',status:'active',currentRevision:1},
   revision:{goalId:GOAL,revision:1,status:'active',title:'安排好日常'},tasks,...(suggestions?{suggestions}:{})});
 
-async function pageFixture({now=NOW,tasks=[oneOffTodo()],suggestions,storage}={}) {
+async function pageFixture({now=NOW,tasks=[oneOffTodo()],suggestions,storage,offline=false}={}) {
   const dom=installDomStub({storage:storage??{'along.agent.v1':JSON.stringify(config)}});
   document.visibilityState='visible';
   const notifications=[];
@@ -83,10 +83,11 @@ async function pageFixture({now=NOW,tasks=[oneOffTodo()],suggestions,storage}={}
   const syncItems=[{seq:1,userId:USER,goalId:GOAL,kind:'goal_updated',payload:{snapshot:snapshot(tasks,suggestions)}}];
   window.AlongAgentBridge={
     request:async input=>{
+      if(offline) throw Error('offline');
       if(input.path==='/connection/status')return {along:true,ready:true,runtime:'dsh-superagent',eventProtocol:1,userId:USER};
       if(input.path==='/events'){events.push(input.body);return {status:'accepted',event_id:input.body.event_id};}
       if(input.path==='/sync')return {items:syncItems.filter(item=>item.seq>(input.body.after_seq??0)),clock:{serverTime:now,nextBoundary:null},
-        notificationPlan:{complete:true,userId:USER,tasks}};
+        notificationPlan:{complete:true,userId:USER,tasks:tasks.filter(t=>t.status==='open')}};
       if(input.path==='/sync/ack')return {acked:input.body.seqs.length};
       throw Error(`Unexpected endpoint: ${input.path}`);
     },
@@ -151,8 +152,10 @@ test('the completion actions open at the prepare time, not before',async()=>{
   assert.match(card(html,'occ_once'),/data-choice="ignored"/);
 });
 
-test('an active one-off agent task still shows in the pending list',async()=>{
+test('an active one-off Agent task is visible in follow-up only',async()=>{
   const {dom}=await pageFixture({tasks:[agentTodo()]});
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-t_agent"/);
+  await dom.click({action:'event-automatic-tasks'});
   assert.match(dom.app.innerHTML,/id="event-task-t_agent"/);
 });
 
@@ -174,7 +177,7 @@ test('a route suggestion on an early-shown card stays read-only until the prepar
   await dom.click({action:'event-suggestion',id:'s_route',version:'1',choice:'accepted',option:'opt_b'});
   await settle();
   assert.deepEqual(suggestionEvents(events),[],'准备时间前不能提交这次建议');
-  assert.match(document.querySelector('#toast').textContent,/准备时间未到/);
+  assert.match(document.querySelector('#toast').textContent,/操作时间/);
 });
 
 test('the same suggestion cannot be submitted from the task detail opened from that card',async()=>{
@@ -199,4 +202,69 @@ test('the suggestion becomes actionable at the prepare time',async()=>{
   assert.equal(submitted.length,1,'准备时间后这条建议仍可接受');
   assert.equal(submitted[0].kind,'suggestion.accepted');
   assert.equal(submitted[0].payload.suggestion_id,'s_route');
+});
+
+test('deadline-only expiry moves an unconfirmed local projection to read-only history and retires its reminder',async()=>{
+  const task=oneOffTodo();
+  const a=task.occurrence.arrangement;
+  a.action_until=new Date(prepare+HOUR).toISOString();
+  delete a.confirm_until;
+  const {dom,notifications,events}=await pageFixture({tasks:[task],now:a.action_until});
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-occ_once"/);
+  assert.ok(notifications.some(row=>Array.isArray(row.activeTasks)));
+  assert.deepEqual(notifications.at(-1).activeTasks,[]);
+  assert.deepEqual(notifications.at(-1).reminders,[]);
+  await dom.click({action:'event-task-history'});
+  assert.match(card(dom.app.innerHTML,'occ_once'),/未确认/);
+  assert.doesNotMatch(card(dom.app.innerHTML,'occ_once'),/event-occurrence-action/);
+  await dom.click({action:'event-occurrence-action',taskId:task.id,occurrenceId:'occ_once',revision:'1',choice:'completed'});
+  await settle();
+  assert.equal(events.length,0);
+});
+
+test('an explicit later confirmation window allows recording completion after the action deadline',async()=>{
+  const task=oneOffTodo();
+  const a=task.occurrence.arrangement;
+  a.action_until=new Date(prepare+HOUR).toISOString();
+  a.confirm_until=new Date(prepare+2*HOUR).toISOString();
+  const {dom,events}=await pageFixture({tasks:[task],now:a.action_until});
+  assert.match(card(dom.app.innerHTML,'occ_once'),/data-choice="completed"/);
+  await dom.click({action:'event-occurrence-action',taskId:task.id,occurrenceId:'occ_once',revision:'1',choice:'completed'});
+  await settle();
+  assert.deepEqual(events.map(e=>[e.kind,e.payload.occurrence_id,e.payload.expected_revision]),[['task.completed','occ_once',1]]);
+});
+
+test('an elapsed reminder without an expiry leaves the manual todo available',async()=>{
+  const task=oneOffTodo(),a=task.occurrence.arrangement;
+  delete a.confirm_until;delete a.action_until;
+  const {dom}=await pageFixture({tasks:[task],now:new Date(prepare+3*DAY).toISOString()});
+  assert.match(card(dom.app.innerHTML,'occ_once'),/data-choice="completed"/);
+});
+
+test('a walk confirmed by health evidence immediately leaves pending and stays scoped to its occurrence after reopening',async()=>{
+  const task=oneOffTodo();
+  task.occurrence.result='completed';
+  task.occurrence.completionSource='health';
+  const {dom,notifications}=await pageFixture({tasks:[task],now:AFTER_PREPARE});
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-occ_once"/);
+  assert.deepEqual(notifications.at(-1).activeTasks,[]);
+  await dom.click({action:'event-task-history'});
+  assert.match(card(dom.app.innerHTML,'occ_once'),/健康数据已确认/);
+  assert.doesNotMatch(card(dom.app.innerHTML,'occ_once'),/event-occurrence-action/);
+  await dom.click({action:'event-task-detail',taskId:task.id,occurrenceId:task.occurrence.id});
+  assert.match(dom.app.innerHTML,/健康数据已确认/);
+  const reopened=await pageFixture({storage:Object.fromEntries(dom.store),offline:true});
+  await reopened.dom.click({action:'event-task-history'});
+  assert.match(card(reopened.dom.app.innerHTML,'occ_once'),/健康数据已确认/);
+});
+
+test('cancelling a recurring task preserves its real past outcome without creating future history',async()=>{
+  const task=recurringTodo();
+  task.status='cancelled';
+  task.additionalOccurrences=[{...task.occurrence,id:'occ_past',result:'completed'}];
+  const {dom}=await pageFixture({tasks:[task]});
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-occ_daily"/);
+  await dom.click({action:'event-task-history'});
+  assert.match(card(dom.app.innerHTML,'occ_past'),/已完成/);
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-occ_daily"/);
 });

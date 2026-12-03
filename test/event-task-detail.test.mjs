@@ -44,7 +44,7 @@ test('the three home modules keep sources last and put plans only inside the bou
   assert.ok(html.indexOf('任务分类')<html.indexOf('连接数据源'));
   assert.match(html,/<nav class="task-tabs" aria-label="任务分类">/);
   assert.match(html,/data-action="event-task-pending" aria-current="page">待完成<\/button>/);
-  assert.match(html,/data-action="event-task-history" >已完成<\/button>/);
+  assert.match(html,/data-action="event-task-history" >已结束<\/button>/);
   assert.match(html,/data-action="event-automatic-tasks" >跟进中<\/button>/);
   assert.doesNotMatch(html,/recommendation-card|依据来源|已完成 2 次执行/);
   assert.doesNotMatch(html,/执行时间 · /);
@@ -110,7 +110,7 @@ test('a prerequisite-triggered task can be completed when the server marks it ru
   assert.match(document.querySelector('#sheet').innerHTML,/确认完成/);
 });
 
-test('follow-up lists only active recurring Agent schedules and user reminders keep their completion action',async()=>{
+test('follow-up lists active one-off and recurring Agent schedules and user reminders keep their completion action',async()=>{
   const schedule={goalId:'goal_detail',status:'open',revision:1,scheduledAt:'2099-01-02T11:00:00Z',
     reminderPlan:{state:'scheduled',source:'user',repeat:'weekly',weekday:5,timezone:'Asia/Shanghai',explanation:'周五晚提醒'}};
   const trigger={version:1,kind:'time',state:'scheduled',label:'按计划时间执行',conditions:[]};
@@ -132,7 +132,7 @@ test('follow-up lists only active recurring Agent schedules and user reminders k
   await dom.click({action:'event-task-back'});
   await dom.click({action:'event-automatic-tasks'});
   assert.match(dom.app.innerHTML,/下次执行 · [^<]*19:00/);
-  assert.deepEqual([...dom.app.innerHTML.matchAll(/id="event-task-([^"]+)"/g)].map(match=>match[1]),['agent_scheduled']);
+  assert.deepEqual([...dom.app.innerHTML.matchAll(/id="event-task-([^"]+)"/g)].map(match=>match[1]),['agent_scheduled','agent_once']);
   assert.doesNotMatch(dom.app.innerHTML,/event-task-complete/);
   await dom.click({action:'event-task-detail',taskId:'agent_scheduled'});
   assert.match(dom.app.innerHTML,/class="task-schedule-tag">定时任务<\/span>/);
@@ -175,20 +175,21 @@ test('independent: mismatched recommendation route cannot navigate to another go
 });
 
 
-test('unfinished Agent one-offs show activation in pending, completed calculations open from history',async()=>{
+test('unfinished Agent one-offs show activation in follow-up, completed calculations open from history',async()=>{
  const {dom}=await fixture({typed:true});
  assert.doesNotMatch(dom.app.innerHTML,/计算结果：1990 CNY/);
+ assert.doesNotMatch(dom.app.innerHTML,/event-task-(event_task|waiting_task|immediate_task)/);
+ await dom.click({action:'event-automatic-tasks'});
  for(const [id,label] of [['event_task','数据源连接并可读取后执行'],['waiting_task','请补充每月可存金额'],['immediate_task','立即执行']]){
   const row=dom.app.innerHTML.split('id="event-task-'+id+'"')[1]?.split('</article>')[0];assert.ok(row?.includes(label),id);assert.equal(row.split(label).length-1,1,'等待条件不与执行时间摘要重复');assert.doesNotMatch(row,/待安排|定时任务|event-task-complete/);
  }
- await dom.click({action:'event-automatic-tasks'});
- assert.match(dom.app.innerHTML,/暂无跟进中的任务/);
+
  await dom.click({action:'event-task-history'});
  assert.match(dom.app.innerHTML,/<p>计算结果：1990 CNY<\/p>/);
  await dom.click({action:'event-task-detail',taskId:'calc_task'});
  assert.match(dom.app.innerHTML,/已完成 1 次执行/);assert.match(dom.app.innerHTML,/计算结果：1990 CNY/);assert.doesNotMatch(dom.app.innerHTML,/周末徒步方案|连接数据源|agent-composer/);
  await dom.click({action:'event-task-back'});
- assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已完成<\/button>/);
+ assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已结束<\/button>/);
  assert.doesNotMatch(dom.app.innerHTML,/event-task-history-back/);
 });
 
@@ -223,7 +224,7 @@ test('task pages recover completed Agent history after upgrade and apply follow-
   const reopened={...task,id:previouslyDone.id,currentRevision:3};
   const staleAgentTask={...task,id:oldAgentTask.id,content:'研究的旧排程',revision:1};
   const {dom,calls}=await fixture({history:{goalId:task.goalId,tasks:[oldUserTask],cursor:'old-cursor',exhausted:true},
-    automaticPage:{goalId:task.goalId,tasks:[staleAgentTask,{...previouslyDone,revision:2}]},
+    automaticPage:{goalId:task.goalId,cursor:'legacy-filtered',exhausted:true,tasks:[staleAgentTask,{...previouslyDone,revision:2}]},
     pages:page=>page.actor?{items:[{...task,id:'paged_recurring'},
       {...task,id:'paged_once',reminderPlan:{...task.reminderPlan,repeat:'once'}},oldAgentTask,reopened]}
       :{items:[oldAgentTask,previouslyDone,{...oldUserTask,currentRevision:1}]}});
@@ -240,8 +241,9 @@ test('task pages recover completed Agent history after upgrade and apply follow-
   await dom.click({action:'event-task-back'});
   await dom.click({action:'event-automatic-tasks'});
   await new Promise(resolve=>setTimeout(resolve,30));
-  assert.equal(calls.find(call=>call.body?.tasks_page?.actor)?.body.tasks_page.status,'open');
-  assert.deepEqual([...dom.app.innerHTML.matchAll(/id="event-task-([^"]+)"/g)].map(match=>match[1]),['reopened_agent','paged_recurring']);
+  const followUp=calls.find(call=>call.body?.tasks_page?.actor)?.body.tasks_page;
+  assert.equal(followUp.status,'open');assert.equal(followUp.cursor,undefined);
+  assert.deepEqual([...dom.app.innerHTML.matchAll(/id="event-task-([^"]+)"/g)].map(match=>match[1]),['reopened_agent','paged_recurring','paged_once']);
   await dom.click({action:'event-task-history'});
   assert.doesNotMatch(dom.app.innerHTML,/event-task-reopened_agent/);
 });
@@ -273,6 +275,8 @@ test('a health measurement task shows its recorded observation without manual ac
       arrangement:{title:'记录体重',detail:'按本期内的 Apple 健康记录判定。',prepare_at:'2020-01-01T10:00:00Z',
         action_at:'2020-01-01T10:00:00Z',scheduled_at:'2020-01-01T10:00:00Z'}},
   }]});
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-weight_day"/);
+  await dom.click({action:'event-task-history'});
   const row=dom.app.innerHTML.split('id="event-task-weight_day"')[1].split('</article>')[0];
   assert.match(row,/69.5 公斤/);
   assert.match(row,/已完成/);
