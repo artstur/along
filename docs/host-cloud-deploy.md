@@ -175,8 +175,11 @@ docker compose -f deploy/docker-compose.cloud.yml up -d --force-recreate anchor 
 2. **路由**：profile patch 里插一行 pi-ai 适配器（`@deepseek-ai/dsh-llm-pi-ai`），声明
    `apiKeyEnv` / `baseURL` / `api: openai-completions` / 模型清单。MiniMax 的 OpenAI 兼容端点是
    `https://api.minimaxi.com/v1`（`api.minimax.io` 用同一把 key 返回 401），模型 id 就是
-   `MiniMax-M3.1-Flash`。
-3. **默认模型**：`agent-default-model` 一行（`provider: minimax` / `model: MiniMax-M3.1-Flash`）。
+   `MiniMax-M3.1-Flash` / `MiniMax-M4`。pi-ai 目录里没有 MiniMax 条目，所以要用思考档位的模型
+   必须自己声明 `reasoningEfforts`（未列出的档位一律不可选），`low: low` 会以
+   `reasoning_effort=low` 发给 MiniMax。
+3. **默认模型**：`agent-default-model` 一行（`provider: minimax` / `model: MiniMax-M4` /
+   `reasoningEffort: low`）。
    这一行 base 组合里已有，用 `id:` 打补丁即可，不用 `insert:`。
 4. **重启 Super Agent**，然后 `GET /orchestrator/api/models` 看 `default`。
 

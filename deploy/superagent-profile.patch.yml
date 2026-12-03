@@ -71,8 +71,16 @@
               - id: MiniMax-M3.1-Flash
                 name: MiniMax M3.1 Flash
                 contextWindow: 204800
+              # pi-ai 目录里没有 MiniMax 条目，不声明 reasoningEfforts 就没有任何思考档位可选
+              # （prepareCall 会拒掉显式 effort）。未列出的档位一律被固定为不可选。
+              - id: MiniMax-M4
+                name: MiniMax M4
+                contextWindow: 204800
+                reasoningEfforts:
+                  low: low
 - id: agent-default-model
   name: '@deepseek-ai/dsh-agent-default-model'
   config:
     provider: minimax
-    model: MiniMax-M3.1-Flash
+    model: MiniMax-M4
+    reasoningEffort: low
