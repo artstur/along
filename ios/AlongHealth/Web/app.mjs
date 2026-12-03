@@ -1,6 +1,6 @@
 import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=154';
 import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=154';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, manualTaskBlocked, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=154';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=154';
 import {recommendationCard} from './recommendations.mjs?v=154';
 import {dataSourceProvider} from './data-sources.mjs?v=154';
 import {taskResultBodyRelevant} from './task-results.mjs?v=154';
@@ -795,7 +795,8 @@ async function openEventNotification(route,synced=false) {
   await window.AlongAgentBridge.notification('eventTaskOpened',{eventId:route.eventId,userId:route.userId,
     goalId:goal.id,taskId:task?.id??null});
 }
-function taskReminderLine(task) {
+function taskReminderLine(task,goalTasks) {
+  if (task.status==='open'&&taskConditionsPending(task,goalTasks)) return task.occurrence?'':'<p>等待条件</p>';
   const plan=task.reminderPlan;
   const executionOnly=task.trigger?.actor==='agent'&&task.trigger.notifyBefore===false;
   const next=task.scheduledAt?esc(eventTaskStamp(task.scheduledAt,plan?.timezone)):'';
@@ -889,7 +890,7 @@ function taskRequirements(task,title) {
 function occurrenceFeedback(task) {
   const o=task.occurrence,a=o.arrangement,now=eventWorkspace.taskNow();
   const goal=eventWorkspace.view().goals[task.goalId];
-  const blocked=manualTaskBlocked(task,goal.tasks);
+  const blocked=taskConditionsPending(task,goal.tasks);
   const actions=task.status==='open'&&task.trigger?.actor==='user'&&!blocked?occurrenceActions(o,now):[];
   const buttons=eventWorkspace.pendingOccurrence(o)?'提交中':actions.map(action=>`<button class="task-detail-link" data-action="event-occurrence-action" data-choice="${action}" data-task-id="${esc(task.id)}" data-occurrence-id="${esc(o.id)}" data-revision="${o.revision}">${action==='completed'?'完成':'忽略'}</button>`).join('');
   let status;
@@ -927,7 +928,7 @@ function occurrenceDeadlines(o) {
 function eventTaskCard(task,pending,{showTimeLabel=true,goalTasks=[]}={}) {
   if (task.occurrence) return occurrenceCard(task,{showTimeLabel});
   if (task.trigger?.actor==='agent') return agentTaskCard(task);
-  const prerequisites=waitingTaskPrerequisites(task,goalTasks),blocked=manualTaskBlocked(task,goalTasks);
+  const prerequisites=waitingTaskPrerequisites(task,goalTasks),blocked=taskConditionsPending(task,goalTasks);
   const titles=prerequisites.map(id=>goalTasks.find(item=>item.id===id)).filter(Boolean).map(taskHeading);
   const summary=titles.length&&titles.length===prerequisites.length&&/^等待前置(?:周期)?任务/.test(task.trigger.label)
     ?'前置任务 · '+titles.join('、'):eventTaskTime(task);
@@ -981,7 +982,7 @@ function openEventTaskCompleteConfirm(taskId) {
   const view=eventWorkspace.view();
   const goal=view.goals[view.activeGoalId];
   const task=goal?.tasks.find(item=>item.id===taskId&&item.status==='open');
-  if (!task||task.trigger?.actor==='agent'||manualTaskBlocked(task,goal.tasks)) return;
+  if (!task||task.trigger?.actor==='agent'||taskConditionsPending(task,goal.tasks)) return;
   const copy=recurringPlan(task)
     ?'本次将移入已结束；下一期到准备时间后会出现在待完成。'
     :'确认后任务会移入历史任务。';
@@ -1069,7 +1070,7 @@ function eventTaskDetail(goal,messages) {
   const result=candidates.find(m=>m.eventId===focusedEventRecommendation)??candidates.at(-1);
   const scheduledByAgent=task.status==='open'&&task.trigger?.actor==='agent'&&task.trigger.kind==='time'&&
     Boolean(task.scheduledAt)&&task.reminderPlan?.state==='scheduled';
-  return `${backButton('event-task-back',eventTaskDetailOrigin==='automatic'?'返回自动任务':eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card" tabindex="-1" id="event-task-${esc(task.id)}"><p class="goal-note">${esc(goal.title)}</p><h1>${esc(title)}</h1>${taskRequirements(task,title)}${o?`<p>安排时间 · ${esc(eventTaskStamp(o.arrangement.scheduled_at,o.timezone))}</p>${occurrenceDeadlines(o)}<div class="event-task-meta"><span class="task-row-status">${feedback.status}</span><div class="event-task-links">${feedback.buttons}</div></div>`:`<p>执行时间 · ${esc(eventTaskTime(task))}</p>`}${scheduledByAgent?'<span class="task-schedule-tag">定时任务</span>':''}${taskReminderLine(task)}</section>${result?`<section class="task-section" id="event-message-${esc(result.notificationEventId??result.eventId)}">${result.recommendation?recommendationCard(result.recommendation,{eventId:result.eventId}):taskResultCard(result)}</section>`:''}${taskExecutionHistory(task)}`;
+  return `${backButton('event-task-back',eventTaskDetailOrigin==='automatic'?'返回自动任务':eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card" tabindex="-1" id="event-task-${esc(task.id)}"><p class="goal-note">${esc(goal.title)}</p><h1>${esc(title)}</h1>${taskRequirements(task,title)}${o?`<p>安排时间 · ${esc(eventTaskStamp(o.arrangement.scheduled_at,o.timezone))}</p>${occurrenceDeadlines(o)}<div class="event-task-meta"><span class="task-row-status">${feedback.status}</span><div class="event-task-links">${feedback.buttons}</div></div>`:`<p>执行时间 · ${esc(eventTaskTime(task))}</p>`}${scheduledByAgent?'<span class="task-schedule-tag">定时任务</span>':''}${taskReminderLine(task,goal.tasks)}</section>${result?`<section class="task-section" id="event-message-${esc(result.notificationEventId??result.eventId)}">${result.recommendation?recommendationCard(result.recommendation,{eventId:result.eventId}):taskResultCard(result)}</section>`:''}${taskExecutionHistory(task)}`;
 }
 function recommendationValidity(view) {
   const now=eventWorkspace.taskNow();

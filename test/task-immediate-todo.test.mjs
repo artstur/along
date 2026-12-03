@@ -268,3 +268,42 @@ test('cancelling a recurring task preserves its real past outcome without creati
   assert.match(card(dom.app.innerHTML,'occ_past'),/已完成/);
   assert.doesNotMatch(dom.app.innerHTML,/id="event-task-occ_daily"/);
 });
+
+test('condition readiness gates scheduled and historical manual occurrences at the actual card, detail, queue and reminder',async()=>{
+  for (const result of ['pending','unconfirmed']) {
+    for (const ready of [false,true]) {
+      const task=recurringTodo();
+      task.occurrence.result=result;
+      Object.assign(task.trigger,{conditions:[{kind:'health_available',type:'workout'}],
+        conditionsReady:ready,state:ready?'waiting':'scheduled'});
+      const {dom,notifications,events}=await pageFixture({now:AFTER_PREPARE,tasks:[task]});
+      if (result==='unconfirmed') await dom.click({action:'event-task-history'});
+      const html=card(dom.app.innerHTML,task.occurrence.id);
+      assert.ok(html,'current occurrence stays accessible');
+      assert.equal(html.includes('data-choice="completed"'),ready);
+      const reminders=notifications.flatMap(batch=>batch.reminders??[]);
+      assert.equal(reminders.some(row=>row.taskId===task.id),ready&&result==='pending');
+      await dom.click({action:'event-task-detail',taskId:task.id,occurrenceId:task.occurrence.id});
+      assert.equal(dom.app.innerHTML.includes('data-choice="completed"'),ready);
+      await dom.click({action:'event-occurrence-action',taskId:task.id,occurrenceId:task.occurrence.id,revision:'1',choice:'completed'});
+      await settle();
+      assert.equal(events.filter(event=>event.kind==='task.completed').length,ready?1:0);
+    }
+  }
+});
+
+test('scheduled plain tasks align condition readiness in the confirmation sheet, detail and native reminders',async()=>{
+  for (const ready of [false,true]) {
+    const task=oneOffTodo();delete task.occurrence;
+    Object.assign(task.trigger,{conditions:[{kind:'task_completed',task_id:'parent'},{kind:'health_available',type:'workout'}],
+      unmetTaskIds:[],conditionsReady:ready,state:ready?'waiting':'scheduled'});
+    const {dom,notifications}=await pageFixture({tasks:[task]});
+    assert.equal(card(dom.app.innerHTML,task.id).includes('data-action="event-task-complete"'),ready);
+    assert.equal(notifications.flatMap(batch=>batch.reminders??[]).some(row=>row.taskId===task.id),ready);
+    await dom.click({action:'event-task-detail',taskId:task.id});
+    assert.equal(dom.app.innerHTML.includes('等待条件'),!ready);
+    await dom.click({action:'event-task-back'});
+    await dom.click({action:'event-task-complete',taskId:task.id});
+    assert.equal(document.querySelector('#sheet').innerHTML.includes('event-task-complete-confirm'),ready);
+  }
+});
