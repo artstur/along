@@ -703,6 +703,12 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     next.returnGoalId=candidate?.id??null;
   }
   restoreSelection(state);
+  // Old caches left terminal chat receipts only in the bounded diagnostics list.
+  const failures=readEventFailures(config);
+  if (Array.isArray(failures)) {
+    saveChatStatuses(failures.filter(row=>row?.status==='rejected'||row?.status==='conflict')
+      .map(row=>[row.event_id,'rejected']));
+  }
   function save(next) {
     if (disposed) throw Error('连接已切换');
     restoreSelection(next);
@@ -1304,22 +1310,14 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     onChange();
     return receipt.event_id;
   }
-  function recordChatDeliveries(batch,outcomes) {
-    if (!batch.length) return false;
-    const statuses=new Map(outcomes.map(row=>[row.event_id,row.status]));
-    const stopped=['retry','defer'].includes(outcomes.at(-1)?.status);
+  function saveChatStatuses(updates) {
+    if (!updates.length) return false;
     const messages={...state.messages};
     let changed=false;
-    for (const {event_id,envelope} of batch) {
-      const message=messages[event_id];
-      if (envelope.event_type!=='along.user_message'||message?.role!=='user'||version(message.seq)) continue;
-      const outcome=statuses.get(event_id);
-      let status;
-      if (outcome==='accepted'||outcome==='duplicate') status='received';
-      // A stalled FIFO also leaves the unattempted tail waiting for upload.
-      else if (stopped&&(outcome===undefined||outcome==='retry'||outcome==='defer')) status='retry';
-      if (!status||message.status===status) continue;
-      messages[event_id]={...message,status};
+    for (const [eventId,status] of updates) {
+      const message=messages[eventId];
+      if (message?.role!=='user'||version(message.seq)||message.status===status) continue;
+      messages[eventId]={...message,status};
       changed=true;
     }
     if (changed) {
@@ -1327,6 +1325,21 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       try { save(next); } catch { state=next; }
     }
     return changed;
+  }
+  function recordChatDeliveries(batch,outcomes) {
+    if (!batch.length) return false;
+    const statuses=new Map(outcomes.map(row=>[row.event_id,row.status]));
+    const stopped=['retry','defer'].includes(outcomes.at(-1)?.status);
+    const updates=[];
+    for (const {event_id,envelope} of batch) {
+      if (envelope.event_type!=='along.user_message') continue;
+      const outcome=statuses.get(event_id);
+      if (outcome==='accepted'||outcome==='duplicate') updates.push([event_id,'received']);
+      else if (outcome==='rejected'||outcome==='conflict') updates.push([event_id,'rejected']);
+      // A stalled FIFO also leaves the unattempted tail waiting for upload.
+      else if (stopped&&(outcome===undefined||outcome==='retry'||outcome==='defer')) updates.push([event_id,'retry']);
+    }
+    return saveChatStatuses(updates);
   }
   async function synchronize() {
     if (canReset()&&pendingReset()) {

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installDomStub} from './dom-stub.mjs';
 import {createEventWorkspace,safeWorkspaceGoal} from '../web/event-workspace.mjs';
-import {pendingEvents} from '../web/agent-client.mjs';
+import {pendingEvents,queueEvent,readEventFailures} from '../web/agent-client.mjs';
 
 const config={userId:'u_workspace',baseURL:'https://localhost:4176',fingerprint:'a'.repeat(64),token:'b'.repeat(64)};
 const snapshot=(title='睡眠目标',revision=1)=>({goal:{id:'g_sleep',domain:'custom',status:'active',currentRevision:revision},
@@ -872,4 +872,41 @@ test('an upload retry and later queued inputs remain pending across a successful
   await reopened.sync();
   assert.equal(reopened.view().awaiting,null);
   assert.equal(reopened.view().visibleMessages.at(-1).text,'已收到第二条');
+});
+
+test('terminal chat receipts stay on their original messages after other failures evict the diagnostics',async()=>{
+  const {workspace}=setup(({path,body})=>path==='/events'
+    ?{status:body.payload.text==='第二条'?'conflict':'rejected',event_id:body.event_id,reason:'declined'}
+    :{items:[]});
+  const first=await workspace.submit('第一条');
+  const second=await workspace.submit('第二条');
+  for (let i=0;i<50;i++) {
+    await queueEvent(config,{event_type:'along.user_message',occurred_at:'2026-12-01T10:00:00Z',
+      timezone:'Asia/Shanghai',goal_id:'g_other',payload:{event_type:'along.user_message',text:'其他目标的原话 '+i}},{send:false});
+  }
+  await workspace.sync();
+  assert.deepEqual(pendingEvents(config),[]);
+  assert.equal(readEventFailures(config).length,50);
+  assert.ok(readEventFailures(config).every(row=>row.event_id!==first&&row.event_id!==second));
+  workspace.dispose();
+  const reopened=createEventWorkspace({config});
+  assert.deepEqual(reopened.view().visibleMessages.map(m=>[m.eventId,m.status]),[[first,'rejected'],[second,'rejected']]);
+  assert.equal(reopened.view().awaiting,null);
+});
+
+test('older pending chat messages keep only the terminal rejections still evidenced at upgrade',async()=>{
+  const {workspace}=setup(()=>({items:[]}));
+  const proven=await workspace.submit('有拒收回执');
+  const unknown=await workspace.submit('下落未知');
+  workspace.dispose();
+  // The earlier client removed terminal events and kept only its bounded receipt log.
+  localStorage.removeItem('along.events.pending.v1:'+config.userId);
+  const failedKey='along.events.failed.v1:'+config.userId;
+  localStorage.setItem(failedKey,JSON.stringify([{event_id:proven,status:'conflict',reason:'conflict'}]));
+  const upgraded=createEventWorkspace({config});
+  assert.deepEqual(upgraded.view().messages.map(m=>[m.eventId,m.status]),[[proven,'rejected'],[unknown,'pending']]);
+  upgraded.dispose();
+  localStorage.removeItem(failedKey);
+  const reopened=createEventWorkspace({config});
+  assert.deepEqual(reopened.view().messages.map(m=>[m.eventId,m.status]),[[proven,'rejected'],[unknown,'pending']]);
 });
