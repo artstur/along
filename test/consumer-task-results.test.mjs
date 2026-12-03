@@ -203,3 +203,71 @@ test('old long results replay and reopen after 21 executions without depending o
   assert.equal(view.messages[0]?.text,body);assert.equal(view.goals.g_readable.tasks[0].execution.count,21);
   assert.equal(taskResultBodyRelevant(view.messages[0],view.goals.g_readable,view.goals.g_readable.tasks[0]),false);
 });
+
+test('off-page task results survive offline reopen and require the matching history record to display',async()=>{
+  for (const body of ['已算出结果。','较早的任务结果。'.repeat(400)]) {
+    installDomStub();
+    const first=wire('已完成核算',{result_text:body,result_presentation:presentation});
+    bridge([first]);
+    const workspace=createEventWorkspace({config});
+    await workspace.sync();
+    workspace.setDraft('尚未发送的草稿');
+
+    const latest=snapshot(),originalTask=latest.tasks[0];
+    latest.tasks=Array.from({length:200},(_,i)=>({
+      id:'later_'+i,goalId:originalTask.goalId,content:'后续任务 '+i,status:'open',currentRevision:1
+    }));
+    const updated={seq:4,userId:config.userId,kind:'goal_updated',goalId:originalTask.goalId,payload:{snapshot:latest}};
+    window.AlongAgentBridge.request=async({path,body})=>path==='/sync'?{items:body.after_seq===3?[updated]:[]}:{acked:1};
+    await workspace.sync();
+    assert.equal(workspace.view().cursor,4);
+    assert.equal(workspace.taskById(originalTask.goalId,originalTask.id),undefined);
+    window.AlongAgentBridge.request=async()=>{throw Error('offline');};
+
+    const reopened=createEventWorkspace({config});
+    await reopened.sync();
+    assert.equal(reopened.view().cursor,4);
+    assert.equal(reopened.draft(),'尚未发送的草稿');
+    const goal=reopened.view().goals[originalTask.goalId],message=reopened.view().messages[0];
+    assert.equal(goal.tasks.length,200);
+    assert.equal(message.taskId,originalTask.id);
+    assert.equal(message.text,body);
+    assert.deepEqual(message.resultPresentation,presentation);
+    assert.deepEqual(reopened.view().visibleMessages,[]);
+    assert.equal(taskResultBodyRelevant(message,goal,undefined),false);
+
+    const saved=localStorage.getItem(key);
+    window.AlongAgentBridge.request=async({body})=>{
+      assert.equal(body.tasks_page.goal_id,goal.id);
+      return {tasks_page:{items:[{...originalTask,id:'another_history_task'},originalTask]}};
+    };
+    await reopened.loadHistoryPage();
+    const task=reopened.taskById(goal.id,originalTask.id);
+    assert.equal(taskResultBodyRelevant(message,goal,reopened.taskById(goal.id,'another_history_task')),false);
+    assert.equal(taskResultBodyRelevant(message,goal,task),true);
+
+    const wrongReceipt=JSON.parse(saved);
+    wrongReceipt.messages[resultId].resultEvidence.id='calc_'+'b'.repeat(40);
+    localStorage.setItem(key,JSON.stringify(wrongReceipt));
+    const mismatched=createEventWorkspace({config});
+    await mismatched.loadHistoryPage();
+    assert.deepEqual(mismatched.view().visibleMessages,[]);
+    assert.equal(taskResultBodyRelevant(mismatched.view().messages[0],goal,mismatched.taskById(goal.id,task.id)),false);
+
+    // An incomplete old result cannot grant the extended text limit. Valid short legacy
+    // results still require the paged task's own execution receipt before display.
+    const legacy=JSON.parse(saved);
+    delete legacy.messages[resultId].taskExecutionRevision;
+    localStorage.setItem(key,JSON.stringify(legacy));
+    const older=createEventWorkspace({config});
+    assert.equal(older.view().cursor,4);
+    assert.equal(older.draft(),'尚未发送的草稿');
+    const restored=older.view().messages[0];
+    if (body.length>2000) assert.equal(restored,undefined);
+    else {
+      assert.equal(restored.resultPresentation,undefined);
+      await older.loadHistoryPage();
+      assert.equal(taskResultBodyRelevant(restored,goal,older.taskById(goal.id,originalTask.id)),true);
+    }
+  }
+});

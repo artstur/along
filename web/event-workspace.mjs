@@ -477,25 +477,25 @@ function safeMessage(message,item) {
 // A replay attaches the current task snapshot, whose recent 20 receipts may no longer contain this
 // historical result. Preserve host-bound occurrence metadata; current display/notification relevance
 // remains stricter and is evaluated separately by taskResultBodyRelevant/taskResultRelevant.
+function boundResultMessage(message,goal) {
+  return message.role==='assistant'&&message.status==='received'&&message.audience==='background'&&
+    goal&&goal.id===message.goalId&&id(message.taskId)&&
+    eventId(message.notificationEventId)&&message.notificationEventId===message.eventId&&
+    Number.isSafeInteger(message.notificationRevision)&&message.notificationRevision>0&&validResultEvidence(message.resultEvidence);
+}
+function validExecutionRevision(message) {
+  return Number.isSafeInteger(message.taskExecutionRevision)&&message.taskExecutionRevision>0&&
+    message.taskExecutionRevision<=message.notificationRevision;
+}
 function storedResultBody(message,goal,task) {
   const e=message.resultEvidence;
-  const bound=message.role==='assistant'&&message.status==='received'&&message.audience==='background'&&
-    goal&&goal.id===message.goalId&&task&&task.goalId===goal.id&&task.id===message.taskId&&
-    eventId(message.notificationEventId)&&message.notificationEventId===message.eventId&&
-    Number.isSafeInteger(message.notificationRevision)&&message.notificationRevision>0&&message.notificationRevision<=task.revision&&
-    Number.isSafeInteger(message.taskExecutionRevision)&&message.taskExecutionRevision>0&&message.taskExecutionRevision<=message.notificationRevision&&
-    validResultEvidence(e);
-  if(!bound)return false;
+  if(!boundResultMessage(message,goal)||!validExecutionRevision(message)||!task||
+      task.goalId!==goal.id||task.id!==message.taskId||message.notificationRevision>task.revision)return false;
   if(message.notificationRevision<task.revision)return true;
   return !!task.execution?.records.some(item=>e.kind==='calculation'
       ?item.kind==='calculation'&&item.outcome==='calculated'&&item.calculationReceiptId===e.id
       :item.kind==='research'&&item.outcome==='researched'&&item.recommendationEventId===e.id);
 }
-function cachedResultBody(message,goals) {
-  const goal=goals[message.goalId],task=goal?.tasks.find(task=>task.id===message.taskId);
-  return storedResultBody(message,goal,task);
-}
-
 const freshResult = value => {
   const age=Date.now()-Date.parse(value);
   return age>=-60_000 && age<=600_000;
@@ -599,20 +599,35 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       }
       let migratedReceipt=false;
       for (const [key,message] of Object.entries(saved.messages)) {
-        if (!record(message)||message.eventId!==key||!text(message.text,cachedResultBody(message,saved.goals)?RESULT_TEXT_LIMIT:2000)||
-          !['user','assistant','system'].includes(message.role)||(message.goalId!==undefined&&!id(message.goalId))) throw Error('bad cache');
+        if (!record(message)||message.eventId!==key||!['user','assistant','system'].includes(message.role)||
+          (message.goalId!==undefined&&!id(message.goalId))) throw Error('bad cache');
+        const goal=Object.hasOwn(saved.goals,message.goalId)?saved.goals[message.goalId]:undefined;
+        const task=goal?.tasks.find(item=>item.id===message.taskId);
+        // A bounded snapshot may omit an acknowledged result's task. Keep its identity for
+        // history paging; showing the private body still requires a matching execution record.
+        const offPageResult=!task&&boundResultMessage(message,goal)&&
+          (message.resultEvidence.kind!=='research'||message.resultEvidence.id===message.eventId)&&
+          (message.taskExecutionRevision===undefined||validExecutionRevision(message));
+        const completeBody=offPageResult?validExecutionRevision(message):storedResultBody(message,goal,task);
+        if (!text(message.text,completeBody?RESULT_TEXT_LIMIT:2000)) {
+          if (!task&&(message.taskId!==undefined||message.presentation==='execution')) {
+            delete saved.messages[key];
+            continue;
+          }
+          throw Error('bad cache');
+        }
         if (message.audience!==undefined&&!['conversation','background'].includes(message.audience)) throw Error('bad cache');
         if (message.recommendation!==undefined) {
           const r=message.role==='assistant'&&message.goalId&&safeRecommendation(message.recommendation);
           if (r) message.recommendation=r; else delete message.recommendation;
         }
         if(message.resultPresentation!==undefined) {
-          const presentation=cachedResultBody(message,saved.goals)&&safeResultPresentation(message.resultPresentation);
+          const presentation=completeBody&&safeResultPresentation(message.resultPresentation);
           if(presentation)message.resultPresentation=presentation;else delete message.resultPresentation;
         }
         if(message.resultEvidence!==undefined&&!validResultEvidence(message.resultEvidence))delete message.resultEvidence;
         if(message.notificationRevision!==undefined&&!version(message.notificationRevision))delete message.notificationRevision;
-        if (message.taskId!==undefined&&(!id(message.taskId)||!saved.goals[message.goalId]?.tasks.some(t=>t.id===message.taskId))) delete message.taskId;
+        if (message.taskId!==undefined&&!task&&!offPageResult) delete message.taskId;
         if (message.conversationId!==undefined&&!id(message.conversationId)) {
           // Older versions used the receipt's own event ID when the sender supplied no conversation.
           if (message.presentation!=='execution'||message.role!=='assistant'||message.status!=='received'||
