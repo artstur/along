@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=152';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=152';
-import {validateGoalReply} from './goal-agent-core.mjs?v=152';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=152';
-import {safeRecommendation} from './recommendations.mjs?v=152';
-import {safeDataSources} from './data-sources.mjs?v=152';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=152';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=152';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=153';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=153';
+import {validateGoalReply} from './goal-agent-core.mjs?v=153';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=153';
+import {safeRecommendation} from './recommendations.mjs?v=153';
+import {safeDataSources} from './data-sources.mjs?v=153';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=153';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=153';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -887,7 +887,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
   function view() {
     const next=recoverPending(),failures=readEventFailures(config),pending=new Set(pendingEvents(config).map(item=>item.event_id));
     const messages=Object.values(next.messages).map(message=>({...message,
-      status:failures.some(item=>item.event_id===message.eventId)?'rejected':pending.has(message.eventId)?'pending':message.status}));
+      status:message.status==='rejected'||failures.some(item=>item.event_id===message.eventId)?'rejected':pending.has(message.eventId)?'pending':message.status}));
     // 范围只有一份，页面渲染与等待判定共用（visibleScope）。
     const scope=visibleScope(next);
     const scopedMessages=messages.filter(scope.inScope);
@@ -1331,7 +1331,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     let changed=false;
     for (const [eventId,status] of updates) {
       const message=messages[eventId];
-      if (message?.role!=='user'||version(message.seq)||message.status===status) continue;
+      if (message?.role!=='user'||version(message.seq)||message.status==='rejected'||message.status===status) continue;
       messages[eventId]={...message,status};
       changed=true;
     }
@@ -1350,7 +1350,6 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       if (envelope.event_type!=='along.user_message') continue;
       const outcome=statuses.get(event_id);
       if (outcome==='accepted'||outcome==='duplicate') updates.push([event_id,'received']);
-      else if (outcome==='rejected'||outcome==='conflict') updates.push([event_id,'rejected']);
       // A stalled FIFO also leaves the unattempted tail waiting for upload.
       else if (stopped&&(outcome===undefined||outcome==='retry'||outcome==='defer')) updates.push([event_id,'retry']);
     }
@@ -1381,8 +1380,18 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     // 还没确认状态的那条完成事实先不送达：等核对结果，别让服务端记成第二次完成。
     const actions=new Map(batch.filter(row=>row.envelope?.payload?.occurrence_id||row.envelope?.payload?.suggestion_id)
       .map(row=>[row.event_id,row.envelope.payload]));
-    const flushed=await flushEventQueue(config,{defer:item=>!canRequest()||generation!==workspaceVersion()||
-      goalDeleted(item.envelope.goal_id)||conversationDeleted(item.envelope.causation_id)||deferredCompletion(item)});
+    const flushed=await flushEventQueue(config,{
+      defer:item=>!canRequest()||generation!==workspaceVersion()||goalDeleted(item.envelope.goal_id)||
+        conversationDeleted(item.envelope.causation_id)||deferredCompletion(item),
+      onRejected:envelope=>{
+        if (envelope.event_type!=='along.user_message') return;
+        // The envelope is still available if writing the original chat bubble previously failed.
+        const next=recoverPending(),message=next.messages[envelope.event_id];
+        if (message?.role!=='user'||version(message.seq)) return;
+        message.status='rejected';
+        save(next); // A failed write leaves this envelope in the queue for same-ID recovery.
+      },
+    });
     if (!canRequest()||generation!==workspaceVersion()) return;
     // 投递的终态回执先记到各自的完成事实上：受理了就不再是「待完成」，终态拒收就回到可重试。
     // 这一步与同步成败无关，也不依赖本地失败台账（那份台账有上限，会被别的任务挤掉）。

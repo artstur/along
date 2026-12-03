@@ -910,3 +910,82 @@ test('older pending chat messages keep only the terminal rejections still eviden
   const reopened=createEventWorkspace({config});
   assert.deepEqual(reopened.view().messages.map(m=>[m.eventId,m.status]),[[proven,'rejected'],[unknown,'pending']]);
 });
+
+function unrelatedFeedback(index) {
+  return {event_id:'evt_feedback_'+index,event_type:'along.message',kind:'task.feedback',task_id:'t_feedback',
+    occurred_at:'2026-11-15T08:30:00+08:00',timezone:'Asia/Shanghai',
+    payload:{event_type:'along.message',kind:'task.feedback',task_id:'t_feedback',note:'已反馈'}};
+}
+
+test('a chat rejection is durable while the next queue item is still in flight',async()=>{
+  let nextStarted,finishNext;
+  const started=new Promise(resolve=>{nextStarted=resolve;});
+  const {workspace}=setup(({path,body})=>{
+    if (path!=='/events') return {items:[]};
+    if (body.event_type==='along.user_message') return {status:'rejected',event_id:body.event_id,reason:'not_found'};
+    nextStarted();
+    return new Promise(resolve=>{finishNext=()=>resolve({status:'accepted',event_id:body.event_id});});
+  });
+  const eventId=await workspace.submit('本条回执不等待后续事件');
+  await queueEvent(config,unrelatedFeedback(0),{send:false});
+  const flight=workspace.sync();
+  await started;
+  const cache=JSON.parse(localStorage.getItem('along.event-workspace.v1:'+config.userId));
+  workspace.dispose();
+  finishNext();
+  await flight;
+  assert.equal(cache.messages[eventId].status,'rejected');
+});
+
+test('an interrupted queue removal cannot mask the chat receipt already saved on disk',async()=>{
+  let connected=true;
+  const {workspace}=setup(({path,body})=>{
+    if (path!=='/events') return {items:[]};
+    if (!connected) throw Error('offline');
+    return {event_id:body.event_id,status:'rejected',reason:'not_found'};
+  });
+  const eventId=await workspace.submit('这条原话的队列清理被中断');
+  const write=localStorage.setItem;
+  localStorage.setItem=(key,value)=>{
+    if (key==='along.events.pending.v1:'+config.userId&&value==='[]') throw Error('queue write interrupted');
+    return write(key,value);
+  };
+  try { await workspace.sync(); } finally { localStorage.setItem=write; }
+  assert.equal(pendingEvents(config)[0].event_id,eventId);
+  for (let i=0;i<50;i++) await queueEvent(config,unrelatedFeedback(i));
+  assert.equal(readEventFailures(config).some(row=>row.event_id===eventId),false);
+  workspace.dispose();
+  const reopened=createEventWorkspace({config});
+  assert.equal(reopened.view().messages[0].status,'rejected');
+  assert.equal(reopened.view().awaiting,null);
+  connected=false;
+  await reopened.sync();
+  const cache=JSON.parse(localStorage.getItem('along.event-workspace.v1:'+config.userId));
+  assert.equal(cache.messages[eventId].status,'rejected');
+  connected=true;
+  await reopened.sync();
+  assert.equal(pendingEvents(config).length,0);
+});
+
+test('failure to cache a chat rejection keeps the exact envelope for recovery',async()=>{
+  const {workspace,calls}=setup(({path,body})=>path==='/events'?{event_id:body.event_id,status:'rejected',reason:'not_found'}:{items:[]});
+  const eventId=await workspace.submit('写入失败后仍能恢复这条回执');
+  const original=pendingEvents(config)[0].envelope;
+  const write=localStorage.setItem;
+  localStorage.setItem=(key,value)=>{
+    if (key==='along.event-workspace.v1:'+config.userId) throw Error('message cache is full');
+    return write(key,value);
+  };
+  try { await workspace.sync(); } finally { localStorage.setItem=write; }
+  assert.deepEqual(pendingEvents(config).map(row=>row.envelope),[original]);
+  for (let i=0;i<50;i++) await queueEvent(config,unrelatedFeedback(i));
+  assert.equal(readEventFailures(config).some(row=>row.event_id===eventId),false);
+  workspace.dispose();
+  const reopened=createEventWorkspace({config});
+  await reopened.sync();
+  const deliveries=calls.filter(call=>call.path==='/events'&&call.body.event_id===eventId);
+  assert.deepEqual(deliveries.map(call=>call.body),[original,original]);
+  assert.equal(pendingEvents(config).length,0);
+  assert.equal(reopened.view().messages[0].status,'rejected');
+  assert.equal(reopened.view().awaiting,null);
+});
