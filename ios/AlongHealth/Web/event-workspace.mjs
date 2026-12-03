@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=151';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=151';
-import {validateGoalReply} from './goal-agent-core.mjs?v=151';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=151';
-import {safeRecommendation} from './recommendations.mjs?v=151';
-import {safeDataSources} from './data-sources.mjs?v=151';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=151';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=151';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=152';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=152';
+import {validateGoalReply} from './goal-agent-core.mjs?v=152';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=152';
+import {safeRecommendation} from './recommendations.mjs?v=152';
+import {safeDataSources} from './data-sources.mjs?v=152';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=152';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=152';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -477,25 +477,25 @@ function safeMessage(message,item) {
 // A replay attaches the current task snapshot, whose recent 20 receipts may no longer contain this
 // historical result. Preserve host-bound occurrence metadata; current display/notification relevance
 // remains stricter and is evaluated separately by taskResultBodyRelevant/taskResultRelevant.
+function boundResultMessage(message,goal) {
+  return message.role==='assistant'&&message.status==='received'&&message.audience==='background'&&
+    goal&&goal.id===message.goalId&&id(message.taskId)&&
+    eventId(message.notificationEventId)&&message.notificationEventId===message.eventId&&
+    Number.isSafeInteger(message.notificationRevision)&&message.notificationRevision>0&&validResultEvidence(message.resultEvidence);
+}
+function validExecutionRevision(message) {
+  return Number.isSafeInteger(message.taskExecutionRevision)&&message.taskExecutionRevision>0&&
+    message.taskExecutionRevision<=message.notificationRevision;
+}
 function storedResultBody(message,goal,task) {
   const e=message.resultEvidence;
-  const bound=message.role==='assistant'&&message.status==='received'&&message.audience==='background'&&
-    goal&&goal.id===message.goalId&&task&&task.goalId===goal.id&&task.id===message.taskId&&
-    eventId(message.notificationEventId)&&message.notificationEventId===message.eventId&&
-    Number.isSafeInteger(message.notificationRevision)&&message.notificationRevision>0&&message.notificationRevision<=task.revision&&
-    Number.isSafeInteger(message.taskExecutionRevision)&&message.taskExecutionRevision>0&&message.taskExecutionRevision<=message.notificationRevision&&
-    validResultEvidence(e);
-  if(!bound)return false;
+  if(!boundResultMessage(message,goal)||!validExecutionRevision(message)||!task||
+      task.goalId!==goal.id||task.id!==message.taskId||message.notificationRevision>task.revision)return false;
   if(message.notificationRevision<task.revision)return true;
   return !!task.execution?.records.some(item=>e.kind==='calculation'
       ?item.kind==='calculation'&&item.outcome==='calculated'&&item.calculationReceiptId===e.id
       :item.kind==='research'&&item.outcome==='researched'&&item.recommendationEventId===e.id);
 }
-function cachedResultBody(message,goals) {
-  const goal=goals[message.goalId],task=goal?.tasks.find(task=>task.id===message.taskId);
-  return storedResultBody(message,goal,task);
-}
-
 const freshResult = value => {
   const age=Date.now()-Date.parse(value);
   return age>=-60_000 && age<=600_000;
@@ -549,7 +549,7 @@ function visibleScope(state) {
 // 入参已经是范围内且可见的消息（见 visibleScope）。只有最新的一条原话还等着答复——
 // 更新的原话会取代它（服务端把旧工作判为 conflicted_input），而答复总是落在同一会话里、排在原话之后。
 // 本机刚提交、还没有服务端 seq 的原话视为最新。
-function awaitingReply(messages,pending,error) {
+function awaitingReply(messages,waitingForDelivery) {
   let request;
   for (const message of messages) {
     if (message.role!=='user') continue;
@@ -561,7 +561,7 @@ function awaitingReply(messages,pending,error) {
   }
   if (!request||request.status==='failed'||request.status==='rejected') return null;
   // 队列里还在、同步也已报错，是明确的离线待同步，不再声称 Agent 正在回复。
-  if (pending.has(request.eventId)&&error) return null;
+  if (waitingForDelivery(request.eventId)) return null;
   // 没有 seq 说明刚在本机提交，任何已存答复都早于它。
   if (!version(request.seq)) return request;
   const answered=messages.some(message=>message.role==='assistant'&&
@@ -599,20 +599,35 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       }
       let migratedReceipt=false;
       for (const [key,message] of Object.entries(saved.messages)) {
-        if (!record(message)||message.eventId!==key||!text(message.text,cachedResultBody(message,saved.goals)?RESULT_TEXT_LIMIT:2000)||
-          !['user','assistant','system'].includes(message.role)||(message.goalId!==undefined&&!id(message.goalId))) throw Error('bad cache');
+        if (!record(message)||message.eventId!==key||!['user','assistant','system'].includes(message.role)||
+          (message.goalId!==undefined&&!id(message.goalId))) throw Error('bad cache');
+        const goal=Object.hasOwn(saved.goals,message.goalId)?saved.goals[message.goalId]:undefined;
+        const task=goal?.tasks.find(item=>item.id===message.taskId);
+        // A bounded snapshot may omit an acknowledged result's task. Keep its identity for
+        // history paging; showing the private body still requires a matching execution record.
+        const offPageResult=!task&&boundResultMessage(message,goal)&&
+          (message.resultEvidence.kind!=='research'||message.resultEvidence.id===message.eventId)&&
+          (message.taskExecutionRevision===undefined||validExecutionRevision(message));
+        const completeBody=offPageResult?validExecutionRevision(message):storedResultBody(message,goal,task);
+        if (!text(message.text,completeBody?RESULT_TEXT_LIMIT:2000)) {
+          if (!task&&(message.taskId!==undefined||message.presentation==='execution')) {
+            delete saved.messages[key];
+            continue;
+          }
+          throw Error('bad cache');
+        }
         if (message.audience!==undefined&&!['conversation','background'].includes(message.audience)) throw Error('bad cache');
         if (message.recommendation!==undefined) {
           const r=message.role==='assistant'&&message.goalId&&safeRecommendation(message.recommendation);
           if (r) message.recommendation=r; else delete message.recommendation;
         }
         if(message.resultPresentation!==undefined) {
-          const presentation=cachedResultBody(message,saved.goals)&&safeResultPresentation(message.resultPresentation);
+          const presentation=completeBody&&safeResultPresentation(message.resultPresentation);
           if(presentation)message.resultPresentation=presentation;else delete message.resultPresentation;
         }
         if(message.resultEvidence!==undefined&&!validResultEvidence(message.resultEvidence))delete message.resultEvidence;
         if(message.notificationRevision!==undefined&&!version(message.notificationRevision))delete message.notificationRevision;
-        if (message.taskId!==undefined&&(!id(message.taskId)||!saved.goals[message.goalId]?.tasks.some(t=>t.id===message.taskId))) delete message.taskId;
+        if (message.taskId!==undefined&&!task&&!offPageResult) delete message.taskId;
         if (message.conversationId!==undefined&&!id(message.conversationId)) {
           // Older versions used the receipt's own event ID when the sender supplied no conversation.
           if (message.presentation!=='execution'||message.role!=='assistant'||message.status!=='received'||
@@ -688,6 +703,12 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     next.returnGoalId=candidate?.id??null;
   }
   restoreSelection(state);
+  // Old caches left terminal chat receipts only in the bounded diagnostics list.
+  const failures=readEventFailures(config);
+  if (Array.isArray(failures)) {
+    saveChatStatuses(failures.filter(row=>row?.status==='rejected'||row?.status==='conflict')
+      .map(row=>[row.event_id,'rejected']));
+  }
   function save(next) {
     if (disposed) throw Error('连接已切换');
     restoreSelection(next);
@@ -857,7 +878,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const scopedMessages=messages.filter(scope.inScope);
     const visibleMessages=scopedMessages.filter(scope.visible);
     return {...next,draftScope:draftScope(next),error:lastError,messages,scopedMessages,visibleMessages,
-      awaiting:awaitingReply(visibleMessages,pending,lastError||!canRequest())};
+      awaiting:awaitingReply(visibleMessages,eventId=>pending.has(eventId)&&
+        (next.messages[eventId]?.status==='retry'||lastError||!canRequest()))};
   }
   function draftScope(value=state) {
     const conversationScope = `conversation:${value.conversationId??'new'}`;
@@ -1288,6 +1310,37 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     onChange();
     return receipt.event_id;
   }
+  function saveChatStatuses(updates) {
+    if (!updates.length) return false;
+    const messages={...state.messages};
+    let changed=false;
+    for (const [eventId,status] of updates) {
+      const message=messages[eventId];
+      if (message?.role!=='user'||version(message.seq)||message.status===status) continue;
+      messages[eventId]={...message,status};
+      changed=true;
+    }
+    if (changed) {
+      const next={...state,messages};
+      try { save(next); } catch { state=next; }
+    }
+    return changed;
+  }
+  function recordChatDeliveries(batch,outcomes) {
+    if (!batch.length) return false;
+    const statuses=new Map(outcomes.map(row=>[row.event_id,row.status]));
+    const stopped=['retry','defer'].includes(outcomes.at(-1)?.status);
+    const updates=[];
+    for (const {event_id,envelope} of batch) {
+      if (envelope.event_type!=='along.user_message') continue;
+      const outcome=statuses.get(event_id);
+      if (outcome==='accepted'||outcome==='duplicate') updates.push([event_id,'received']);
+      else if (outcome==='rejected'||outcome==='conflict') updates.push([event_id,'rejected']);
+      // A stalled FIFO also leaves the unattempted tail waiting for upload.
+      else if (stopped&&(outcome===undefined||outcome==='retry'||outcome==='defer')) updates.push([event_id,'retry']);
+    }
+    return saveChatStatuses(updates);
+  }
   async function synchronize() {
     if (canReset()&&pendingReset()) {
       try { await resetWorkspace(); }
@@ -1308,9 +1361,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       if (!canRequest()) return;
       save({...state,pendingAck:[]});
     }
-    const pendingBefore=JSON.stringify([pendingEvents(config),readEventFailures(config)]);
+    const batch=pendingEvents(config);
+    const pendingBefore=JSON.stringify([batch,readEventFailures(config)]);
     // 还没确认状态的那条完成事实先不送达：等核对结果，别让服务端记成第二次完成。
-    const actions=new Map(pendingEvents(config).filter(row=>row.envelope?.payload?.occurrence_id||row.envelope?.payload?.suggestion_id)
+    const actions=new Map(batch.filter(row=>row.envelope?.payload?.occurrence_id||row.envelope?.payload?.suggestion_id)
       .map(row=>[row.event_id,row.envelope.payload]));
     const flushed=await flushEventQueue(config,{defer:item=>!canRequest()||generation!==workspaceVersion()||
       goalDeleted(item.envelope.goal_id)||conversationDeleted(item.envelope.causation_id)||deferredCompletion(item)});
@@ -1325,8 +1379,9 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
         else save({...state,occurrenceReceipts:{...state.occurrenceReceipts,[action.occurrence_id]:action.expected_revision}});
       }
     }
-    recordDeliveryOutcomes(flushed?.outcomes);
-    if (JSON.stringify([pendingEvents(config),readEventFailures(config)])!==pendingBefore) onChange();
+    const chatChanged=recordChatDeliveries(batch,flushed.outcomes);
+    recordDeliveryOutcomes(flushed.outcomes);
+    if (chatChanged||JSON.stringify([pendingEvents(config),readEventFailures(config)])!==pendingBefore) onChange();
     // 分页游标：回放与普通同步都要按服务端给的 nextCursor 接着取页，不能跳回旧游标——
     // 目标快照可能落在后面几页，跳过去就永远读不到它。
     let pageCursor,notificationTasks;
