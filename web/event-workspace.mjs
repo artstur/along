@@ -437,7 +437,7 @@ export function safeWorkspaceGoal(snapshot) {
     tasks:cleanTasks,hasAutomaticTasks:snapshot.hasAutomaticTasks===true,layout,dataSources:safeDataSources(snapshot.dataSources)};
 }
 
-function safeMessage(message,item) {
+function safeMessage(message,item,previous) {
   if (!record(message)||!text(message.id,300)||!(id(message.eventId)||item.payload.presentation==='execution'&&eventId(message.eventId))||!['user','assistant','system'].includes(message.role)||
       !['inbound','outbound'].includes(message.direction)||!version(message.seq)||message.seq<1||
       (message.causationId!==undefined&&!id(message.causationId))||
@@ -471,6 +471,13 @@ function safeMessage(message,item) {
   }
   const presentation=scopedResult?safeResultPresentation(item.payload.result_presentation):null;
   if(presentation)clean.resultPresentation=presentation;
+  // A compatibility replay uses today's bounded task snapshot. Retain only the already
+  // cached product fields when the original execution can still be identified exactly.
+  if(!task&&previous&&item.payload.notification?.kind==='task_result'&&sameCachedExecution(clean,previous,goal)&&
+      (item.payload.result_text===undefined||item.payload.result_text===previous.text)) {
+    clean.text=previous.text;
+    if(previous.resultPresentation)clean.resultPresentation=previous.resultPresentation;
+  }
   return clean;
 }
 
@@ -486,6 +493,14 @@ function boundResultMessage(message,goal) {
 function validExecutionRevision(message) {
   return Number.isSafeInteger(message.taskExecutionRevision)&&message.taskExecutionRevision>0&&
     message.taskExecutionRevision<=message.notificationRevision;
+}
+function sameCachedExecution(message,previous,goal) {
+  if(!boundResultMessage(message,goal)||!validExecutionRevision(message)||!validResultEvidence(previous.resultEvidence)||
+      !text(previous.text,RESULT_TEXT_LIMIT)||!wellFormedResultText(previous.text))return false;
+  const identity=['id','eventId','seq','goalId','taskId','conversationId','replyToMessageId','role','status','audience','presentation',
+    'notificationEventId','notificationRevision','taskExecutionRevision'];
+  return identity.every(key=>message[key]===previous[key])&&message.resultEvidence.kind===previous.resultEvidence.kind&&
+    message.resultEvidence.id===previous.resultEvidence.id;
 }
 function storedResultBody(message,goal,task) {
   const e=message.resultEvidence;
@@ -1504,7 +1519,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
           }
         }
         if (item.kind==='message') {
-          const message=safeMessage(item.payload.message,item);
+          const previous=replay&&item.seq<=state.cursor?state.messages[item.payload.message?.eventId]:undefined;
+          const message=safeMessage(item.payload.message,item,previous);
           if (!message.goalId&&next.deletedConversations?.includes(message.conversationId)) continue;
           next.messages[message.eventId]=message;
           if (item.goalId&&state.activeGoalId===null&&message.conversationId===state.conversationId) {
