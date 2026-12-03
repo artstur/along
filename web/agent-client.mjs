@@ -85,7 +85,7 @@ function recordFailure(eventId, receipt,config) {
  * - 401/404/5xx 与网络失败 → 保留待同步项，等下一次 flush 用同一份信封同号重试（BC-08-02）。
  * iOS 桥把非 2xx 的回执体挂在 Error.receipt 上（仅协议层透传，不带状态码时一律按可重试处理）。
  */
-async function sendQueuedEvent(config, item) {
+async function sendQueuedEvent(config, item, onRejected) {
   const envelope=JSON.stringify(item.envelope);
   let receipt;
   try {
@@ -109,6 +109,7 @@ async function sendQueuedEvent(config, item) {
   }
   if (receipt?.status === 'rejected' || receipt?.status === 'conflict') {
     recordFailure(item.event_id, receipt,config);
+    onRejected?.(item.envelope);
     dropPending(item.event_id,config,envelope);
     return {event_id:item.event_id, status:receipt.status, reason:receipt.reason, ...(taskId?{task_id:taskId}:{})};
   }
@@ -144,7 +145,7 @@ export async function queueEvent(config, envelope, {send=true}={}) {
  * `defer` 用来暂缓某一条待同步项：这一项暂时不能送达（调用方还没确认它的去向），与暂时性失败同样
  * 停止重投，保留顺序与至少一次语义——它仍留在队列里，下次重投照旧按原顺序、原 event_id 进行。
  */
-export async function flushEventQueue(config, {defer}={}) {
+export async function flushEventQueue(config, {defer,onRejected}={}) {
   let removed = 0, retried = 0;
   const outcomes = [];
   for (const item of pendingEvents(config)) {
@@ -152,7 +153,7 @@ export async function flushEventQueue(config, {defer}={}) {
       outcomes.push({event_id:item.event_id, status:'defer'});
       break;
     }
-    const outcome = await sendQueuedEvent(config, item);
+    const outcome = await sendQueuedEvent(config, item, onRejected);
     retried += 1;
     outcomes.push(outcome);
     if (outcome.status === 'retry') break;
