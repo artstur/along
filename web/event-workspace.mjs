@@ -549,7 +549,7 @@ function visibleScope(state) {
 // 入参已经是范围内且可见的消息（见 visibleScope）。只有最新的一条原话还等着答复——
 // 更新的原话会取代它（服务端把旧工作判为 conflicted_input），而答复总是落在同一会话里、排在原话之后。
 // 本机刚提交、还没有服务端 seq 的原话视为最新。
-function awaitingReply(messages,pending,error) {
+function awaitingReply(messages,waitingForDelivery) {
   let request;
   for (const message of messages) {
     if (message.role!=='user') continue;
@@ -561,7 +561,7 @@ function awaitingReply(messages,pending,error) {
   }
   if (!request||request.status==='failed'||request.status==='rejected') return null;
   // 队列里还在、同步也已报错，是明确的离线待同步，不再声称 Agent 正在回复。
-  if (pending.has(request.eventId)&&error) return null;
+  if (waitingForDelivery(request.eventId)) return null;
   // 没有 seq 说明刚在本机提交，任何已存答复都早于它。
   if (!version(request.seq)) return request;
   const answered=messages.some(message=>message.role==='assistant'&&
@@ -857,7 +857,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const scopedMessages=messages.filter(scope.inScope);
     const visibleMessages=scopedMessages.filter(scope.visible);
     return {...next,draftScope:draftScope(next),error:lastError,messages,scopedMessages,visibleMessages,
-      awaiting:awaitingReply(visibleMessages,pending,lastError||!canRequest())};
+      awaiting:awaitingReply(visibleMessages,eventId=>pending.has(eventId)&&
+        (next.messages[eventId]?.status==='retry'||lastError||!canRequest()))};
   }
   function draftScope(value=state) {
     const conversationScope = `conversation:${value.conversationId??'new'}`;
@@ -1288,6 +1289,30 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     onChange();
     return receipt.event_id;
   }
+  function recordChatDeliveries(batch,outcomes) {
+    if (!batch.length) return false;
+    const statuses=new Map(outcomes.map(row=>[row.event_id,row.status]));
+    const stopped=['retry','defer'].includes(outcomes.at(-1)?.status);
+    const messages={...state.messages};
+    let changed=false;
+    for (const {event_id,envelope} of batch) {
+      const message=messages[event_id];
+      if (envelope.event_type!=='along.user_message'||message?.role!=='user'||version(message.seq)) continue;
+      const outcome=statuses.get(event_id);
+      let status;
+      if (outcome==='accepted'||outcome==='duplicate') status='received';
+      // A stalled FIFO also leaves the unattempted tail waiting for upload.
+      else if (stopped&&(outcome===undefined||outcome==='retry'||outcome==='defer')) status='retry';
+      if (!status||message.status===status) continue;
+      messages[event_id]={...message,status};
+      changed=true;
+    }
+    if (changed) {
+      const next={...state,messages};
+      try { save(next); } catch { state=next; }
+    }
+    return changed;
+  }
   async function synchronize() {
     if (canReset()&&pendingReset()) {
       try { await resetWorkspace(); }
@@ -1308,9 +1333,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       if (!canRequest()) return;
       save({...state,pendingAck:[]});
     }
-    const pendingBefore=JSON.stringify([pendingEvents(config),readEventFailures(config)]);
+    const batch=pendingEvents(config);
+    const pendingBefore=JSON.stringify([batch,readEventFailures(config)]);
     // 还没确认状态的那条完成事实先不送达：等核对结果，别让服务端记成第二次完成。
-    const actions=new Map(pendingEvents(config).filter(row=>row.envelope?.payload?.occurrence_id||row.envelope?.payload?.suggestion_id)
+    const actions=new Map(batch.filter(row=>row.envelope?.payload?.occurrence_id||row.envelope?.payload?.suggestion_id)
       .map(row=>[row.event_id,row.envelope.payload]));
     const flushed=await flushEventQueue(config,{defer:item=>!canRequest()||generation!==workspaceVersion()||
       goalDeleted(item.envelope.goal_id)||conversationDeleted(item.envelope.causation_id)||deferredCompletion(item)});
@@ -1325,8 +1351,9 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
         else save({...state,occurrenceReceipts:{...state.occurrenceReceipts,[action.occurrence_id]:action.expected_revision}});
       }
     }
-    recordDeliveryOutcomes(flushed?.outcomes);
-    if (JSON.stringify([pendingEvents(config),readEventFailures(config)])!==pendingBefore) onChange();
+    const chatChanged=recordChatDeliveries(batch,flushed.outcomes);
+    recordDeliveryOutcomes(flushed.outcomes);
+    if (chatChanged||JSON.stringify([pendingEvents(config),readEventFailures(config)])!==pendingBefore) onChange();
     // 分页游标：回放与普通同步都要按服务端给的 nextCursor 接着取页，不能跳回旧游标——
     // 目标快照可能落在后面几页，跳过去就永远读不到它。
     let pageCursor,notificationTasks;
