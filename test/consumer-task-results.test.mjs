@@ -271,3 +271,53 @@ test('off-page task results survive offline reopen and require the matching hist
     }
   }
 });
+
+test('replaying the same off-page execution preserves its accepted body without trusting new result fields',async()=>{
+  installDomStub();
+  const body='先前已接纳的完整结果。'.repeat(240);
+  const first=wire('兼容预览',{result_text:body,result_presentation:presentation});
+  const current=snapshot();
+  current.tasks=[{id:'t_current',goalId:first.goalId,content:'当前快照里的任务',currentRevision:1,status:'open'}];
+  bridge([first,{seq:4,userId:config.userId,kind:'goal_updated',goalId:first.goalId,payload:{snapshot:current}}]);
+  const original=createEventWorkspace({config});
+  await original.sync();
+  original.setDraft('保留的草稿');
+  const saved=JSON.parse(localStorage.getItem(key));
+  delete saved.resultPresentationVersion;
+
+  async function replay(mutate) {
+    localStorage.setItem(key,JSON.stringify(saved));
+    const item=structuredClone(first);
+    item.payload.snapshot=current;
+    mutate(item);
+    bridge([item]);
+    const reopened=createEventWorkspace({config});
+    await reopened.sync();
+    assert.equal(reopened.view().error,'');
+    assert.equal(reopened.view().cursor,4);
+    assert.equal(reopened.draft(),'保留的草稿');
+    return reopened.view().messages[0];
+  }
+  for(const mutate of [()=>{},item=>{delete item.payload.result_text;delete item.payload.result_presentation;},
+    item=>{item.payload.result_presentation={...presentation,title:'未经核实的新标题'};}]) {
+    const message=await replay(mutate);
+    assert.equal(message.text,body);
+    assert.deepEqual(message.resultPresentation,presentation);
+  }
+  for(const mutate of [
+    item=>{item.taskId='t_unrelated';},
+    item=>{item.payload.calculation_receipt_id='calc_'+'b'.repeat(40);},
+    item=>{item.payload.message.id='msg_unrelated';},
+    item=>{item.payload.message.seq=7;},
+    item=>{item.payload.task_execution_revision=2;},
+    item=>{item.payload.notification.kind='recommendation_ready';},
+    item=>{item.payload.notification.revision=3;},
+    item=>{item.payload.conversation_id='other_conversation';},
+    item=>{item.payload.message.audience='conversation';},
+    item=>{item.payload.result_text='重新投影的不同正文。';}
+  ]) {
+    const message=await replay(mutate);
+    assert.equal(message.text,'兼容预览');
+    assert.equal(message.resultPresentation,undefined);
+  }
+});
