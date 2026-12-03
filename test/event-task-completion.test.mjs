@@ -90,6 +90,32 @@ test('scheduled reminders with unfinished prerequisites cannot be completed befo
   assert.equal(pendingEvents(config)[0].envelope.event_id,eventId);
 });
 
+test('manual completion uses the authenticated prerequisite projection and still respects a separate waiting condition',async()=>{
+  const item=taskItem(),tasks=item.payload.snapshot.tasks,dependent=tasks[0];
+  const parent='t_recurring';
+  tasks.push({id:parent,goalId:GOAL,content:'每日步数',status:'open',currentRevision:1});
+  const prerequisite={kind:'task_completed',task_id:parent};
+  const source={kind:'source_ready',provider:'okx',capability:'trading_account_summary'};
+  dependent.trigger={version:1,kind:'time',actor:'user',capability:'reminder',state:'scheduled',label:'按计划执行',
+    conditions:[prerequisite,source],notifyBefore:true,unmetTaskIds:['unrelated']};
+  const {workspace}=setup(({path})=>path==='/sync'?{items:[item]}:{acked:0});
+  await workspace.sync();
+  await assert.rejects(workspace.completeTask(dependent.id),/等待/);
+  const update=async(unmet,state)=>{
+    item.seq++;dependent.currentRevision++;
+    dependent.trigger={...dependent.trigger,unmetTaskIds:unmet,state};
+    await workspace.sync();
+  };
+  await update([parent],'scheduled');
+  await assert.rejects(workspace.completeTask(dependent.id),/等待/);
+  await update([],'waiting');
+  await assert.rejects(workspace.completeTask(dependent.id),/等待/);
+  await update([],'scheduled');
+  const id=await workspace.completeTask(dependent.id);
+  assert.equal(pendingEvents(config)[0].envelope.event_id,id);
+  assert.equal(pendingEvents(config)[0].envelope.task_id,dependent.id);
+});
+
 test('a late history page never overwrites the cache of the goal now shown',async()=>{
   const secondGoal='g_second';
   const snapshotOf=(id,title)=>({goal:{id,domain:'custom',status:'active',currentRevision:1},
@@ -373,7 +399,7 @@ test('the open task carries a completion key while the done task does not',async
   assert.doesNotMatch(dom.app.innerHTML,/早起的散步/);
   assert.match(dom.app.innerHTML,/data-action="event-task-history"/);
   await dom.click({action:'event-task-history'});
-  assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已完成<\/button>/);
+  assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已结束<\/button>/);
   assert.match(dom.app.innerHTML,/class="goal-switch"/);
   assert.match(dom.app.innerHTML,/<section class="goal-card"><h1>睡眠目标<\/h1>/);
   assert.doesNotMatch(dom.app.innerHTML,/event-task-history-back/);
@@ -703,7 +729,7 @@ test('the confirmation copy explains this occurrence and the next one without ch
   const {dom}=await pageFixture();
   await dom.click({action:'event-task-complete',taskId:'t_repeat'});
   const copy=document.querySelector('#sheet').innerHTML;
-  assert.match(copy,/本次将移入已完成；下一期到准备时间后会出现在待完成。/);
+  assert.match(copy,/本次将移入已结束；下一期到准备时间后会出现在待完成。/);
   assert.doesNotMatch(copy,/仍在动态任务里|确认后任务会移入历史任务/);
   await sheetClick({action:'event-task-complete-cancel'});
   await dom.click({action:'event-task-complete',taskId:'t_open'});
@@ -735,7 +761,7 @@ test('a paged history card opens its own detail and returns to the same history 
   assert.match(dom.app.innerHTML,/返回历史任务/);
   // 返回时回到同一目标的已完成列表，分页结果仍在。
   await dom.click({action:'event-task-back'});
-  assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已完成<\/button>/);
+  assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已结束<\/button>/);
   assert.match(dom.app.innerHTML,/更早的历史任务/);
   assert.doesNotMatch(dom.app.innerHTML,/class="content event-task-detail"/);
   // 快照内的历史卡片同样能打开详情，并回到原分类。
@@ -743,7 +769,7 @@ test('a paged history card opens its own detail and returns to the same history 
   assert.match(dom.app.innerHTML,/class="content event-task-detail"/);
   assert.match(dom.app.innerHTML,/早起的散步/);
   await dom.click({action:'event-task-back'});
-  assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已完成<\/button>/);
+  assert.match(dom.app.innerHTML,/data-action="event-task-history" aria-current="page">已结束<\/button>/);
 });
 
 test('a one-off occurrence retries its original revision and event after a lost receipt',async()=>{
