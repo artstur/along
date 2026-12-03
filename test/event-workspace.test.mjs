@@ -828,3 +828,48 @@ test('binding the conversation to a goal keeps the waiting row and the original 
   assert.equal(view.awaiting?.eventId,sent,'绑定目标不结束等待：还没有任何可见回复');
   assert.equal(view.scopedMessages?.filter(message=>message.eventId===sent).length,1,'原话仍在可见范围里');
 });
+
+test('an upload retry and later queued inputs remain pending across a successful pull and a restart',async()=>{
+  let uploadsFail=true,replyReady=false,first,second;
+  const {workspace,calls}=setup(({path,body})=>{
+    if (path==='/events') {
+      if (uploadsFail) throw Error('upload timed out');
+      return {status:body.event_id===first?'duplicate':'accepted',event_id:body.event_id};
+    }
+    if (path==='/sync/ack') return {acked:body.seqs.length};
+    const items=[change(1,'拉取仍然成功')];
+    if (replyReady) {
+      items.push({seq:2,userId:config.userId,kind:'message',payload:{conversation_id:first,
+        message:{id:'msg_first',eventId:first,role:'user',direction:'inbound',text:'第一条',seq:2}}});
+      items.push({seq:3,userId:config.userId,kind:'message',payload:{conversation_id:first,
+        message:{id:'msg_second',eventId:second,role:'user',direction:'inbound',text:'第二条',seq:3}}});
+      items.push({seq:4,userId:config.userId,kind:'message',payload:{conversation_id:first,
+        message:{id:'msg_answer',eventId:'answer_retry',role:'assistant',direction:'outbound',text:'已收到第二条',seq:4}}});
+    }
+    return {items:items.filter(row=>row.seq>body.after_seq)};
+  });
+  first=await workspace.submit('第一条');
+  second=await workspace.submit('第二条');
+  const queue=pendingEvents(config);
+  assert.equal(workspace.view().awaiting?.eventId,second);
+  await workspace.sync();
+  assert.equal(workspace.view().error,'');
+  assert.equal(workspace.view().cursor,1);
+  assert.equal(workspace.view().awaiting,null);
+  assert.deepEqual(pendingEvents(config),queue);
+  assert.deepEqual(calls.filter(x=>x.path==='/events').map(x=>x.body),[queue[0].envelope]);
+
+  workspace.dispose();
+  const reopened=createEventWorkspace({config});
+  assert.equal(reopened.view().awaiting,null);
+  assert.deepEqual(reopened.view().visibleMessages.map(x=>x.status),['pending','pending']);
+  uploadsFail=false;
+  await reopened.sync();
+  assert.deepEqual(calls.filter(x=>x.path==='/events').slice(1).map(x=>x.body),queue.map(x=>x.envelope));
+  assert.equal(reopened.view().awaiting?.eventId,second);
+  assert.deepEqual(reopened.view().visibleMessages.map(x=>x.status),['received','received']);
+  replyReady=true;
+  await reopened.sync();
+  assert.equal(reopened.view().awaiting,null);
+  assert.equal(reopened.view().visibleMessages.at(-1).text,'已收到第二条');
+});
