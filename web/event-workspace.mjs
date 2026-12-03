@@ -219,7 +219,7 @@ function cleanTaskTrigger(t) {
   const valid=prerequisites.length>0&&Array.isArray(unmet)&&unmet.length<=prerequisites.length&&
     new Set(unmet).size===unmet.length&&unmet.every(taskId=>prerequisites.includes(taskId));
   return {trigger:{version:1,kind:t.kind,actor:t.actor,capability:t.capability,state:t.state,label:t.label,conditions,notifyBefore:t.notifyBefore,
-    ...(valid?{unmetTaskIds:unmet}:{})}};
+    ...(valid?{unmetTaskIds:unmet}:{}),...(conditions.length&&typeof t.conditionsReady==='boolean'?{conditionsReady:t.conditionsReady}:{})}};
 }
 
 // 完成事实台账（本地）：已提交但服务端快照尚未确认的任务。损坏的条目直接丢弃，不让整份缓存作废。
@@ -331,6 +331,7 @@ export function waitingTaskPrerequisites(task,goalTasks) {
   const trigger=task.trigger;
   if (task.status!=='open'||!trigger) return [];
   if (Array.isArray(trigger.unmetTaskIds)) return trigger.unmetTaskIds;
+  if (trigger.conditionsReady===true) return [];
   if (!['pending','scheduled','waiting'].includes(trigger.state)) return [];
   const prerequisites=trigger.conditions.filter(condition=>condition.kind==='task_completed').map(condition=>condition.task_id);
   // An event reminder can return to waiting after dispatch. The activation time and
@@ -343,10 +344,10 @@ export function waitingTaskPrerequisites(task,goalTasks) {
   })) return [];
   return prerequisites;
 }
-export function manualTaskBlocked(task,goalTasks) {
-  if (task.occurrence?.result==='unconfirmed') return false; // Backfill the original occurrence.
-  if (waitingTaskPrerequisites(task,goalTasks).length) return true;
+export function taskConditionsPending(task,goalTasks) {
   const t=task.trigger;
+  if (typeof t?.conditionsReady==='boolean') return !t.conditionsReady||Boolean(t.unmetTaskIds?.length);
+  if (waitingTaskPrerequisites(task,goalTasks).length) return true;
   if (t?.actor!=='user'||t.state!=='waiting') return false;
   if (t.conditions.some(c=>c.kind!=='task_completed')) return true;
   return Boolean(task.occurrence?.reminderRepeat&&t.conditions.length&&t.unmetTaskIds===undefined);
@@ -1030,7 +1031,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const goalId=state.activeGoalId, task=taskById(goalId,taskId,occurrenceId), o=task?.occurrence;
     if (!o||o.id!==occurrenceId||o.revision!==revision||task.status!=='open'||task.trigger?.actor!=='user'||
         !occurrenceActions(o,taskNow()).includes(action)) throw Error('本次安排已更新，请重新选择');
-    if (manualTaskBlocked(task,state.goals[goalId].tasks)) throw Error('等待前置任务完成或其他条件满足');
+    if (taskConditionsPending(task,state.goals[goalId].tasks)) throw Error('等待前置任务完成或其他条件满足');
     if (pendingOccurrence(o)) throw Error('本次操作正在提交');
     const kind='task.'+action;
     const receipt=await queueEvent(config,{event_type:'along.message',kind,goal_id:goalId,task_id:taskId,
@@ -1049,7 +1050,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const goalId=state.activeGoalId, goal=goalId?state.goals[goalId]:undefined;
     const task=goal?.tasks.find(item=>item.id===taskId);
     if (!goal||!task||task.occurrence||task.status!=='open'||task.trigger?.actor==='agent') throw Error('该任务当前不可完成');
-    if (manualTaskBlocked(task,goal.tasks)) throw Error('等待前置任务完成或其他条件满足');
+    if (taskConditionsPending(task,goal.tasks)) throw Error('等待前置任务完成或其他条件满足');
     if (pendingTaskCompletions().has(taskId)) throw Error('完成反馈已提交');
     const completedAt=new Date().toISOString();
     const assembled=assembleEnvelope({event_type:'along.message',kind:'task.completed',occurred_at:completedAt,
@@ -1594,7 +1595,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       const active=notificationTasks?Array.from(notificationTasks,([id,tasks])=>({id,tasks})).filter(goal=>!goalDeleted(goal.id)):cached;
       const now=taskNow();
       const isActive=task=>task.status==='open'&&!historicalTask(task,now);
-      const reminders=active.flatMap(g=>g.tasks.filter(t=>isActive(t)&&!t.occurrence?.weekly&&(!t.trigger||t.trigger.actor==='user'||t.trigger.notifyBefore===true)&&
+      const canRemind=(task,goal)=>isActive(task)&&!taskConditionsPending(task,state.goals[goal.id]?.tasks??goal.tasks);
+      const reminders=active.flatMap(g=>g.tasks.filter(t=>canRemind(t,g)&&!t.occurrence?.weekly&&(!t.trigger||t.trigger.actor==='user'||t.trigger.notifyBefore===true)&&
         (Date.parse(t.scheduledAt)>Date.now()||recurringPlan(t)))
         .map(t=>({goalId:g.id,taskId:t.id,revision:t.revision,scheduledAt:new Date(t.scheduledAt).toISOString(),body:t.occurrence?.arrangement.title??t.content,...(t.occurrence?{occurrenceId:t.occurrence.id}:{}),
           ...(recurringPlan(t)?{repeat:t.reminderPlan.repeat,timezone:t.reminderPlan.timezone,
@@ -1602,7 +1604,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
             ...(t.reminderPlan.repeat==='weekly'?{weekday:t.reminderPlan.weekday}:{})}:{})})));
       for (const goal of active) for (const task of scheduledTasks(goal.tasks)) {
         const o=task.occurrence;
-        if (o?.weekly&&isActive(task)&&Date.parse(o.arrangement.remind_at)>Date.now()) {
+        if (o?.weekly&&canRemind(task,goal)&&Date.parse(o.arrangement.remind_at)>Date.now()) {
           reminders.push({goalId:goal.id,taskId:task.id,revision:o.revision,occurrenceId:o.id,body:o.arrangement.title,scheduledAt:o.arrangement.remind_at});
         }
       }
