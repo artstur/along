@@ -75,7 +75,7 @@
               # （prepareCall 会拒掉显式 effort）。未列出的档位一律被固定为不可选。
               - id: MiniMax-M4
                 name: MiniMax M4
-                contextWindow: 204800
+                contextWindow: 1000000
                 reasoningEfforts:
                   low: low
 - id: agent-default-model
