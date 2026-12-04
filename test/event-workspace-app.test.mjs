@@ -455,6 +455,38 @@ test('automatic connection retries preserve the live draft focus and full select
   assert.equal(composing().selectionEnd,9);
 });
 
+test('chat keeps the active IME editor across reconnect and sync, then sends the committed candidate',async()=>{
+  const seed=boundSeed();seed['along.event-workspace.v1:u_app_b']=savedEventWorkspace();
+  const dom=installDomStub({storage:seed}),editor=trackComposingTextarea(dom);
+  document.visibilityState='visible';
+  window.AlongAgentBridge={request:async()=>{throw Error('offline');}};
+  await import('../web/app.mjs?ime-reconnect-and-sync');await settle();
+  await dom.click({action:'event-chat'});
+  const original=editor();original.focus();
+  await dom.app.dispatch('compositionstart',{target:original});
+  original.value='ni';
+  await dom.app.dispatch('input',{target:original});
+
+  const snapshot={goal:{id:'g_saved',domain:'custom',status:'active',currentRevision:1},
+    revision:{goalId:'g_saved',revision:1,title:'已设定的目标',status:'active'},tasks:[]};
+  const goal={seq:1,userId:'u_app_b',kind:'goal_updated',goalId:'g_saved',payload:{snapshot}};
+  const reply={seq:2,userId:'u_app_b',kind:'message',goalId:'g_saved',
+    payload:{snapshot,message:{id:'m_ime',eventId:'e_ime',role:'assistant',direction:'outbound',text:'一条同步的回复',seq:2}}};
+  const requests=installEventBridge({syncItems:[goal,reply]});
+  await dom.tick(3000);await settle();
+  assert.equal(JSON.parse(dom.storage.get('along.event-workspace.v1:u_app_b')).cursor,2);
+  assert.equal(editor(),original,'a browser-owned candidate range cannot move to a replacement textarea');
+  assert.equal(document.activeElement,original);
+  original.value='你';
+  await dom.app.dispatch('compositionend',{target:original});
+  await dom.app.dispatch('input',{target:original});
+  await settle();
+  assert.match(dom.app.innerHTML,/一条同步的回复/);
+  assert.equal(editor().value,'你');
+  await dom.submitForm('agent-form',{message:editor().value});await settle();
+  assert.deepEqual(requests.filter(item=>item.path==='/events').map(item=>item.body.payload.text),['你']);
+});
+
 test('a draft in the real composing element never migrates from an archived goal to a fresh conversation',async()=>{
   const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
   const composing=trackComposingTextarea(dom);
@@ -476,11 +508,14 @@ test('a draft in the real composing element never migrates from an archived goal
   // A same-scope poll must retain the actual input and its focused selection.
   await dom.tick(3000);await settle();
   assert.equal(composing().value,'Supplement intended for old goal');
+  const oldEditor=composing();oldEditor.focus();
+  await dom.app.dispatch('compositionstart',{target:oldEditor});
   const archived=structuredClone(snapshot);
   Object.assign(archived.goal,{status:'archived',currentRevision:2});
   Object.assign(archived.revision,{status:'archived',revision:2});
   bridge.syncItems.push({seq:2,userId:'u_app_b',kind:'goal_updated',goalId:'g_draft',payload:{snapshot:archived}});
   await dom.tick(3000);await settle();
+  assert.notEqual(composing(),oldEditor,'archiving the editing scope must replace its IME session');
   assert.equal(composing().value,'','the new conversation must not inherit another goal’s text');
   const cache=JSON.parse(localStorage.getItem('along.event-workspace.v1:u_app_b'));
   assert.equal(cache.drafts['goal:g_draft'],'Supplement intended for old goal');

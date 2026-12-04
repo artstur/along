@@ -65,6 +65,7 @@ let nicknameDraft = null;
 let nicknameDraftScope = null;
 let agentBusy = false;
 let agentBusyOwner = null;
+let chatComposition=null;
 let connectionBusy = false;
 let agentConfig=validConfig(readStored(AGENT_KEY,{}))??{};
 let agentConnection = {status:agentConfig.token?'checking':'unconfigured',error:''};
@@ -251,9 +252,11 @@ async function refreshAgentConnection() {
     }
     if (status.along!==true||status.ready!==true||!validUserId(status.userId))
       throw Error('Along 服务尚未就绪');
+    const previousWorkspace=eventWorkspace;
     connectEventWorkspace(status.userId);
     agentConnection={status:'ready',error:'',httpStatus:null,workspaceReset:status.workspaceReset,goalDelete:status.goalDelete};
-    render();
+    if (previousWorkspace===eventWorkspace && screen==='agent') renderEventUpdate();
+    else render();
     void eventWorkspace.sync();
     void syncNickname();
     if (screen==='memory') void readMemoryDocument();
@@ -1158,12 +1161,25 @@ function renderEventUpdate() {
     if (screen!=='settings') screen='home';
     waitingForSavedGoal=false;
   }
+  renderWorkspaceContent();
+  const pending=pendingRecommendationOpen;
+  if (pending?.binding===eventWorkspaceBinding&&eventWorkspace.view().messages.some(m=>m.goalId===pending.route.goalId&&m.notificationEventId===pending.route.eventId)) {
+    pendingRecommendationOpen=null;void openEventNotification(pending.route,true);
+  }
+}
+function renderWorkspaceContent() {
   // Preserve live input only within the same draft scope. A sync can archive the goal and
   // move the composer to a fresh conversation; that scope must use its own persisted draft.
   const input=app.querySelector('#agent-form textarea');
   const sameScope=input?.dataset.draftScope===eventWorkspace.view().draftScope;
   const draft=input?.value,selectionStart=input?.selectionStart,selectionEnd=input?.selectionEnd;
   const focused=document.activeElement===input;
+  // The OS tracks the candidate range on this exact node. A replacement would
+  // commit the phonetic spelling as ordinary text before the user selects a word.
+  if (chatComposition && chatComposition.input===input && screen==='agent' && sameScope && focused) {
+    chatComposition.needsRender=true;
+    return;
+  }
   const scroller=app.querySelector('.agent-scroll');
   const scrollTop=scroller?.scrollTop??0;
   const follow=scroller&&(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<80);
@@ -1180,12 +1196,9 @@ function renderEventUpdate() {
     const top=follow?lastMessageScrollTop(nextScroller):(anchoredScrollTop(nextScroller,anchor)??scrollTop);
     nextScroller.scrollTo({top,behavior:'instant'});
   }
-  const pending=pendingRecommendationOpen;
-  if (pending?.binding===eventWorkspaceBinding&&eventWorkspace.view().messages.some(m=>m.goalId===pending.route.goalId&&m.notificationEventId===pending.route.eventId)) {
-    pendingRecommendationOpen=null;void openEventNotification(pending.route,true);
-  }
 }
 function render() {
+  chatComposition=null;
   if (screen!=='memory') clearMemoryDocument();
   // Event sync redraws the workspace. Keep unsent connection fields only in the
   // currently open panel so a sync cannot close it while someone is pairing.
@@ -1311,6 +1324,18 @@ app.addEventListener('keydown',event=>{
 });
 document.addEventListener('click',event=>{
   if(!event.target.closest?.('[data-goal-menu]'))closeGoalMenus();
+});
+app.addEventListener('compositionstart',event=>{
+  if (event.target.matches?.('#agent-form textarea')) chatComposition={input:event.target,needsRender:false};
+});
+app.addEventListener('compositionend',event=>{
+  if (chatComposition?.input!==event.target) return;
+  const {input,needsRender}=chatComposition;
+  chatComposition=null;
+  // Some keyboards deliver the final input event after compositionend.
+  if (needsRender) setTimeout(()=>{
+    if (input===app.querySelector('#agent-form textarea')) renderEventUpdate();
+  },0);
 });
 app.addEventListener('input', event => {
   if (event.target.matches?.('#nickname-form [name="nickname"]')) {
