@@ -68,7 +68,7 @@ function preserved(dom,original,{online=false}={}) {
   assert.deepEqual(dom.read(SHARE).dailyDelegation,grant);assert.equal(dom.read(SHARE).dailyRevokedAt,undefined);
   for (const call of dom.calls) {
     if (call.path==='/profile') assert.deepEqual(call.body,{},'recovery may only read the nickname');
-    else assert.ok(['/connection/status','/sync'].includes(call.path),'recovery must never submit a user message or reconfigure the Host');
+    else assert.ok(['/connection/status','/sync','/requests/status','/results/status'].includes(call.path),'recovery must never submit a user message or reconfigure the Host');
   }
   assert.ok(dom.notifications.every(call=>['eventTaskOpened',...(online?['eventTaskSync']:[])].includes(call.action)),'offline recovery must never reissue or withdraw a notification');
 }

@@ -1,11 +1,12 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=156';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=156';
-import {validateGoalReply} from './goal-agent-core.mjs?v=156';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=156';
-import {safeRecommendation} from './recommendations.mjs?v=156';
-import {safeDataSources} from './data-sources.mjs?v=156';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=156';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=156';
+import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=157';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=157';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=157';
+import {validateGoalReply} from './goal-agent-core.mjs?v=157';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=157';
+import {safeRecommendation} from './recommendations.mjs?v=157';
+import {safeDataSources} from './data-sources.mjs?v=157';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=157';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=157';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -610,7 +611,7 @@ function awaitingReply(messages,waitingForDelivery) {
 }
 
 export function createEventWorkspace({config,onChange=()=>{},onNotifications,onWorkspaceReset,onResetConfirmed,onGoalDeleted,
-  canSync=()=>true,canReset=()=>false,canDelete=()=>false}) {
+  canSync=()=>true,canReset=()=>false,canDelete=()=>false,continuity=false}) {
   if (!id(config?.userId)) throw Error('缺少服务端绑定用户');
   bindEventAuthority(config);
   const key=eventStorageKey(EVENT_WORKSPACE_KEY,config);
@@ -909,6 +910,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     }
     return next;
   }
+  let continuityCurrent=false,continuityStatus='unknown';
   function view() {
     const next=recoverPending(),failures=readEventFailures(config),pending=new Set(pendingEvents(config).map(item=>item.event_id));
     const messages=Object.values(next.messages).map(message=>({...message,
@@ -917,9 +919,16 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const scope=visibleScope(next);
     const scopedMessages=messages.filter(scope.inScope);
     const visibleMessages=scopedMessages.filter(scope.visible);
-    return {...next,draftScope:draftScope(next),error:lastError,messages,scopedMessages,visibleMessages,
-      awaiting:awaitingReply(visibleMessages,eventId=>pending.has(eventId)&&
-        (next.messages[eventId]?.status==='retry'||lastError||!canRequest()))};
+    const continuity=cleanContinuity(next.continuity);
+    continuity.results=continuity.results.filter(r=>{
+      if (!isActiveGoal(next,r.goal_id)||taskById(r.goal_id,r.task_id)?.status==='cancelled') return false;
+      const message=messages.find(m=>m.eventId===r.event_id||m.notificationEventId===r.event_id);
+      return !message?.recommendation?.validUntil||Date.parse(message.recommendation.validUntil)>taskNow();
+    });
+    const waiting=awaitingReply(visibleMessages,eventId=>pending.has(eventId)&&(next.messages[eventId]?.status==='retry'||lastError||!canRequest()));
+    const execution=continuityCurrent&&continuity.requests.find(r=>r.event_id===waiting?.eventId);
+    return {...next,continuity,continuityStatus,execution,draftScope:draftScope(next),error:lastError,messages,scopedMessages,visibleMessages,
+      awaiting:execution&&!['queued','running','waiting'].includes(execution.state)?null:waiting};
   }
   function draftScope(value=state) {
     const conversationScope = `conversation:${value.conversationId??'new'}`;
@@ -1389,6 +1398,82 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     }
     return saveChatStatuses(updates);
   }
+  let continuityFlight;
+  function continuityCall(path,body) {
+    let timer;
+    return Promise.race([agentCall(config,path,body),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('连续状态读取超时')),4000);timer?.unref?.();})]).finally(()=>clearTimeout(timer));
+  }
+  function refreshContinuity() {
+    if(continuityFlight)return continuityFlight;
+    continuityFlight=readContinuity().finally(()=>{continuityFlight=null;});return continuityFlight;
+  }
+  async function readContinuity() {
+    const generation=workspaceVersion(),current=()=>canRequest()&&generation===workspaceVersion();
+    continuityCurrent=false;continuityStatus='checking';
+    let c=cleanContinuity(state.continuity);
+    for (const row of c.seenQueue.slice(0,3)) {
+      if (!current()) return;
+      try {
+        const answer=await continuityCall('/results/seen',{task_id:row.task_id,result_id:row.result_id,result_revision:row.result_revision,workspace_version:generation});
+        if (!current()) return;
+        if (answer?.version===1&&['seen','already_seen'].includes(answer.status)) {
+          c=cleanContinuity(state.continuity);
+          c.seenQueue=c.seenQueue.filter(r=>resultKey(r)!==resultKey(row));
+          save({...state,continuity:c});
+        }
+      } catch(error) {
+        if (!current()) return;
+        if ([404,409].includes(error?.status)) {
+          c=cleanContinuity(state.continuity);
+          c.seenQueue=c.seenQueue.filter(r=>resultKey(r)!==resultKey(row));
+          c.results=c.results.filter(r=>resultKey(r)!==resultKey(row));
+          save({...state,continuity:c});
+        }
+      }
+    }
+    const requests=Object.values(state.messages).filter(m=>m.role==='user'&&m.status!=='pending'&&m.status!=='rejected').slice(-50);
+    const tasks=[...new Set([...Object.values(state.goals).filter(g=>g.status==='active').sort((a,b)=>(b.id===state.activeGoalId)-(a.id===state.activeGoalId)).flatMap(g=>g.tasks),...(state.history?.tasks??[]),...(state.automaticPage?.tasks??[])].filter(t=>t.status!=='cancelled'&&isActiveGoal(state,t.goalId)).map(t=>t.id))].slice(0,200);
+    try {
+      if (requests.length) {
+        const response=await continuityCall('/requests/status',{event_ids:requests.map(m=>m.eventId),workspace_version:generation});
+        if (!current()) return;
+        if (response?.version!==1||!Array.isArray(response.items)||response.items.some(r=>!requestState(r)||!requests.some(m=>m.eventId===r.event_id&&(!m.goalId||m.goalId===r.goal_id)&&(!m.conversationId||m.conversationId===r.conversation_id)))) {continuityStatus='unavailable';return;}
+        c.requests=response.items;continuityCurrent=true;
+        if(JSON.stringify(cleanContinuity(state.continuity).requests)!==JSON.stringify(c.requests)){save({...state,continuity:{...cleanContinuity(state.continuity),requests:c.requests}});onChange();}
+      }
+      const results=[];
+      for (let i=0;i<tasks.length;i+=50) {
+        const ids=tasks.slice(i,i+50),response=await continuityCall('/results/status',{task_ids:ids,workspace_version:generation});
+        if (!current()) return;
+        if(response?.version!==1||!Array.isArray(response.items)||response.items.some(r=>!resultState(r)||!ids.includes(r.task_id)||!taskById(r.goal_id,r.task_id))) {continuityStatus='unavailable';return;}
+        results.push(...response.items);
+      }
+      continuityStatus='ready';
+      c.seenQueue=cleanContinuity(state.continuity).seenQueue;
+      c.results=results.map(r=>c.seenQueue.some(q=>resultKey(q)===resultKey(r))?{...r,seen:true}:r);
+      if(JSON.stringify(cleanContinuity(state.continuity))!==JSON.stringify(c)) {save({...state,continuity:c});onChange();}
+    } catch(error) {continuityStatus=error?.status===404?'unsupported':'unavailable'; /* Existing sync remains authoritative. */ }
+  }
+  const resumeFlights=new Map();
+  function resumeRequest(eventId) {
+    if(resumeFlights.has(eventId)) return resumeFlights.get(eventId);
+    const flight=resumeOriginalRequest(eventId).finally(()=>resumeFlights.delete(eventId));
+    resumeFlights.set(eventId,flight);return flight;
+  }
+  async function resumeOriginalRequest(eventId) {
+    const generation=workspaceVersion(),row=cleanContinuity(state.continuity).requests.find(r=>r.event_id===eventId);
+    if (!continuityCurrent||!row?.can_resume) return;
+    try { await agentCall(config,'/requests/resume',{event_id:eventId,workspace_version:generation,revision:row.revision}); }
+    finally { if (canRequest()&&generation===workspaceVersion()) await refreshContinuity(); }
+  }
+  function markResultSeen(resultId,resultRevision) {
+    const c=cleanContinuity(state.continuity),row=c.results.find(r=>r.result_id===resultId&&r.result_revision===resultRevision);
+    if (!row||row.seen||goalDeleted(row.goal_id)||!isActiveGoal(state,row.goal_id)) return;
+    if (!c.seenQueue.some(r=>resultKey(r)===resultKey(row))) c.seenQueue.push(row);
+    c.results=c.results.map(r=>resultKey(r)===resultKey(row)?{...r,seen:true}:r);
+    save({...state,continuity:c});
+    if(canRequest())void refreshContinuity();
+  }
   async function synchronize() {
     if (canReset()&&pendingReset()) {
       try { await resetWorkspace(); }
@@ -1642,10 +1727,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     if (flight) return afterCurrent?flight.then(()=>sync()):flight;
     const beforeError=lastError;
     flight=synchronize().then(()=>{lastError='';}).catch(error=>{lastError=error?.message||'同步未完成';})
-      .finally(()=>{flight=null;if(!disposed&&lastError!==beforeError) onChange();});
+      .finally(()=>{flight=null;if(!disposed&&lastError!==beforeError) onChange();if(continuity&&canRequest())void refreshContinuity();});
     return flight;
   }
-  return {view,draft,setDraft,select,leaveConversation,prepareRecommendationFeedback,actOnSuggestion,pendingSuggestion,actOnOccurrence,pendingOccurrence,automaticTasks,occurrenceFailure,completeTask,pendingTaskCompletions,acceptedTaskCompletions,loadHistoryPage,historyTasks,historyExhausted,taskNow,taskById,loadNotificationTask,submit,sync,workspaceVersion,pendingReset,resetWorkspace,
+  return {view,refreshContinuity,resumeRequest,markResultSeen,draft,setDraft,select,leaveConversation,prepareRecommendationFeedback,actOnSuggestion,pendingSuggestion,actOnOccurrence,pendingOccurrence,automaticTasks,occurrenceFailure,completeTask,pendingTaskCompletions,acceptedTaskCompletions,loadHistoryPage,historyTasks,historyExhausted,taskNow,taskById,loadNotificationTask,submit,sync,workspaceVersion,pendingReset,resetWorkspace,
     goalDeleted,pendingGoalDelete,deleteGoal,
     dispose:()=>{clearTimeout(boundaryTimer);disposed=true;retireEventAuthority(config);}};
 }
