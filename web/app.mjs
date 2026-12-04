@@ -1,12 +1,12 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=154';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=154';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=154';
-import {recommendationCard} from './recommendations.mjs?v=154';
-import {dataSourceProvider} from './data-sources.mjs?v=154';
-import {taskResultBodyRelevant} from './task-results.mjs?v=154';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=154';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=154';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=154';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=155';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=155';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=155';
+import {recommendationCard} from './recommendations.mjs?v=155';
+import {dataSourceProvider} from './data-sources.mjs?v=155';
+import {taskResultBodyRelevant} from './task-results.mjs?v=155';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=155';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=155';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=155';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -57,6 +57,7 @@ let screen = 'home';
 let settingsFrom = 'home';
 let nativeLocationStatus;
 let memoryDocument=null,memoryRequest=null,memoryFailed=false;
+let memoryOffline=globalThis.navigator?.onLine===false;
 let locationStatusRequest = 0;
 // 设置页里正在输入、尚未保存的昵称。null 表示没在编辑，页面显示已保存的值。
 // 草稿要带上它属于哪一对身份：换绑到另一台 Host（或另一个 UID）之后，
@@ -564,6 +565,7 @@ function clearMemoryDocument() {
 }
 
 function refreshChangedMemory() {
+  if (screen!=='memory') return;
   clearMemoryDocument();
   render();
   void readMemoryDocument();
@@ -573,6 +575,10 @@ async function readMemoryDocument() {
   if (screen!=='memory'||memoryRequest) return;
   const config=agentConfig,userId=currentUserId(),workspace=eventWorkspace?.workspaceVersion();
   if (!userId||!config.token) return;
+  if (memoryOffline) {
+    if (!memoryFailed) {memoryFailed=true;render();}
+    return;
+  }
   const request={};
   memoryRequest=request;
   const current=()=>screen==='memory'&&memoryRequest===request&&agentConfig===config&&currentUserId()===userId;
@@ -585,7 +591,10 @@ async function readMemoryDocument() {
         (value.updated_at!==null&&(typeof value.updated_at!=='string'||!Number.isFinite(Date.parse(value.updated_at))))||
         !Array.isArray(value.sections)||value.sections.some(section=>!section||typeof section.title!=='string'||
           !Array.isArray(section.paragraphs)||section.paragraphs.some(paragraph=>typeof paragraph!=='string'))) throw Error('记忆文档响应无效');
-    if (value.workspace_version<Math.max(nowWorkspace??workspace??0,memoryDocument?.workspace_version??0)) return;
+    if (value.workspace_version<Math.max(nowWorkspace??workspace??0,memoryDocument?.workspace_version??0)) {
+      if (!memoryDocument) throw Error('记忆文档版本已过期');
+      return;
+    }
     const changed=memoryFailed||memoryDocument?.version!==value.version||memoryDocument?.updated_at!==value.updated_at||
       memoryDocument?.workspace_version!==value.workspace_version;
     memoryDocument=value;
@@ -838,7 +847,7 @@ function suggestionChoices(occurrenceId) {
   const goal=view.goals[view.activeGoalId];
   return (goal?.suggestions??[]).filter(s=>s.occurrenceId===occurrenceId&&Date.parse(s.expiresAt)>eventWorkspace.taskNow()).map(s=>{
     const pending=eventWorkspace.pendingSuggestion(s);
-    // 准备时间前这条建议只读：一次性待办的卡片已经提前展示，操作不能跟着提前开放（ATS-156）。
+    // 各类建议共用下方提交入口的可操作时间判定。
     const open=suggestionActionOpen(goal,s,eventWorkspace.taskNow());
     const control=(choice,label,option)=>open?`<button class="task-detail-link" data-action="event-suggestion" data-id="${esc(s.id)}" data-version="${s.version}" data-choice="${choice}" ${option?`data-option="${esc(option)}"`:''} ${pending?'disabled':''}>${label}</button>`:'';
     return `<section class="event-suggestion">${s.title?`<strong>${esc(s.title)}</strong><p>${esc(s.detail)}</p><p>${esc(eventTaskStamp(s.scheduledAt,s.timezone))}</p>`:''}${s.options.map(o=>`<p>${esc(o.title)}${o.reason?' · '+esc(o.reason):''}${o.conditions?.length?' · '+esc(o.conditions.join('，')):''} ${control('accepted','接受',o.id)}</p>`).join('')}${pending?'提交中':control('ignored','忽略')}</section>`;
@@ -1587,12 +1596,14 @@ function syncVisibleWorkspace(retryOnly=false) {
 function resumeNativeHealth() {
   lastNotificationCheck=0;
   syncVisibleWorkspace();
-  void readMemoryDocument();
+  refreshChangedMemory();
   void refreshFromNative();
 }
 window.addEventListener('pageshow',resumeNativeHealth);
-window.addEventListener('focus', () => {void refreshFromNative();void readMemoryDocument();});
-window.addEventListener('along-foreground', () => void readMemoryDocument());
+window.addEventListener('focus', () => {void refreshFromNative();refreshChangedMemory();});
+window.addEventListener('along-foreground',refreshChangedMemory);
+window.addEventListener('offline',()=>{memoryOffline=true;refreshChangedMemory();});
+window.addEventListener('online',()=>{memoryOffline=false;void readMemoryDocument();});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumeNativeHealth(); });
 setInterval(()=>{
   if (document.visibilityState!=='hidden') {syncVisibleWorkspace(true);void readMemoryDocument();}
