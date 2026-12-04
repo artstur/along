@@ -448,7 +448,7 @@ enum AlongConnectionStore {
 
 struct AlongWebView: UIViewRepresentable {
     @ObservedObject var bridge: AlongBridgeModel
-    private let site = URL(string: "along://app/index.html?build=158")!
+    private let site = URL(string: "along://app/index.html?build=159")!
 
     func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
 
@@ -800,7 +800,7 @@ struct AlongWebView: UIViewRepresentable {
                   components.user == nil, components.password == nil,
                   components.path.isEmpty, components.query == nil, components.fragment == nil,
                   let path = input["path"] as? String,
-                  (["/pair", "/connection/status", "/events", "/sync", "/sync/ack", "/profile", "/memory/document", "/workspace/reset", "/goals/delete"].contains(path) || (privateNotificationRequest && ["/notifications/device","/notifications/scheduled"].contains(path)) || (privateSourceRequest && ["/sources/device", "/sources/location"].contains(path))),
+                  (["/pair", "/connection/status", "/events", "/sync", "/sync/ack", "/profile", "/memory/document", "/workspace/reset", "/goals/delete", "/chat/images/stage"].contains(path) || (privateNotificationRequest && ["/notifications/device","/notifications/scheduled"].contains(path)) || (privateSourceRequest && ["/sources/device", "/sources/location"].contains(path))),
                   let body = input["body"] as? [String: Any],
                   let url = URL(string: base + path)
             else { throw AgentBridgeError.invalidConfiguration }

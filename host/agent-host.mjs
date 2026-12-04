@@ -411,6 +411,20 @@ const server=createServer(proxySocket?{}:{key:tlsKey,cert:tlsCert},async(req,res
       const result=await deviceSourceRoute(input,who);
       return respond(res,result.status,result.value);
     }
+    // 聊天图片上传（ATS-216）：只有这一条路径放宽请求体，图片字节不进事件队列、不进 localStorage。
+    // 上限 1.5 MiB 覆盖「1 MiB 图片的 Base64 + 小 JSON 信封」，且低于两份边缘 nginx 配置现有的 3 MiB。
+    if (req.method==='POST'&&path==='/chat/images/stage') {
+      requireBridgeCredential();
+      await ensurePairingRegistered(who);
+      if (!registeredUsers.has(who.userId)) throw new HostError('配对身份尚未登记到 Along，请稍后重试',503);
+      const input=await readJsonBody(req,Math.ceil(1.5*1024*1024));
+      if (claimedIdentityField(input)) return respond(res,400,{error:'身份字段只能由配对会话提供'});
+      if (!stillPaired(who)) throw new HostError('配对已变更',403);
+      const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/chat/images/stage',{value:input,identity:who,timeout:30_000}));
+      if (!stillPaired(who)) throw new HostError('配对已变更',403);
+      // 上传回执只确认图片暂存；消息是否受理仍由 /events 的事件回执决定。
+      return respond(res,status,status===200?result:{error:status===409?'图片已更换或工作区已更新，请重新发送':'图片上传未完成'});
+    }
     if (req.method==='POST'&&path==='/connection/status') {
       requireBridgeCredential();
       await ensurePairingRegistered(who);
@@ -420,7 +434,7 @@ const server=createServer(proxySocket?{}:{key:tlsKey,cert:tlsCert},async(req,res
       if (capabilities.workspaceVersion>0&&req.headers['x-along-workspace-protocol']!=='1')
         throw new HostError('请更新 Along App 后继续同步',426);
       return respond(res,200,{along:true,ready:true,eventProtocol:1,userId:who.userId,
-        workspaceReset:capabilities.workspaceReset,goalDelete:capabilities.goalDelete});
+        workspaceReset:capabilities.workspaceReset,goalDelete:capabilities.goalDelete,chatImages:capabilities.chatImages});
     }
     if (req.method==='POST'&&newLinkPaths.has(path)) return await handleAlongNewLink(req,res,path);
     return respond(res,404,{error:'未找到接口'});
