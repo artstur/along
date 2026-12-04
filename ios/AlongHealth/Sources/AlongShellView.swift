@@ -448,7 +448,7 @@ enum AlongConnectionStore {
 
 struct AlongWebView: UIViewRepresentable {
     @ObservedObject var bridge: AlongBridgeModel
-    private let site = URL(string: "along://app/index.html?build=155")!
+    private let site = URL(string: "along://app/index.html?build=156")!
 
     func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
 
@@ -669,7 +669,7 @@ struct AlongWebView: UIViewRepresentable {
                     return
                 }
                 if body["operation"] as? String == "notification" {
-                    if ["readOnlyInventory","eventTaskSync","eventTaskOpened"].contains(body["action"] as? String ?? ""), origin.protocol != "along" || origin.host != "app" {
+                    if ["readOnlyInventory","eventTaskSync","eventTaskOpened","eventTaskDismissed"].contains(body["action"] as? String ?? ""), origin.protocol != "along" || origin.host != "app" {
                         Self.deliverAlongResult(id: id, result: ["ok":false,"error":"请在 Along 中查看提醒"], webView: webView)
                         return
                     }
@@ -737,14 +737,14 @@ struct AlongWebView: UIViewRepresentable {
             switch input["action"] as? String {
             case "readOnlyInventory":
                 return await EventTaskNotifications.shared.readOnlyInventory()
-            case "eventTaskSync", "eventTaskOpened":
+            case "eventTaskSync", "eventTaskOpened", "eventTaskDismissed":
                 guard let value = input["value"] as? [String:Any] else { throw AgentBridgeError.invalidConfiguration }
                 if input["action"] as? String == "eventTaskSync" {
                     let result = try await EventTaskNotifications.shared.synchronize(value)
                     if let version = value["workspaceVersion"] as? Int { PhoneSourceCoordinator.shared.reconcileWorkspace(version: version) }
                     return result
                 }
-                EventTaskNotifications.shared.opened(value)
+                EventTaskNotifications.shared.consumeRoute(value, opened: input["action"] as? String == "eventTaskOpened")
                 return [:]
             case "enable":
                 let granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])

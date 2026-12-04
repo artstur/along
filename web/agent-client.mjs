@@ -1,4 +1,4 @@
-import {assembleEnvelope} from './event-envelope.mjs?v=155';
+import {assembleEnvelope} from './event-envelope.mjs?v=156';
 
 export const AGENT_KEY = 'along.agent.v1';
 // 事件待同步队列（docs/stage-a-tech-design.md §2.2.7，SD-4：队列落 web 层，协议层组件、不接任何 UI）。
@@ -18,8 +18,13 @@ function writeStored(key, value) {
   localStorage.setItem(key, JSON.stringify(value));
 }
 
+export function pairingDeviceHint() {
+  return typeof window.AlongAgentBridge?.request==='function'?'':'请在 iPhone 的 Along App 中连接 Along';
+}
+
 export async function agentCall(config, path, body) {
-  if (!window.AlongAgentBridge?.request) throw Error('请在 iPhone 的 Along App 中连接 Along');
+  const hint=pairingDeviceHint();
+  if (hint) throw Error(hint);
   if (!config?.baseURL) throw Error('请先完成 Along 连接设置');
   if (path !== '/pair' && !config.token) throw Error('请先连接 Along');
   // bindingScopeId 是稳定的归属标识，不是凭证，也不发给模型。

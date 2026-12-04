@@ -58,6 +58,39 @@ test('picking the empty goal option starts the new-goal conversation with its em
   assert.match(html,/data-draft-scope="conversation:new"/,'新建目标继续使用未绑定会话的草稿作用域');
 });
 
+test('an incoming workspace change keeps the open goal menu on the highlighted option',async()=>{
+  const dom=installDomStub({storage:existingGoalStorage()});
+  document.visibilityState='visible';
+  const state={syncItems:[]};
+  installEventBridge(state);
+  await import('../web/app.mjs?goal-menu-sync');
+  await settle();
+  const oldOption={dataset:{goalId:''}},selected={dataset:{goalId:'g_existing'}};
+  const oldMenu={contains:element=>element===oldOption,querySelector:()=>selected};
+  const option=id=>({dataset:{goalId:id},focus(){document.activeElement=this;}});
+  const currentOption=option('g_existing'),newOption=option('');
+  const menu=dom.app.querySelector('[data-goal-menu="event-goal-select"]');
+  const options=menu.querySelector('.goal-menu-options');
+  options.hidden=true;
+  menu.queries.set('.goal-option[aria-checked="true"]',currentOption);
+  menu.querySelectorAll=()=>[newOption,currentOption];
+  const read=dom.app.querySelector.bind(dom.app);
+  let html=dom.app.innerHTML,firstRender=true;
+  Object.defineProperty(dom.app,'innerHTML',{get:()=>html,set:value=>{
+    html=value;firstRender=false;document.activeElement=null;
+  }});
+  dom.app.querySelector=selector=>selector==='.goal-menu-trigger[aria-expanded="true"]'
+    ?(firstRender?{closest:()=>oldMenu}:null):read(selector);
+  document.activeElement=oldOption;
+  state.syncItems.push({seq:1,userId:'u_app_b',kind:'goal_updated',goalId:'g_existing',payload:{snapshot:{
+    goal:{id:'g_existing',domain:'custom',status:'active',currentRevision:2},
+    revision:{goalId:'g_existing',revision:2,title:'更新后的目标',status:'active'},tasks:[]}}});
+  await dom.tick(3000);await settle();
+  assert.match(dom.app.innerHTML,/更新后的目标/);
+  assert.equal(options.hidden,false,'the new menu stays open after the old elements are replaced');
+  assert.equal(document.activeElement,newOption,'the empty 新目标 option retains keyboard focus');
+});
+
 test('a new goal keeps its empty-state draft and removes the empty heading after sending',async()=>{
   const saved={version:1,conversationVersion:1,recommendationsVersion:1,userId:'u_app_b',cursor:0,activeGoalId:null,conversationId:null,returnGoalId:null,composing:true,goals:{},messages:{},drafts:{'conversation:new':'还没发送的想法'}};
   const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),'along.event-connection.v1':JSON.stringify({userId:'u_app_b',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),'along.event-workspace.v1:u_app_b':JSON.stringify(saved)}});

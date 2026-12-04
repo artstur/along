@@ -455,6 +455,38 @@ test('automatic connection retries preserve the live draft focus and full select
   assert.equal(composing().selectionEnd,9);
 });
 
+test('chat keeps the active IME editor across reconnect and sync, then sends the committed candidate',async()=>{
+  const seed=boundSeed();seed['along.event-workspace.v1:u_app_b']=savedEventWorkspace();
+  const dom=installDomStub({storage:seed}),editor=trackComposingTextarea(dom);
+  document.visibilityState='visible';
+  window.AlongAgentBridge={request:async()=>{throw Error('offline');}};
+  await import('../web/app.mjs?ime-reconnect-and-sync');await settle();
+  await dom.click({action:'event-chat'});
+  const original=editor();original.focus();
+  await dom.app.dispatch('compositionstart',{target:original});
+  original.value='ni';
+  await dom.app.dispatch('input',{target:original});
+
+  const snapshot={goal:{id:'g_saved',domain:'custom',status:'active',currentRevision:1},
+    revision:{goalId:'g_saved',revision:1,title:'已设定的目标',status:'active'},tasks:[]};
+  const goal={seq:1,userId:'u_app_b',kind:'goal_updated',goalId:'g_saved',payload:{snapshot}};
+  const reply={seq:2,userId:'u_app_b',kind:'message',goalId:'g_saved',
+    payload:{snapshot,message:{id:'m_ime',eventId:'e_ime',role:'assistant',direction:'outbound',text:'一条同步的回复',seq:2}}};
+  const requests=installEventBridge({syncItems:[goal,reply]});
+  await dom.tick(3000);await settle();
+  assert.equal(JSON.parse(dom.storage.get('along.event-workspace.v1:u_app_b')).cursor,2);
+  assert.equal(editor(),original,'a browser-owned candidate range cannot move to a replacement textarea');
+  assert.equal(document.activeElement,original);
+  original.value='你';
+  await dom.app.dispatch('compositionend',{target:original});
+  await dom.app.dispatch('input',{target:original});
+  await settle();
+  assert.match(dom.app.innerHTML,/一条同步的回复/);
+  assert.equal(editor().value,'你');
+  await dom.submitForm('agent-form',{message:editor().value});await settle();
+  assert.deepEqual(requests.filter(item=>item.path==='/events').map(item=>item.body.payload.text),['你']);
+});
+
 test('a draft in the real composing element never migrates from an archived goal to a fresh conversation',async()=>{
   const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
   const composing=trackComposingTextarea(dom);
@@ -476,11 +508,14 @@ test('a draft in the real composing element never migrates from an archived goal
   // A same-scope poll must retain the actual input and its focused selection.
   await dom.tick(3000);await settle();
   assert.equal(composing().value,'Supplement intended for old goal');
+  const oldEditor=composing();oldEditor.focus();
+  await dom.app.dispatch('compositionstart',{target:oldEditor});
   const archived=structuredClone(snapshot);
   Object.assign(archived.goal,{status:'archived',currentRevision:2});
   Object.assign(archived.revision,{status:'archived',revision:2});
   bridge.syncItems.push({seq:2,userId:'u_app_b',kind:'goal_updated',goalId:'g_draft',payload:{snapshot:archived}});
   await dom.tick(3000);await settle();
+  assert.notEqual(composing(),oldEditor,'archiving the editing scope must replace its IME session');
   assert.equal(composing().value,'','the new conversation must not inherit another goal’s text');
   const cache=JSON.parse(localStorage.getItem('along.event-workspace.v1:u_app_b'));
   assert.equal(cache.drafts['goal:g_draft'],'Supplement intended for old goal');
@@ -600,6 +635,133 @@ test('a completed research task result opens the matching sourced recommendation
   assert.match(dom.app.innerHTML,/周末徒步方案/);assert.doesNotMatch(dom.app.innerHTML,/agent-composer/);assert.ok(scrolled.includes('event-message-'+result.eventId));
   assert.equal(receipts.length,1);assert.equal(receipts[0].taskId,'t_research_done');
   assert.equal(JSON.parse(localStorage.getItem('along.event-workspace.v1:u_app_b')).goals[goal.id].tasks.find(t=>t.id==='t_outing').status,'open');
+});
+
+for (const location of ['cached','second page','interrupted','repeated cursor','fourth page','other goal']) {
+  test(`a result notification resolves its task outside the snapshot (${location})`,async()=>{
+    const cached=location==='cached';
+    const userId='u_app_b',goalId='g_history',taskId='t_old';
+    const goal={id:goalId,domain:'custom',status:'active',revision:1,title:'历史活动',metric:null,context:[],tasks:[]};
+    const old={id:taskId,goalId,revision:1,status:'done',content:'早期调研'};
+    const message={eventId:'old_notice',role:'assistant',text:'调研回执',goalId,taskId,status:'received',
+      recommendation:recommendation(),audience:'background',notificationRevision:1,resultEvidence:{kind:'research',id:'old_notice'},notificationEventId:'old_notice'};
+    const saved={version:1,recommendationsVersion:1,conversationVersion:1,userId,cursor:1,activeGoalId:goalId,conversationId:null,
+      goals:{[goalId]:goal},messages:{old_notice:message},drafts:{},...(cached?{history:{goalId,tasks:[old],exhausted:true,includesAgent:true,lifecycleVersion:1}}:{})};
+    const dom=installDomStub({storage:{...boundSeed(),['along.event-workspace.v1:'+userId]:JSON.stringify(saved)}});
+    document.visibilityState='visible';installEventBridge();
+    const bridge=window.AlongAgentBridge.request,lookups=[],opened=[];
+    window.AlongAgentBridge.request=async input=>{
+      const page=input.body?.tasks_page;
+      if (!page) return bridge(input);
+      lookups.push(page.cursor??'first');
+      if (page.cursor&&location==='interrupted'&&lookups.length===2) throw Error('暂时离线');
+      if (location==='repeated cursor') return {items:[],tasks_page:{items:[],nextCursor:'again'}};
+      if (location==='fourth page'&&lookups.length<4) return {items:[],tasks_page:{items:[],nextCursor:'page'+(lookups.length+1)}};
+      if (location==='other goal') return {items:[],tasks_page:{items:[{...old,goalId:'another_goal',currentRevision:1}]}};
+      return {items:[],tasks_page:page.cursor?{items:[{...old,currentRevision:1}]}:{items:[],nextCursor:'page2'}};
+    };
+    let route;
+    window.AlongAgentBridge.notification=async(name,value)=>{
+      if(name==='eventTaskOpened') opened.push(value.taskId);
+      return name==='eventTaskSync'?{route}:{};
+    };
+    document.getElementById=id=>dom.app.innerHTML.includes('id="'+id+'"')?{focus(){},scrollIntoView(){}}:null;
+    await import('../web/app.mjs?outside-notice='+location);await settle();
+    route={userId,goalId,taskId,eventId:'old_notice',kind:'task_result'};
+    await dom.fireWindow('along-notification-open',{detail:route});await settle();
+    if (['interrupted','repeated cursor','fourth page','other goal'].includes(location)) {
+      assert.deepEqual(opened,[]);
+      assert.match(dom.app.innerHTML,/<h1>历史活动<\/h1>/);
+    }
+    if (location==='fourth page') assert.deepEqual(lookups,['first','page2','page3']);
+    await dom.tick(3000);await settle(); // The native center returns the still-pending tap.
+    if (location==='other goal') {assert.deepEqual(opened,[]);assert.doesNotMatch(dom.app.innerHTML,/<h1>早期调研<\/h1>/);return;}
+    if (location==='repeated cursor') {
+      assert.deepEqual(lookups,['first','again']);assert.deepEqual(opened,[]);return;
+    }
+    assert.deepEqual(opened,[taskId]);
+    assert.match(dom.app.innerHTML,/<h1>早期调研<\/h1>/);
+    assert.match(dom.app.innerHTML,/周末徒步方案/);
+    assert.deepEqual(lookups,cached?[]:location==='interrupted'?['first','page2','page2']:location==='fourth page'?['first','page2','page3','page4']:['first','page2']);
+    assert.equal(JSON.parse(localStorage.getItem('along.event-workspace.v1:'+userId)).history?.tasks.length,cached?1:undefined);
+  });
+}
+
+test('a weekly reminder focuses its exact occurrence before recording that the detail opened',async()=>{
+  const userId='u_app_b',goalId='g_recurrence',taskId='t_recurring';
+  const occurrence=id=>({id,taskId,weekly:true,revision:1,result:'pending',timezone:'Asia/Shanghai',
+    arrangement:{title:id,detail:'拉伸',prepare_at:'2026-12-01T00:00:00Z',action_at:'2026-12-01T01:00:00Z',scheduled_at:'2026-12-01T01:00:00Z'}});
+  const task={id:taskId,goalId,status:'open',content:'每周重复拉伸',currentRevision:1,
+    occurrence:occurrence('occ_first'),additionalOccurrences:[occurrence('occ_second')]};
+  const snapshot={occurrenceContract:1,goal:{id:goalId,domain:'custom',status:'active',currentRevision:1},
+    revision:{goalId,revision:1,status:'active',title:'练习'},tasks:[task]};
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
+  document.visibilityState='visible';
+  installEventBridge({syncItems:[{seq:1,userId,goalId,kind:'goal_updated',payload:{snapshot}}]});
+  const events=[];
+  window.AlongAgentBridge.notification=async(name,value)=>{if(name==='eventTaskOpened')events.push(['opened',value.eventId]);return {};};
+  document.getElementById=id=>{
+    const tag=dom.app.innerHTML.match(new RegExp('<[^>]+id="'+id+'"[^>]*>'))?.[0];
+    return tag?{focus(){if (tag.includes('tabindex="-1"'))events.push(['focus',id]);},scrollIntoView(){events.push(['scroll',id]);}}:null;
+  };
+  await import('../web/app.mjs?weekly-notice-focus');await settle();
+  await dom.fireWindow('along-notification-open',{detail:{userId,goalId,taskId,occurrenceId:'occ_second',eventId:'second_week',kind:'reminder'}});
+  await settle();
+  assert.match(dom.app.innerHTML,/id="event-task-occ_second"/);
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-occ_first"/);
+  assert.deepEqual(events,[['focus','event-task-occ_second'],['scroll','event-task-occ_second'],['opened','second_week']]);
+});
+
+test('leaving while a tapped occurrence is loading dismisses only that route and ignores its late response',async()=>{
+  const userId='u_app_b',goalId='g_pending',taskId='t_repeat';
+  const task={id:taskId,goalId,status:'open',currentRevision:1,content:'晨间拉伸'};
+  const snapshot={occurrenceContract:1,goal:{id:goalId,domain:'custom',status:'active',currentRevision:1},
+    revision:{goalId,revision:1,status:'active',title:'晨间活动'},tasks:[task]};
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
+  document.visibilityState='visible';
+  installEventBridge({syncItems:[{seq:1,userId,goalId,kind:'goal_updated',payload:{snapshot}}]});
+  const bridge=window.AlongAgentBridge.request,receipts=[];
+  let respond;
+  window.AlongAgentBridge.request=input=>input.body?.tasks_page?.occurrence_id?
+    new Promise(resolve=>{respond=resolve;}):bridge(input);
+  window.AlongAgentBridge.notification=async(name,value)=>{if(name!=='eventTaskSync')receipts.push([name,value.eventId]);return {};};
+  await import('../web/app.mjs?leave-pending-notification');await settle();
+  await dom.fireWindow('along-notification-open',{detail:{userId,goalId,taskId,occurrenceId:'old_week',eventId:'old_reminder',kind:'reminder'}});
+  await settle();assert.equal(typeof respond,'function');
+  await dom.click({action:'event-chat'});
+  const occurrence={id:'old_week',taskId,weekly:true,revision:1,result:'completed',timezone:'Asia/Shanghai',
+    arrangement:{title:'一次旧提醒',detail:'拉伸',prepare_at:'2026-11-01T00:00:00Z',action_at:'2026-11-01T01:00:00Z',scheduled_at:'2026-11-01T01:00:00Z'}};
+  respond({tasks_page:{items:[{...task,occurrence}]}});
+  await settle();
+  assert.match(dom.app.innerHTML,/id="agent-form"/);
+  assert.deepEqual(receipts,[['eventTaskDismissed','old_reminder']]);
+});
+
+test('a late result from an earlier notification keeps the most recently opened task on screen',async()=>{
+  const userId='u_app_b',goalId='g_two_notices';
+  const tasks=['t_research','t_reminder'].map(id=>({id,goalId,status:'open',content:id,revision:1}));
+  const goal={id:goalId,domain:'custom',status:'active',revision:1,title:'两条通知',metric:null,context:[],tasks};
+  const snapshot={goal:{...goal,currentRevision:1},revision:{goalId,revision:1,title:goal.title,status:'active'},tasks:tasks.map(t=>({...t,currentRevision:1}))};
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
+  document.visibilityState='visible';
+  const state={syncItems:[{seq:1,userId,goalId,kind:'goal_updated',payload:{snapshot}}]},opened=[];
+  installEventBridge(state);
+  document.getElementById=id=>dom.app.innerHTML.includes('id="'+id+'"')?{focus(){},scrollIntoView(){}}:null;
+  window.AlongAgentBridge.notification=async(name,value)=>{if(name==='eventTaskOpened')opened.push(value.eventId);return {};};
+  await import('../web/app.mjs?two-notice-taps');await settle();
+  await dom.fireWindow('along-notification-open',{detail:{userId,goalId,taskId:'t_research',eventId:'first_result',kind:'recommendation_ready'}});
+  await settle();assert.deepEqual(opened,[]);
+  await dom.fireWindow('along-notification-open',{detail:{userId,goalId,taskId:'t_reminder',eventId:'second_reminder',kind:'reminder'}});
+  await settle();assert.deepEqual(opened,['second_reminder']);assert.match(dom.app.innerHTML,/<h1>t_reminder<\/h1>/);
+  state.syncItems.push({seq:2,userId,goalId,taskId:'t_research',kind:'message',payload:{recommendation:recommendation(),snapshot,
+    notification:{event_id:'first_result',kind:'recommendation_ready',revision:1},
+    message:{id:'msg_first_result',eventId:'first_result',role:'assistant',direction:'outbound',text:'结果到了',seq:2}}});
+  await dom.tick(3000);await settle();
+  assert.ok(JSON.parse(localStorage.getItem('along.event-workspace.v1:'+userId)).messages.first_result);
+  assert.deepEqual(opened,['second_reminder']);
+  assert.match(dom.app.innerHTML,/<h1>t_reminder<\/h1>/);
+  await dom.click({action:'event-task-back'});await dom.click({action:'event-task-detail',taskId:'t_research'});
+  assert.match(dom.app.innerHTML,/周末徒步方案/);
 });
 
 
