@@ -77,8 +77,8 @@ const okxPending=new Map();
 const okxStale=new Set();
 let focusedEventRecommendation=null;
 let selectedEventTaskId=null,selectedOccurrenceId;
-// 任务详情是从哪里进来的：动态任务列表还是历史任务列表——返回时回到同一处。
-let eventTaskDetailOrigin='home';
+// 仅由用户从列表打开详情时记录；通知和切换目标各走自己的入口。
+let taskListEntry=null;
 let pendingRecommendationOpen=null;
 let waitingForSavedGoal=false;
 let lastNotificationProjection='',lastNotificationCheck=0,notificationGeneration=0;
@@ -113,7 +113,7 @@ function disconnectEventWorkspace() {
   eventWorkspace=null;
   eventWorkspaceBinding=null;
   okxStates.clear();okxPending.clear();okxStale.clear();
-  focusedEventRecommendation=null;selectedEventTaskId=null;pendingRecommendationOpen=null;eventTaskDetailOrigin='home';
+  focusedEventRecommendation=null;selectedEventTaskId=null;pendingRecommendationOpen=null;taskListEntry=null;
   waitingForSavedGoal=false;
   if (resetConfirmation||goalDeleteConfirmation) sheet.close();
   resetConfirmation=null;resetSubmitting=null;
@@ -138,7 +138,7 @@ function connectEventWorkspace(userId) {
         if (eventWorkspace!==workspace) return;
         selectedEventTaskId=null;focusedEventRecommendation=null;pendingRecommendationOpen=null;
         okxStates.clear();okxPending.clear();okxStale.clear();
-        agentBusy=false;agentBusyOwner=null;waitingForSavedGoal=false;eventTaskDetailOrigin='home';
+        agentBusy=false;agentBusyOwner=null;waitingForSavedGoal=false;taskListEntry=null;
         notificationGeneration++;lastNotificationProjection='';
         if (resetConfirmation) {resetConfirmation=null;sheet.close();}
         if (goalDeleteConfirmation) {goalDeleteConfirmation=null;sheet.close();}
@@ -154,7 +154,7 @@ function connectEventWorkspace(userId) {
         if (pendingRecommendationOpen?.route.goalId===goalId) pendingRecommendationOpen=null;
         okxStates.delete(goalId);okxPending.delete(goalId);okxStale.delete(goalId);
         if (wasSelected) {
-          selectedEventTaskId=null;focusedEventRecommendation=null;eventTaskDetailOrigin='home';
+          selectedEventTaskId=null;focusedEventRecommendation=null;taskListEntry=null;
           agentBusy=false;agentBusyOwner=null;
           if (screen!=='settings'&&screen!=='memory') screen='home';
         }
@@ -786,7 +786,7 @@ async function openEventNotification(route,synced=false) {
   eventWorkspace.select(goal.id);
   focusedEventRecommendation=recommendation&&matchesResult?recommendationMessage.eventId:null;
   selectedEventTaskId=task?.id??null;selectedOccurrenceId=route.occurrenceId;
-  eventTaskDetailOrigin='home';
+  taskListEntry=null;
   screen=task&&goal.status==='active'?'task':'home';render();
   if (task) {
     const target=document.getElementById(recommendation&&matchesResult?'event-message-'+route.eventId:'event-task-'+task.id);
@@ -1058,19 +1058,34 @@ function taskExecutionHistory(task) {
   const heading=execution?.count?`已完成 ${execution.count} 次执行`:'执行记录';
   return `<section class="task-section"><div class="section-heading"><h2>${heading}</h2></div>${rows.length?`<ol class="task-execution-list">${rows.map(({at,title,detail})=>`<li><strong>${esc(title)}</strong>${detail?`<p>${esc(detail)}</p>`:''}<p>${esc(eventTaskStamp(at,task.reminderPlan?.timezone))}</p></li>`).join('')}</ol>`:'<p class="goal-note">暂无可核实的执行记录</p>'}</section>`;
 }
+function returnToTaskList() {
+  const entry=taskListEntry?.goalId===eventWorkspace.view().activeGoalId?taskListEntry:null;
+  selectedEventTaskId=null;selectedOccurrenceId=undefined;focusedEventRecommendation=null;taskListEntry=null;
+  screen=entry?.screen??'home';
+  render();
+  if (!entry) return;
+  const occurrence=entry.occurrenceId?`[data-occurrence-id="${entry.occurrenceId}"]`:'';
+  const link=app.querySelector(`[data-action="event-task-detail"][data-task-id="${entry.taskId}"]${occurrence}`);
+  const linkTop=link?.getBoundingClientRect?.().top;
+  const scrollTop=nativePage?app.scrollTop:window.scrollY;
+  const top=Number.isFinite(linkTop)&&Number.isFinite(entry.linkTop)?scrollTop+linkTop-entry.linkTop:entry.scrollTop;
+  if (Number.isFinite(top)) pageScroller.scrollTo({top,behavior:'instant'});
+  (link??app.querySelector('.task-tabs [aria-current="page"]'))?.focus({preventScroll:true});
+}
 function eventTaskDetail(goal,messages) {
   // 分页加载出来的历史任务不在目标快照里：先看快照，再看按需翻页取回的那部分。
   const task=eventWorkspace?eventWorkspace.taskById(goal.id,selectedEventTaskId,selectedOccurrenceId):goal.tasks.find(t=>t.id===selectedEventTaskId&&t.status!=='cancelled');
-  if (!task) return `${backButton('event-task-back',eventTaskDetailOrigin==='automatic'?'返回自动任务':eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card"><h1>任务已更新</h1><p>请返回查看最新安排。</p></section>`;
+  const back=backButton('event-task-back',taskListEntry?.screen==='automatic'?'返回自动任务':taskListEntry?.screen==='history'?'返回历史任务':'返回动态任务');
+  if (!task) return `${back}<section class="goal-card"><h1>任务已更新</h1><p>请返回查看最新安排。</p></section>`;
   const o=task.occurrence;
-  if (o?.weekly||o?.steps||o?.sleep||o?.health||o?.arrangement.route||o&&suggestionChoices(o.id)) return `${backButton('event-task-back',eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}${occurrenceCard(task,{detail:true})}`;
+  if (o?.weekly||o?.steps||o?.sleep||o?.health||o?.arrangement.route||o&&suggestionChoices(o.id)) return `${back}${occurrenceCard(task,{detail:true})}`;
   const feedback=o?occurrenceFeedback(task):undefined;
   const title=taskHeading(task);
   const candidates=messages.filter(m=>m.goalId===goal.id&&m.taskId===task.id&&(m.recommendation||taskResultBodyRelevant(m,goal,task)));
   const result=candidates.find(m=>m.eventId===focusedEventRecommendation)??candidates.at(-1);
   const scheduledByAgent=task.status==='open'&&task.trigger?.actor==='agent'&&task.trigger.kind==='time'&&
     Boolean(task.scheduledAt)&&task.reminderPlan?.state==='scheduled';
-  return `${backButton('event-task-back',eventTaskDetailOrigin==='automatic'?'返回自动任务':eventTaskDetailOrigin==='history'?'返回历史任务':'返回动态任务')}<section class="goal-card" tabindex="-1" id="event-task-${esc(task.id)}"><p class="goal-note">${esc(goal.title)}</p><h1>${esc(title)}</h1>${taskRequirements(task,title)}${o?`<p>安排时间 · ${esc(eventTaskStamp(o.arrangement.scheduled_at,o.timezone))}</p>${occurrenceDeadlines(o)}<div class="event-task-meta"><span class="task-row-status">${feedback.status}</span><div class="event-task-links">${feedback.buttons}</div></div>`:`<p>执行时间 · ${esc(eventTaskTime(task))}</p>`}${scheduledByAgent?'<span class="task-schedule-tag">定时任务</span>':''}${taskReminderLine(task,goal.tasks)}</section>${result?`<section class="task-section" id="event-message-${esc(result.notificationEventId??result.eventId)}">${result.recommendation?recommendationCard(result.recommendation,{eventId:result.eventId}):taskResultCard(result)}</section>`:''}${taskExecutionHistory(task)}`;
+  return `${back}<section class="goal-card" tabindex="-1" id="event-task-${esc(task.id)}"><p class="goal-note">${esc(goal.title)}</p><h1>${esc(title)}</h1>${taskRequirements(task,title)}${o?`<p>安排时间 · ${esc(eventTaskStamp(o.arrangement.scheduled_at,o.timezone))}</p>${occurrenceDeadlines(o)}<div class="event-task-meta"><span class="task-row-status">${feedback.status}</span><div class="event-task-links">${feedback.buttons}</div></div>`:`<p>执行时间 · ${esc(eventTaskTime(task))}</p>`}${scheduledByAgent?'<span class="task-schedule-tag">定时任务</span>':''}${taskReminderLine(task,goal.tasks)}</section>${result?`<section class="task-section" id="event-message-${esc(result.notificationEventId??result.eventId)}">${result.recommendation?recommendationCard(result.recommendation,{eventId:result.eventId}):taskResultCard(result)}</section>`:''}${taskExecutionHistory(task)}`;
 }
 function recommendationValidity(view) {
   const now=eventWorkspace.taskNow();
@@ -1261,7 +1276,7 @@ function setGoalMenu(menu,open) {
 function selectGoal(pickerId,value) {
   if(pickerId==='event-goal-select'&&eventWorkspace) {
     waitingForSavedGoal=false;
-    selectedEventTaskId=null;focusedEventRecommendation=null;eventTaskDetailOrigin='home';
+    selectedEventTaskId=null;focusedEventRecommendation=null;taskListEntry=null;
     eventWorkspace.select(value||null);
     screen=value?'home':'agent';
   } else if(pickerId==='goal-select') {
@@ -1355,12 +1370,15 @@ app.addEventListener('click', async event => {
       const task=eventWorkspace.taskById(view.activeGoalId,actionTarget.dataset.taskId,actionTarget.dataset.occurrenceId);
       if (task&&(task.status!=='cancelled'||historicalTask(task))) {
         selectedEventTaskId=task.id;selectedOccurrenceId=task.occurrence?.id;focusedEventRecommendation=null;
-        eventTaskDetailOrigin=['history','automatic'].includes(screen)?screen:'home';
+        taskListEntry={screen,goalId:view.activeGoalId,taskId:task.id,occurrenceId:actionTarget.dataset.occurrenceId,
+          scrollTop:nativePage?app.scrollTop:window.scrollY,linkTop:actionTarget.getBoundingClientRect?.().top};
         screen='task';render();
+        pageScroller.scrollTo({top:0,behavior:'instant'});
+        app.querySelector('[data-action="event-task-back"]')?.focus({preventScroll:true});
       }
     } else if (action==='event-automatic-tasks') {screen='automatic';render();void loadMoreHistory();}
     else if (action==='event-task-history') {screen='history';render();void loadMoreHistory();}
-    else if (action==='event-task-pending') {screen='home';eventTaskDetailOrigin='home';render();}
+    else if (action==='event-task-pending') {screen='home';taskListEntry=null;render();}
     else if (action==='event-task-history-more') {void loadMoreHistory();}
     else if (action==='event-suggestion') {
       const workspace=eventWorkspace,{id,version,choice,option}=actionTarget.dataset;
@@ -1383,18 +1401,15 @@ app.addEventListener('click', async event => {
             if (failure) notice(failure);
             else if (choice==='completed'&&occurrence?.reminderRepeat&&occurrence.result==='completed') notice('本次已完成');
             if (!occurrence && screen==='task' && selectedOccurrenceId===occurrenceId) {
-              screen=eventTaskDetailOrigin;render();
+              returnToTaskList();
             }
           }
         }
       } catch(error) {if (workspace===eventWorkspace) notice(error.message);}
     }
     else if (action==='event-task-complete') {openEventTaskCompleteConfirm(actionTarget.dataset.taskId);}
-    else if (action==='event-task-back') {
-      selectedEventTaskId=null;focusedEventRecommendation=null;
-      screen=eventTaskDetailOrigin;eventTaskDetailOrigin='home';render();
-    }
-    else if (action==='event-chat') {selectedEventTaskId=null;focusedEventRecommendation=null;eventTaskDetailOrigin='home';screen='agent';render();}
+    else if (action==='event-task-back') {returnToTaskList();}
+    else if (action==='event-chat') {selectedEventTaskId=null;focusedEventRecommendation=null;taskListEntry=null;screen='agent';render();}
     else if (action==='event-recommendation-feedback') {
       if (eventWorkspace.prepareRecommendationFeedback(actionTarget.dataset.eventId)) {focusedEventRecommendation=null;screen='agent';render();}
     }
@@ -1405,7 +1420,7 @@ app.addEventListener('click', async event => {
       void connectOkx(goalId);
     }
     else if (action==='agent-back') {
-      selectedEventTaskId=null;focusedEventRecommendation=null;eventTaskDetailOrigin='home';
+      selectedEventTaskId=null;focusedEventRecommendation=null;taskListEntry=null;
       if (!eventWorkspace.view().activeGoalId) eventWorkspace.leaveConversation();
       screen='home';render();
     }
