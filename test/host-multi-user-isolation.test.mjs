@@ -91,6 +91,11 @@ async function stubAlongAgent() {
     const url=new URL(req.url,'http://x');
     const record={path:url.pathname,url:req.url,method:req.method,headers:req.headers,body:raw?JSON.parse(raw):undefined};
     calls.push(record);
+    if (record.path==='/along-source/api/results/seen'&&['archived','legacy'].includes(record.body?.result_id)) {
+      res.writeHead(404,{'content-type':'application/json'});
+      res.end(JSON.stringify({error:'not_found',...(record.body.result_id==='archived'?{version:1}:{})}));
+      return;
+    }
     let body={};
     if (record.path==='/along-source/api/profile') body={nickname:record.body.nickname??null,revision:0};
     else if (record.path==='/along-source/api/events') body={status:'accepted',event_id:record.body?.event_id};
@@ -208,6 +213,12 @@ test('多用户隔离全链路：回环身份头与通知分文件',async t=>{
     assert.deepEqual(forwarded.map(item=>item.body),[body,body]);
     assert.equal((await call(tokenA,path,{...body,user_id:USER_B})).status,400);
     assert.equal((await call(null,path,body)).status,401);
+  }
+
+  for (const [result_id,error] of [['archived','not_found'],['legacy','continuity_unavailable']]) {
+    const seen=await call(tokenA,'/results/seen',{task_id:'task',result_id,result_revision:'revision',workspace_version:0});
+    assert.equal(seen.status,404);
+    assert.equal(seen.json.error,error);
   }
 
   // /events 同理：转发头按请求者绑定；A 的事件不会挂在 B 名下。

@@ -18,5 +18,10 @@ export function cleanContinuity(value) {
     seenQueue:Array.isArray(value?.seenQueue)?value.seenQueue.filter(resultState).slice(-1000):[]};
 }
 export function requestCopy(item) {
-  return {queued:'已收到，等待处理',running:'正在处理',waiting:'已收到，等待继续处理',needs_input:'需要你补充信息',recoverable:'处理暂时中断，可以继续',answered:'已回复',superseded:'已由后续消息接续',stopped:'这次处理已停止'}[item?.state]??'';
+  if (item?.reason_code==='original_request_resumed') {
+    if (item.state==='queued') return '已恢复，等待继续处理';
+    if (item.state==='running') return '已恢复，正在处理';
+  }
+  if (item?.state==='recoverable'&&!item.can_resume) return '处理已中断，暂时无法继续';
+  return {queued:'已收到，等待处理',running:'正在处理',waiting:'已收到，等待继续处理',needs_input:'需要你补充信息，请在当前对话回复',recoverable:'处理暂时中断，可以继续',answered:'已回复',superseded:'已由后续消息接续',stopped:'这次处理已停止'}[item?.state]??'';
 }

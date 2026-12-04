@@ -95,7 +95,7 @@ export function anchoredScrollTop(scroller,anchor) {
   const max=Math.max(0,(scroller.scrollHeight||0)-(scroller.clientHeight||0));
   return Math.min(Math.max(0,top),max);
 }
-const empty = userId => ({version:1,dynamicTasksVersion:1,recommendationsVersion:1,conversationVersion:1,dataSourcesVersion:1,executionVersion:2,taskCapabilityVersion:1,resultPresentationVersion:1,goalProgressVersion:1,userId,cursor:0,goals:{},messages:{},drafts:{},activeGoalId:null,conversationId:null,returnGoalId:null});
+const empty = userId => ({version:1,dynamicTasksVersion:1,recommendationsVersion:1,conversationVersion:1,dataSourcesVersion:1,executionVersion:2,taskCapabilityVersion:1,resultPresentationVersion:1,resultPublicationVersion:1,goalProgressVersion:1,userId,cursor:0,goals:{},messages:{},drafts:{},activeGoalId:null,conversationId:null,returnGoalId:null});
 
 // 带时区的绝对时间。日历上不存在的日期（2 月 30 日）会被 Date.parse 进位成下个月，这里挡掉。
 function absoluteTime(value) {
@@ -471,7 +471,7 @@ function safeMessage(message,item,previous) {
       (item.payload.conversation_id!==undefined&&!id(item.payload.conversation_id))||
       (message.audience!==undefined&&!['conversation','background'].includes(message.audience))||
       (item.payload.audience!==undefined&&(!['conversation','background'].includes(item.payload.audience)||message.audience!==undefined&&message.audience!==item.payload.audience))) throw Error('对话同步格式不正确');
-  const clean={id:message.id,eventId:message.eventId,role:message.role,text:message.text,seq:message.seq,
+  const clean={id:message.id,publicationSeq:item.seq,eventId:message.eventId,role:message.role,text:message.text,seq:message.seq,
     goalId:item.goalId,conversationId:item.payload.conversation_id??message.causationId??(item.payload.presentation==='execution'?undefined:message.eventId),
     replyToMessageId:message.replyToMessageId,presentation:item.payload.presentation,
     audience:message.audience??item.payload.audience??(item.payload.presentation==='execution'?'background':'conversation'),
@@ -590,7 +590,7 @@ function visibleScope(state) {
 // 入参已经是范围内且可见的消息（见 visibleScope）。只有最新的一条原话还等着答复——
 // 更新的原话会取代它（服务端把旧工作判为 conflicted_input），而答复总是落在同一会话里、排在原话之后。
 // 本机刚提交、还没有服务端 seq 的原话视为最新。
-function awaitingReply(messages,waitingForDelivery) {
+function latestUserInput(messages) {
   let request;
   for (const message of messages) {
     if (message.role!=='user') continue;
@@ -600,6 +600,10 @@ function awaitingReply(messages,waitingForDelivery) {
     if (prior===null) {if (seq===null) request=message;continue;}
     if (seq===null||seq>=prior) request=message;
   }
+  return request;
+}
+
+function awaitingReply(request,messages,waitingForDelivery) {
   if (!request||request.status==='failed'||request.status==='rejected') return null;
   // 队列里还在、同步也已报错，是明确的离线待同步，不再声称 Agent 正在回复。
   if (waitingForDelivery(request.eventId)) return null;
@@ -711,6 +715,15 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       if (saved.recommendationsVersion!==1&&(!version(saved.recommendationReplayAfter)||saved.recommendationReplayAfter>saved.cursor)) saved.recommendationReplayAfter=0;
       if (saved.conversationVersion!==1&&(!version(saved.conversationReplayAfter)||saved.conversationReplayAfter>saved.cursor)) saved.conversationReplayAfter=0;
       if (saved.taskCapabilityVersion!==1&&(!version(saved.taskCapabilityReplayAfter)||saved.taskCapabilityReplayAfter>saved.cursor)) saved.taskCapabilityReplayAfter=0;
+      // Reload old result bodies once to bind their actual outbox publications to seen receipts.
+      if (saved.resultPublicationVersion!==1) {
+        if (Object.values(saved.messages).some(message=>(message.recommendation||message.resultEvidence)&&
+            (!version(message.publicationSeq)||message.publicationSeq<1))) {
+          delete saved.resultPresentationVersion;
+          saved.resultPresentationReplayAfter=0;
+        }
+        saved.resultPublicationVersion=1;
+      }
       if (saved.resultPresentationVersion!==1&&(!version(saved.resultPresentationReplayAfter)||saved.resultPresentationReplayAfter>saved.cursor)) saved.resultPresentationReplayAfter=0;
       if (saved.goalProgressVersion!==1&&(!version(saved.goalProgressReplayAfter)||saved.goalProgressReplayAfter>saved.cursor)) saved.goalProgressReplayAfter=0;
       if (saved.executionVersion!==2) {
@@ -925,9 +938,13 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       const message=messages.find(m=>m.eventId===r.event_id||m.notificationEventId===r.event_id);
       return !message?.recommendation?.validUntil||Date.parse(message.recommendation.validUntil)>taskNow();
     });
-    const waiting=awaitingReply(visibleMessages,eventId=>pending.has(eventId)&&(next.messages[eventId]?.status==='retry'||lastError||!canRequest()));
-    const execution=continuityCurrent&&continuity.requests.find(r=>r.event_id===waiting?.eventId);
-    return {...next,continuity,continuityStatus,execution,draftScope:draftScope(next),error:lastError,messages,scopedMessages,visibleMessages,
+    const latest=latestUserInput(visibleMessages);
+    const waiting=awaitingReply(latest,visibleMessages,eventId=>pending.has(eventId)&&(next.messages[eventId]?.status==='retry'||lastError||!canRequest()));
+    const execution=continuityCurrent&&canRequest()&&latest?.status==='received'&&continuity.requests.find(r=>r.event_id===latest.eventId&&
+      (!latest.goalId||r.goal_id===latest.goalId)&&r.conversation_id===latest.conversationId);
+    const temporarilyUnavailable=latest?.status==='received'&&!execution&&
+      (!canRequest()||continuityStatus==='unavailable'||continuity.requests.some(r=>r.event_id===latest.eventId));
+    return {...next,continuity,continuityStatus,execution,temporarilyUnavailable,draftScope:draftScope(next),error:lastError,messages,scopedMessages,visibleMessages,
       awaiting:execution&&!['queued','running','waiting'].includes(execution.state)?null:waiting};
   }
   function draftScope(value=state) {
@@ -1398,7 +1415,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     }
     return saveChatStatuses(updates);
   }
-  let continuityFlight;
+  let continuityFlight,taskStatusOffset=0;
   function continuityCall(path,body) {
     let timer;
     return Promise.race([agentCall(config,path,body),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('连续状态读取超时')),4000);timer?.unref?.();})]).finally(()=>clearTimeout(timer));
@@ -1409,50 +1426,80 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
   }
   async function readContinuity() {
     const generation=workspaceVersion(),current=()=>canRequest()&&generation===workspaceVersion();
-    continuityCurrent=false;continuityStatus='checking';
-    let c=cleanContinuity(state.continuity);
-    for (const row of c.seenQueue.slice(0,3)) {
+    const pendingSeen=cleanContinuity(state.continuity).seenQueue.slice(0,3);
+    for (const row of pendingSeen) {
       if (!current()) return;
+      let invalid=false;
       try {
-        const answer=await continuityCall('/results/seen',{task_id:row.task_id,result_id:row.result_id,result_revision:row.result_revision,workspace_version:generation});
+        const answer=await continuityCall('/results/seen',{
+          task_id:row.task_id,result_id:row.result_id,result_revision:row.result_revision,workspace_version:generation
+        });
+        if (answer?.version!==1||!['seen','already_seen'].includes(answer.status)) continue;
+      } catch (error) {
+        // A legacy Host may return 404 for the endpoint. Only discard an authoritative rejection of this result.
+        invalid=error?.status===404&&error.message==='not_found'||error?.status===409&&error.message==='result_changed';
+        if (!invalid) continue;
+      }
+      if (!current()) return;
+      const c=cleanContinuity(state.continuity);
+      c.seenQueue=c.seenQueue.filter(r=>resultKey(r)!==resultKey(row));
+      if (invalid) c.results=c.results.filter(r=>resultKey(r)!==resultKey(row));
+      save({...state,continuity:c});
+    }
+    if (!current()) return;
+    // The current chat needs only its newest accepted input. Another chat's missing event cannot
+    // mask this request, and a late reply to older input cannot hide its durable execution state.
+    const scope=visibleScope(state);
+    const latest=latestUserInput(Object.values(state.messages).filter(message=>scope.inScope(message)&&scope.visible(message)));
+    const previousStatus=continuityStatus;
+    if (latest?.status==='received') {
+      try {
+        const response=await continuityCall('/requests/status',{event_ids:[latest.eventId],workspace_version:generation});
         if (!current()) return;
-        if (answer?.version===1&&['seen','already_seen'].includes(answer.status)) {
-          c=cleanContinuity(state.continuity);
-          c.seenQueue=c.seenQueue.filter(r=>resultKey(r)!==resultKey(row));
-          save({...state,continuity:c});
-        }
-      } catch(error) {
+        const row=response?.items?.[0];
+        if (response.version!==1||response.items?.length!==1||!requestState(row)||row.event_id!==latest.eventId||
+            latest.goalId&&row.goal_id!==latest.goalId||row.conversation_id!==latest.conversationId) throw Error('请求状态与原消息不一致');
+        continuityStatus='ready';
+        continuityCurrent=true;
+        const now=cleanContinuity(state.continuity);
+        if (JSON.stringify(now.requests)!==JSON.stringify([row])) {
+          save({...state,continuity:{...now,requests:[row]}});
+          onChange();
+        } else if (previousStatus!==continuityStatus) onChange();
+      } catch (error) {
         if (!current()) return;
-        if ([404,409].includes(error?.status)) {
-          c=cleanContinuity(state.continuity);
-          c.seenQueue=c.seenQueue.filter(r=>resultKey(r)!==resultKey(row));
-          c.results=c.results.filter(r=>resultKey(r)!==resultKey(row));
-          save({...state,continuity:c});
-        }
+        continuityCurrent=false;
+        continuityStatus=error?.status===404&&error.message!=='not_found'?'unsupported':'unavailable';
+        if (previousStatus!==continuityStatus) onChange();
       }
     }
-    const requests=Object.values(state.messages).filter(m=>m.role==='user'&&m.status!=='pending'&&m.status!=='rejected').slice(-50);
-    const tasks=[...new Set([...Object.values(state.goals).filter(g=>g.status==='active').sort((a,b)=>(b.id===state.activeGoalId)-(a.id===state.activeGoalId)).flatMap(g=>g.tasks),...(state.history?.tasks??[]),...(state.automaticPage?.tasks??[])].filter(t=>t.status!=='cancelled'&&isActiveGoal(state,t.goalId)).map(t=>t.id))].slice(0,200);
-    try {
-      if (requests.length) {
-        const response=await continuityCall('/requests/status',{event_ids:requests.map(m=>m.eventId),workspace_version:generation});
+    const visibleGoal=state.goals[state.activeGoalId];
+    const knownTasks=[...new Set([
+      ...(openedTask?[openedTask]:[]),...(state.history?.tasks??[]),...(state.automaticPage?.tasks??[]),
+      ...(visibleGoal?.tasks??[])
+    ].filter(task=>task.goalId===state.activeGoalId&&task.status!=='cancelled'&&isActiveGoal(state,task.goalId)).map(task=>task.id))];
+    // A large paginated history still makes progress within the four-batch budget on later polls.
+    const offset=knownTasks.length>200?taskStatusOffset%knownTasks.length:0;
+    const tasks=knownTasks.slice(offset,offset+200);
+    taskStatusOffset=offset+tasks.length;
+    for (let i=0;i<tasks.length;i+=50) {
+      const ids=tasks.slice(i,i+50);
+      try {
+        const response=await continuityCall('/results/status',{task_ids:ids,workspace_version:generation});
         if (!current()) return;
-        if (response?.version!==1||!Array.isArray(response.items)||response.items.some(r=>!requestState(r)||!requests.some(m=>m.eventId===r.event_id&&(!m.goalId||m.goalId===r.goal_id)&&(!m.conversationId||m.conversationId===r.conversation_id)))) {continuityStatus='unavailable';return;}
-        c.requests=response.items;continuityCurrent=true;
-        if(JSON.stringify(cleanContinuity(state.continuity).requests)!==JSON.stringify(c.requests)){save({...state,continuity:{...cleanContinuity(state.continuity),requests:c.requests}});onChange();}
-      }
-      const results=[];
-      for (let i=0;i<tasks.length;i+=50) {
-        const ids=tasks.slice(i,i+50),response=await continuityCall('/results/status',{task_ids:ids,workspace_version:generation});
-        if (!current()) return;
-        if(response?.version!==1||!Array.isArray(response.items)||response.items.some(r=>!resultState(r)||!ids.includes(r.task_id)||!taskById(r.goal_id,r.task_id))) {continuityStatus='unavailable';return;}
-        results.push(...response.items);
-      }
-      continuityStatus='ready';
-      c.seenQueue=cleanContinuity(state.continuity).seenQueue;
-      c.results=results.map(r=>c.seenQueue.some(q=>resultKey(q)===resultKey(r))?{...r,seen:true}:r);
-      if(JSON.stringify(cleanContinuity(state.continuity))!==JSON.stringify(c)) {save({...state,continuity:c});onChange();}
-    } catch(error) {continuityStatus=error?.status===404?'unsupported':'unavailable'; /* Existing sync remains authoritative. */ }
+        if (response?.version!==1||!Array.isArray(response.items)||response.items.some(r=>
+          !resultState(r)||!ids.includes(r.task_id)||!taskById(r.goal_id,r.task_id))) continue;
+        const now=cleanContinuity(state.continuity);
+        const queued=new Set(now.seenQueue.map(resultKey));
+        const previous=now.results.filter(r=>ids.includes(r.task_id));
+        const incoming=response.items.map(r=>queued.has(resultKey(r))?{...r,seen:true}:r);
+        if (JSON.stringify(previous)!==JSON.stringify(incoming)) {
+          const results=[...now.results.filter(r=>!ids.includes(r.task_id)),...incoming];
+          save({...state,continuity:{...now,results}});
+          onChange();
+        }
+      } catch { if (!current()) return; }
+    }
   }
   const resumeFlights=new Map();
   function resumeRequest(eventId) {
@@ -1461,8 +1508,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     resumeFlights.set(eventId,flight);return flight;
   }
   async function resumeOriginalRequest(eventId) {
-    const generation=workspaceVersion(),row=cleanContinuity(state.continuity).requests.find(r=>r.event_id===eventId);
-    if (!continuityCurrent||!row?.can_resume) return;
+    const generation=workspaceVersion(),row=view().execution;
+    if (!canRequest()||row?.event_id!==eventId||!row.can_resume) return;
     try { await agentCall(config,'/requests/resume',{event_id:eventId,workspace_version:generation,revision:row.revision}); }
     finally { if (canRequest()&&generation===workspaceVersion()) await refreshContinuity(); }
   }
