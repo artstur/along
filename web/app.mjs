@@ -71,6 +71,7 @@ let connectionBusy = false;
 let agentConfig=validConfig(readStored(AGENT_KEY,{}))??{};
 let agentConnection = {status:agentConfig.token?'checking':'unconfigured',error:''};
 let eventWorkspace=null,eventWorkspaceBinding=null;
+let taskCompletionConfirmation=null;
 let resetConfirmation=null,resetSubmitting=null;
 let goalDeleteConfirmation=null,goalDeleteSubmitting=null;
 const okxStates=new Map();
@@ -117,7 +118,8 @@ function disconnectEventWorkspace() {
   okxStates.clear();okxPending.clear();okxStale.clear();
   focusedEventRecommendation=null;selectedEventTaskId=null;pendingNotificationOpen=null;settledNotificationId=null;taskListEntry=null;
   waitingForSavedGoal=false;
-  if (resetConfirmation||goalDeleteConfirmation) sheet.close();
+  if (resetConfirmation||goalDeleteConfirmation||taskCompletionConfirmation) sheet.close();
+  taskCompletionConfirmation=null;
   resetConfirmation=null;resetSubmitting=null;
   goalDeleteConfirmation=null;goalDeleteSubmitting=null;
   lastNotificationProjection='';lastNotificationCheck=0;
@@ -908,12 +910,21 @@ function taskRequirements(task,title) {
   if (arrangement) requirements.push(arrangement.detail);
   return [...new Set(requirements)].filter(line=>line && line!==title).map(line=>`<p>${esc(line)}</p>`).join('');
 }
+function feedbackStatus(feedback) {
+  if (!feedback) return '';
+  if (feedback.outcome==='failed') return '未受理 · 可重试';
+  if (feedback.outcome==='unknown') return '待完成 · 未取得回执';
+  if (feedback.choice==='recorded') return '操作已受理 · 待核对结果';
+  const label=feedback.choice==='completed'?'已完成':'已忽略';
+  return feedback.outcome==='queued'?label+' · 待同步':label+' · 已受理';
+}
 function occurrenceFeedback(task) {
   const o=task.occurrence,a=o.arrangement,now=eventWorkspace.taskNow();
   const goal=eventWorkspace.view().goals[task.goalId];
   const blocked=taskConditionsPending(task,goal.tasks);
   const actions=task.status==='open'&&task.trigger?.actor==='user'&&!blocked?occurrenceActions(o,now):[];
-  const buttons=eventWorkspace.pendingOccurrence(o)?'提交中':actions.map(action=>`<button class="task-detail-link" data-action="event-occurrence-action" data-choice="${action}" data-task-id="${esc(task.id)}" data-occurrence-id="${esc(o.id)}" data-revision="${o.revision}">${action==='completed'?'完成':'忽略'}</button>`).join('');
+  const feedback=eventWorkspace.taskFeedback(task);
+  const buttons=feedback&&feedback.outcome!=='failed'?'':actions.map(action=>`<button class="task-detail-link" data-action="event-occurrence-action" data-choice="${action}" data-task-id="${esc(task.id)}" data-occurrence-id="${esc(o.id)}" data-revision="${o.revision}">${action==='completed'?'完成':'忽略'}</button>`).join('');
   let status;
   if (o.result==='completed') status=o.completionSource==='health'?'已完成 · 健康数据已确认':'已完成';
   else if (o.result==='ignored') status='已忽略';
@@ -926,7 +937,7 @@ function occurrenceFeedback(task) {
   else if (blocked) status='等待条件';
   else if (Date.parse(a.action_until)<=now) status='待确认';
   else status=actions.includes('completed')?'待完成':'待执行';
-  return {status,buttons};
+  return {status:feedbackStatus(feedback)||status,buttons};
 }
 function occurrenceCard(task,{detail=false,showTimeLabel=true}={}) {
   const o=task.occurrence,a=o.arrangement;
@@ -947,15 +958,18 @@ function occurrenceDeadlines(o) {
     .map(([label,at])=>`<p>${label} · ${esc(eventTaskStamp(at,o.timezone))}</p>`).join('');
 }
 function eventTaskCard(task,pending,{showTimeLabel=true,goalTasks=[]}={}) {
+  if (task.periodEventId) return `<article class="task-row event-task-card" id="event-task-${esc(task.periodEventId)}"><div><strong>${esc(task.content)}</strong><p>执行时间 · ${esc(eventTaskStamp(task.scheduledAt,task.reminderPlan.timezone))}</p></div><span class="task-row-status">已完成 · 已受理</span></article>`;
   if (task.occurrence) return occurrenceCard(task,{showTimeLabel});
   if (task.trigger?.actor==='agent') return agentTaskCard(task);
   const prerequisites=waitingTaskPrerequisites(task,goalTasks),blocked=taskConditionsPending(task,goalTasks);
   const titles=prerequisites.map(id=>goalTasks.find(item=>item.id===id)).filter(Boolean).map(taskHeading);
   const summary=titles.length&&titles.length===prerequisites.length&&/^等待前置(?:周期)?任务/.test(task.trigger.label)
     ?'前置任务 · '+titles.join('、'):eventTaskTime(task);
-  const complete=task.status==='open'&&!blocked&&!pending.has(task.id)
+  const expired=task.status==='open'&&historicalTask(task,eventWorkspace.taskNow());
+  const complete=task.status==='open'&&!expired&&!blocked&&!pending.has(task.id)
     ?`<button class="task-detail-link" data-action="event-task-complete" data-task-id="${esc(task.id)}">完成</button>`:'';
-  const status=task.status==='done'?'已完成':task.status==='cancelled'?'已取消':pending.has(task.id)?'提交中':blocked?'等待条件':'待完成';
+  const feedback=eventWorkspace.taskFeedback(task);
+  const status=expired&&(!feedback||['unknown','failed'].includes(feedback.outcome))?'已过期 · 未确认':feedbackStatus(feedback)||(task.status==='done'?'已完成':task.status==='cancelled'?'已取消':pending.has(task.id)?'待核对结果':blocked?'等待条件':'待完成');
   return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(taskHeading(task))}</strong><p>${showTimeLabel?'执行时间 · ':''}${esc(summary)}</p></div><div class="event-task-meta"><span class="task-row-status">${status}</span><div class="event-task-links">${complete}<button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></div></article>`;
 }
 function taskTabs(current) {
@@ -998,16 +1012,20 @@ async function loadMoreHistory() {
 }
 // 完成确认层：取消不发任何请求，卡片状态原样保留（服务端只认确认后发出的 task.completed）。
 // 周期任务完成的是「本次」：服务端续排并保持 open，文案必须与实际行为一致。
-function openEventTaskCompleteConfirm(taskId) {
+function openEventTaskCompleteConfirm(taskId,occurrenceId,revision) {
   if (!eventWorkspace||!taskId) return;
-  const view=eventWorkspace.view();
-  const goal=view.goals[view.activeGoalId];
-  const task=goal?.tasks.find(item=>item.id===taskId&&item.status==='open');
-  if (!task||task.trigger?.actor==='agent'||taskConditionsPending(task,goal.tasks)) return;
-  const copy=recurringPlan(task)
+  const workspace=eventWorkspace,view=workspace.view(),goal=view.goals[view.activeGoalId];
+  const task=workspace.taskById(view.activeGoalId,taskId,occurrenceId);
+  if (!goal||!task||task.status!=='open'||task.trigger?.actor==='agent'||taskConditionsPending(task,goal.tasks)) return;
+  if (occurrenceId) {
+    const o=task.occurrence;
+    if (!o||o.revision!==revision||!occurrenceActions(o,workspace.taskNow()).includes('completed')||workspace.pendingOccurrence(o)) return;
+  } else if (task.occurrence||historicalTask(task,workspace.taskNow())||workspace.pendingTaskCompletions().has(taskId)) return;
+  taskCompletionConfirmation={workspace,generation:workspace.workspaceVersion(),goalId:goal.id,taskId,occurrenceId,revision:revision??task.revision,scheduledAt:task.scheduledAt};
+  const copy=task.occurrence?.weekly||recurringPlan(task)
     ?'本次将移入已结束；下一期到准备时间后会出现在待完成。'
     :'确认后任务会移入历史任务。';
-  show(`<div class="sheet-head"><h2 id="sheet-title">确认完成</h2><button class="icon-button" data-action="close" aria-label="关闭">×</button></div><p class="sheet-copy">确认「${esc(task.content)}」已完成？${copy}</p><div class="sheet-actions"><button class="button sheet-main-button" data-action="event-task-complete-confirm" data-task-id="${esc(task.id)}">确认完成</button><button class="button secondary" data-action="event-task-complete-cancel">取消</button></div>`);
+  show(`<div class="sheet-head"><h2 id="sheet-title">确认完成</h2><button class="icon-button" data-action="close" aria-label="关闭">×</button></div><p class="sheet-copy">确认「${esc(task.occurrence?.arrangement.title??task.content)}」已完成？${copy}</p><div class="sheet-actions"><button class="button sheet-main-button" data-action="event-task-complete-confirm" data-task-id="${esc(task.id)}">确认完成</button><button class="button secondary" data-action="event-task-complete-cancel">取消</button></div>`);
 }
 function openWorkspaceReset() {
   if (!eventWorkspace||agentConnection.workspaceReset!==1||connectionBusy||resetSubmitting) return;
@@ -1056,14 +1074,28 @@ async function confirmGoalDelete({workspace,goalId,version}) {
   }
   if (eventWorkspace===workspace&&!workspace.pendingGoalDelete()) await workspace.sync({afterCurrent:true});
 }
-async function completeEventTask(taskId) {
-  if (!eventWorkspace||!taskId) return;
-  const workspace=eventWorkspace;
+async function submitOccurrence(workspace,taskId,occurrenceId,revision,choice) {
+  const eventId=await workspace.actOnOccurrence(taskId,occurrenceId,revision,choice);
+  if (workspace!==eventWorkspace) return;
+  await workspace.sync({afterCurrent:true});
+  if (workspace!==eventWorkspace) return;
+  const failure=workspace.occurrenceFailure(eventId);
+  const occurrence=workspace.taskById(workspace.view().activeGoalId,taskId,occurrenceId)?.occurrence;
+  if (failure) notice(failure);
+  else if (choice==='completed'&&occurrence?.reminderRepeat&&occurrence.result==='completed') notice('本次已完成');
+  if (!occurrence&&screen==='task'&&selectedOccurrenceId===occurrenceId) returnToTaskList();
+}
+async function completeEventTask({workspace,generation,goalId,taskId,occurrenceId,revision,scheduledAt}) {
+  if (eventWorkspace!==workspace||generation!==workspace.workspaceVersion()||workspace.view().activeGoalId!==goalId) return;
   try {
-    await workspace.completeTask(taskId);
+    if (occurrenceId) return await submitOccurrence(workspace,taskId,occurrenceId,revision,'completed');
+    const task=workspace.taskById(goalId,taskId);
+    if (!task||task.revision!==revision||task.scheduledAt!==scheduledAt) throw Error('本次安排已更新，请重新选择');
+    const eventId=await workspace.completeTask(taskId);
     if (eventWorkspace!==workspace) return;
-    // 与既有发送路径同型：先投递队列，再拉一次同步，状态以服务端快照为准。
-    await workspace.sync();
+    await workspace.sync({afterCurrent:true});
+    const failure=workspace.occurrenceFailure(eventId);
+    if (failure&&workspace===eventWorkspace) notice(failure);
   } catch(error) {
     if (eventWorkspace===workspace) notice(error?.message||'完成反馈未提交，请稍后重试');
   }
@@ -1111,8 +1143,10 @@ function eventTaskDetail(goal,messages) {
 function recommendationValidity(view) {
   const now=eventWorkspace.taskNow();
   const goal=view.goals[view.activeGoalId];
-  const clocks=scheduledTasks(goal?.tasks??[]).filter(t=>t.occurrence?.result==='pending'||t.occurrence?.steps||t.occurrence?.sleep||t.occurrence?.health).map(t=>{
+  const clocks=scheduledTasks(goal?.tasks??[]).filter(t=>t.occurrence?.result==='pending'||t.occurrence?.steps||t.occurrence?.sleep||t.occurrence?.health||
+    !t.occurrence&&t.status==='open'&&t.trigger?.kind==='time'&&t.reminderPlan?.repeat==='once').map(t=>{
     const o=t.occurrence;
+    if (!o) return [t.id,historicalTask(t,now)].join(',');
     return [o.id,historicalTask(t,now),Date.parse(o.arrangement.action_until)<=now,Date.parse(o.arrangement.prepare_at)<=now,...occurrenceActions(o,now)].join(',');
   }).join('|');
   return `${visibleGoalProgress(goal,now)}|`+clocks+(goal?.suggestions??[]).map(s=>Date.parse(s.expiresAt)<=now).join(',')+view.messages.filter(m=>m.goalId===view.activeGoalId&&m.recommendation).map(m=>
@@ -1139,15 +1173,13 @@ function eventWorkspacePage() {
   const scopedMessages=view.scopedMessages;
   const messages=view.visibleMessages;
   const pendingCompletions=eventWorkspace.pendingTaskCompletions();
-  // 服务端已受理的完成事实：这一项已经不是「待完成」，不再留在当前列表里
-  // （服务端补发快照后它在快照里就是 done，两处口径一致）。
-  const acceptedCompletions=eventWorkspace.acceptedTaskCompletions();
   const goalTasks=goal?.tasks??[];
   const now=eventWorkspace.taskNow();
   const openTasks=scheduledTasks(goalTasks).filter(task=>{
     if (task.status!=='open'||task.trigger?.actor==='agent'||historicalTask(task,now)) return false;
     const o=task.occurrence;
-    if (!o) return !acceptedCompletions.has(task.id);
+    if (eventWorkspace.feedbackHistory(task)) return false;
+    if (!o) return true;
     // 一次性人工待办同步到客户端就出现在「待完成」，准备时间只约束操作窗口（ATS-156）。
     if (immediateTodoVisible(task)) return true;
     return Date.parse(o.arrangement.prepare_at)<=now;
@@ -1455,21 +1487,11 @@ app.addEventListener('click', async event => {
     }
     else if (action==='event-occurrence-action') {
       const workspace=eventWorkspace,{taskId,occurrenceId,revision,choice}=actionTarget.dataset;
-      try {
-        const eventId=await workspace.actOnOccurrence(taskId,occurrenceId,Number(revision),choice);
-        if (workspace===eventWorkspace) {
-          await workspace.sync({afterCurrent:true});
-          const failure=workspace.occurrenceFailure(eventId);
-          if (workspace===eventWorkspace) {
-            const occurrence=workspace.taskById(workspace.view().activeGoalId,taskId,occurrenceId)?.occurrence;
-            if (failure) notice(failure);
-            else if (choice==='completed'&&occurrence?.reminderRepeat&&occurrence.result==='completed') notice('本次已完成');
-            if (!occurrence && screen==='task' && selectedOccurrenceId===occurrenceId) {
-              returnToTaskList();
-            }
-          }
-        }
-      } catch(error) {if (workspace===eventWorkspace) notice(error.message);}
+      if (choice==='completed') openEventTaskCompleteConfirm(taskId,occurrenceId,Number(revision));
+      else {
+        try {await submitOccurrence(workspace,taskId,occurrenceId,Number(revision),choice);}
+        catch(error) {if (workspace===eventWorkspace) notice(error.message);}
+      }
     }
     else if (action==='event-task-complete') {openEventTaskCompleteConfirm(actionTarget.dataset.taskId);}
     else if (action==='event-task-back') {returnToTaskList();}
@@ -1578,10 +1600,10 @@ window.addEventListener('along-notification-open',event=>{
   lastNotificationProjection='';
   void openEventNotification(detail).catch(()=>{});
 });
-sheet.addEventListener('cancel',()=>{goalDeleteConfirmation=null;});
+sheet.addEventListener('cancel',()=>{goalDeleteConfirmation=null;taskCompletionConfirmation=null;});
 sheet.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
-  if (action === 'close') sheet.close();
+  if (action === 'close') {taskCompletionConfirmation=null;sheet.close();}
   if (action==='workspace-reset-cancel'||action==='workspace-reset-confirm') {
     const confirmation=resetConfirmation;
     resetConfirmation=null;sheet.close();
@@ -1592,11 +1614,11 @@ sheet.addEventListener('click', event => {
     goalDeleteConfirmation=null;sheet.close();
     if (action==='goal-delete-confirm'&&confirmation) void confirmGoalDelete(confirmation);
   }
-  if (action === 'event-task-complete-cancel') sheet.close();
-  if (action === 'event-task-complete-confirm') {
-    const taskId = event.target.closest('[data-action]')?.dataset.taskId;
+  if (action==='event-task-complete-cancel'||action==='event-task-complete-confirm') {
+    const confirmation=taskCompletionConfirmation;
+    taskCompletionConfirmation=null;
     sheet.close();
-    void completeEventTask(taskId);
+    if (action==='event-task-complete-confirm'&&confirmation) void completeEventTask(confirmation);
   }
   if (action === 'health-demo') {
     saveHealth(setSnapshot(state, {steps:6842, weightKg:64.2, workoutMinutes:75, workoutCount:2, sleepMinutes:437}, 'demo'));
@@ -1670,8 +1692,8 @@ function resumeNativeHealth() {
   void refreshFromNative();
 }
 window.addEventListener('pageshow',resumeNativeHealth);
-window.addEventListener('focus', () => {void refreshFromNative();refreshChangedMemory();});
-window.addEventListener('along-foreground',refreshChangedMemory);
+window.addEventListener('focus', () => {refreshRecommendationValidity();void refreshFromNative();refreshChangedMemory();});
+window.addEventListener('along-foreground',()=>{refreshRecommendationValidity();refreshChangedMemory();});
 window.addEventListener('offline',()=>{memoryOffline=true;refreshChangedMemory();});
 window.addEventListener('online',()=>{memoryOffline=false;void readMemoryDocument();});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumeNativeHealth(); });

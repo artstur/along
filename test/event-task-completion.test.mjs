@@ -411,10 +411,13 @@ test('the open task carries a completion key while the done task does not',async
   assert.match(dom.app.innerHTML,/任务分类/);
 });
 
-test('a queued completion hides the key so the same task is not submitted twice',async()=>{
+test('a durable offline completion moves to history and displays the missing receipt',async()=>{
   const {dom}=await pageFixture({pending:true,offline:true});
-  const open=dom.app.innerHTML.split('id="event-task-t_open"')[1].split('</article>')[0];
-  assert.doesNotMatch(open,/event-task-complete/);
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-t_open"/);
+  await dom.click({action:'event-task-history'});
+  const card=dom.app.innerHTML.split('id="event-task-t_open"')[1].split('</article>')[0];
+  assert.match(card,/已完成 · 待同步/);
+  assert.doesNotMatch(card,/event-task-complete/);
 });
 
 test('cancelling the confirmation sends nothing and keeps the task as it was',async()=>{
@@ -486,7 +489,7 @@ test('a completion the server refused keeps the task in the current list and let
   await new Promise(r=>setTimeout(r,50));
   // 终态失败：任务仍在当前列表，完成键回来，用户可以重试。
   const open=dom.app.innerHTML.split('id="event-task-t_open"')[1]?.split('</article>')[0]??'';
-  assert.match(open,/待完成/);
+  assert.match(open,/未受理 · 可重试/);
   assert.match(open,/data-action="event-task-complete"/);
 });
 
@@ -497,13 +500,13 @@ test('a refused completion lets the task be submitted again even while the sync 
   await new Promise(r=>setTimeout(r,50));
   // 终态拒收已经了结：任务留在当前列表，完成键立刻回来，不等同步恢复。
   const open=dom.app.innerHTML.split('id="event-task-t_open"')[1]?.split('</article>')[0]??'';
-  assert.match(open,/待完成/);
+  assert.match(open,/未受理 · 可重试/);
   assert.match(open,/data-action="event-task-complete"/);
   const firstEventId=calls.find(call=>call.path==='/events')?.body.event_id;
   // 刷新后仍可点击重试：终态回执与完成键都只依赖本地记录，不依赖同步成功。
   const reloaded=await pageFixture({refused:true,syncFails:true,storage:reloadedStorage(dom)});
   const again=reloaded.dom.app.innerHTML.split('id="event-task-t_open"')[1]?.split('</article>')[0]??'';
-  assert.match(again,/待完成/);
+  assert.match(again,/未受理 · 可重试/);
   assert.match(again,/data-action="event-task-complete"/);
   // 重试是新的完成事实：新的事件号，服务端据此只记一次完成。
   await reloaded.dom.click({action:'event-task-complete',taskId:'t_open'});
@@ -683,7 +686,9 @@ test('an old completion entry whose event is still queued stays pending on its o
   const {dom}=await pageFixture({pending:true,offline:true,completions:legacy});
   const open=dom.app.innerHTML.split('id="event-task-t_open"')[1]?.split('</article>')[0]??'';
   assert.doesNotMatch(open,/event-task-complete/,'仍在队列里：同一任务不重复提交');
-  assert.match(dom.app.innerHTML,/睡前放下手机/,'仍在队列里不等于已受理，任务留在当前列表');
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-t_open"/);
+  await dom.click({action:'event-task-history'});
+  assert.match(dom.app.innerHTML,/已完成 · 待同步/,'排队仅是本地确认，不代表服务端已受理');
   assert.equal(pendingEvents(config)[0].event_id,'evt_queued_one','队列里保留原事件号');
 });
 
@@ -698,13 +703,14 @@ test('the queued fact the ledger already records is still re-sent as it is',asyn
   assert.equal(events[0].body.event_id,'evt_queued_one','沿用原事件号与原信封');
 });
 
-test('a recurring task stays in the current list because only this occurrence is completed',async()=>{
+test('a legacy recurring completion moves this period to history before the schedule advances',async()=>{
   const {dom}=await pageFixture();
   await dom.click({action:'event-task-complete',taskId:'t_repeat'});
   await sheetClick({action:'event-task-complete-confirm',taskId:'t_repeat'});
   await new Promise(r=>setTimeout(r,50));
-  // 周期任务完成的是「本次」：服务端续排、任务仍是 open，它必须留在当前列表里。
-  assert.match(dom.app.innerHTML,/每天快走/);
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-t_repeat"/);
+  await dom.click({action:'event-task-history'});
+  assert.match(dom.app.innerHTML,/id="event-task-t_repeat"[^]*?已完成 · 已受理/);
 });
 
 test('an accepted completion stays out of the current list after the page is reloaded',async()=>{
@@ -858,4 +864,156 @@ test('the weekly detail button opens the exact moved card and keeps its detail o
   assert.doesNotMatch(dom.app.innerHTML,/本周走 A 线|查看详情/);
   await dom.click({action:'event-task-back'});
   assert.match(dom.app.innerHTML,/本周徒步/);
+});
+
+test('offline confirmed occurrences survive restart, ignore neighboring revisions and recover from refusal',async()=>{
+  const occurrence={id:'occ_confirmed',taskId:'t_open',revision:2,result:'pending',timezone:'Asia/Shanghai',
+    arrangement:{title:'合成活动',detail:'本期活动',prepare_at:'2026-12-04T00:00:00Z',scheduled_at:'2026-12-04T01:00:00Z',
+      action_at:'2026-12-04T01:00:00Z',confirm_until:'2026-12-05T00:00:00Z'}};
+  const trigger={version:1,actor:'user',kind:'time',capability:'reminder',state:'scheduled',label:'按时间执行',notifyBefore:true,conditions:[]};
+  let online=false,refuse=true;
+  const attempts=[];
+  const {workspace}=setup(({path,body})=>{
+    if (path==='/events') {
+      attempts.push(structuredClone(body));
+      if (!online) throw Error('offline');
+      return {status:refuse?'rejected':'accepted',event_id:body.event_id,reason:'occurrence_changed'};
+    }
+    if (path!=='/sync') return {};
+    const item=taskItem();
+    Object.assign(item.payload.snapshot.tasks[0],{trigger,occurrence});
+    return {clock:{serverTime:'2026-12-04T07:00:00Z',nextBoundary:null},items:body.after_seq===0?[item]:[]};
+  });
+  await workspace.sync();
+  const first=await workspace.actOnOccurrence('t_open',occurrence.id,2,'completed');
+  await workspace.sync();
+  const reopened=createEventWorkspace({config}),task=reopened.taskById(GOAL,'t_open',occurrence.id);
+  assert.equal(task.occurrence.result,'pending');
+  assert.deepEqual(reopened.taskFeedback(task),{choice:'completed',outcome:'queued'});
+  assert.deepEqual(reopened.taskFeedback({...task,occurrence:{...task.occurrence,revision:3}}),undefined);
+  assert.deepEqual(reopened.taskFeedback({...task,goalId:'another'}),undefined);
+  assert.equal(reopened.historyTasks()[0].occurrence.id,occurrence.id);
+  await assert.rejects(reopened.actOnOccurrence('t_open',occurrence.id,2,'completed'));
+  online=true;
+  await reopened.sync();
+  assert.equal(attempts[1].event_id,first);
+  assert.deepEqual(attempts[1],attempts[0]);
+  assert.equal(reopened.occurrenceFailure(first),'本次安排已更新，请重新选择');
+  assert.equal(reopened.historyTasks().length,0);
+  assert.deepEqual(reopened.taskFeedback(task),{choice:'completed',outcome:'failed'});
+  refuse=false;
+  const second=await reopened.actOnOccurrence('t_open',occurrence.id,2,'completed');
+  assert.notEqual(second,first);
+  await reopened.sync();
+  assert.equal(task.occurrence.result,'pending');
+  assert.deepEqual(reopened.taskFeedback(task),{choice:'completed',outcome:'accepted'});
+  assert.deepEqual(createEventWorkspace({config}).taskFeedback(task),{choice:'completed',outcome:'accepted'});
+});
+
+test('an accepted completion receipt must be durably saved before the original envelope is removed',async()=>{
+  const attempts=[];
+  const {workspace}=setup(({path,body})=>{
+    if (path==='/sync') return {items:body.after_seq===0?[taskItem()]:[]};
+    if (path!=='/events') return {};
+    attempts.push(structuredClone(body));
+    return {status:attempts.length===1?'accepted':'duplicate',event_id:body.event_id};
+  });
+  await workspace.sync();
+  const eventId=await workspace.completeTask('t_open');
+  const write=localStorage.setItem;
+  localStorage.setItem=(key,value)=>{
+    if (key.includes('event-workspace')&&JSON.parse(value).completions?.t_open?.outcome==='accepted') throw Error('disk full');
+    write(key,value);
+  };
+  try {await workspace.sync();} finally {localStorage.setItem=write;}
+  assert.equal(pendingEvents(config)[0].event_id,eventId);
+  const reopened=createEventWorkspace({config});
+  await reopened.sync();
+  assert.deepEqual(attempts,[attempts[0],attempts[0]]);
+  assert.equal(pendingEvents(config).length,0);
+  assert.equal(reopened.acceptedTaskCompletions().has('t_open'),true);
+});
+
+test('legacy recurring receipts archive only their original date and survive the following open period',async()=>{
+  let advanced=false;
+  const start='2026-12-04T10:00:00Z',next='2026-12-05T10:00:00Z';
+  const {workspace}=setup(({path,body})=>{
+    if(path==='/events')return {status:'accepted',event_id:body.event_id};
+    if(path!=='/sync')return {};
+    const item=taskItem('open',advanced?2:1);
+    const scheduledAt=advanced?next:start;
+    Object.assign(item.payload.snapshot.tasks[0],{scheduledAt,currentRevision:advanced?2:1,
+      reminderPlan:{state:'scheduled',source:'agent',repeat:'daily',timezone:'Asia/Shanghai',explanation:'每天提醒',wallTime:scheduledAt}});
+    return {items:body.after_seq<item.seq?[item]:[]};
+  });
+  await workspace.sync();
+  const eventId=await workspace.completeTask('t_open');
+  await workspace.sync();
+  advanced=true;await workspace.sync();
+  const reopened=createEventWorkspace({config});
+  assert.equal(reopened.taskFeedback(reopened.taskById(GOAL,'t_open')),undefined);
+  assert.equal(reopened.taskById(GOAL,'t_open').scheduledAt,next);
+  assert.deepEqual(reopened.historyTasks().map(t=>[t.periodEventId,t.scheduledAt]),[[eventId,start]]);
+});
+
+test('the complete native plan suppresses the confirmed occurrence, retains its next reminder and restores a refusal',async()=>{
+  installDomStub();
+  const now='2026-12-04T17:52:00+08:00',later='2026-12-04T18:00:00+08:00';
+  const next='2026-12-11T18:00:00+08:00',tomorrow='2026-12-05T00:00:00+08:00';
+  const makeOccurrence=(id,start,at,end)=>({id,taskId:'t_open',revision:1,result:'pending',weekly:true,reminderRepeat:'weekly',
+    timezone:'Asia/Shanghai',rolloverAt:end,arrangement:{title:'周五活动',detail:'本期活动',prepare_at:start,action_at:start,
+      scheduled_at:at,remind_at:at,confirm_until:end}});
+  const first=makeOccurrence('occ_this','2026-12-04T00:00:00+08:00',later,tomorrow);
+  const future=makeOccurrence('occ_next','2026-12-11T00:00:00+08:00',next,'2026-12-12T00:00:00+08:00');
+  const item=taskItem();
+  const task=item.payload.snapshot.tasks[0];
+  Object.assign(task,{occurrence:first,additionalOccurrences:[future],scheduledAt:later,
+    trigger:{version:1,actor:'user',kind:'time',capability:'reminder',state:'scheduled',label:'周五 18:00',notifyBefore:true,conditions:[]},
+    reminderPlan:{state:'scheduled',source:'user',repeat:'weekly',weekday:5,timezone:'Asia/Shanghai',explanation:'活动开始'}});
+  item.payload.snapshot.occurrenceContract=1;
+  const legacy={...task,id:'t_legacy',occurrence:undefined,additionalOccurrences:undefined,trigger:undefined};
+  item.payload.snapshot.tasks.push(legacy);
+  let receipt='retry';
+  const projections=[];
+  const workspace=createEventWorkspace({config,onNotifications:projection=>projections.push(projection)});
+  const realNow=Date.now;
+  Date.now=()=>Date.parse(now);
+  try {
+    window.AlongAgentBridge={request:async({path,body})=>{
+      if (path==='/sync') return {items:body.after_seq===0?[item]:[],
+        notificationPlan:{complete:true,userId:config.userId,tasks:[task,legacy]},clock:{serverTime:now,nextBoundary:null}};
+      if (path!=='/events') return {};
+      if (receipt==='retry') throw Error('lost transport');
+      return {status:receipt,event_id:body.event_id};
+    }};
+    const reminders=()=>projections.at(-1).reminders.map(r=>r.occurrenceId??r.taskId);
+    await workspace.sync();
+    assert.deepEqual(reminders(),['t_legacy','occ_this','occ_next']);
+    await workspace.actOnOccurrence('t_open',first.id,1,'completed');
+    await workspace.sync();
+    assert.deepEqual(reminders(),['t_legacy','occ_next']);
+    assert.ok(!projections.at(-1).activeTasks.some(r=>r.occurrenceId===first.id));
+    receipt='rejected';await workspace.sync();
+    assert.deepEqual(reminders(),['t_legacy','occ_this','occ_next']);
+    receipt='accepted';
+    await workspace.actOnOccurrence('t_open',first.id,1,'completed');
+    await workspace.completeTask(legacy.id);
+    await workspace.sync();
+    assert.deepEqual(reminders(),['t_legacy','occ_next']);
+    assert.equal(projections.at(-1).reminders[0].repeat,'weekly');
+  } finally {Date.now=realNow;workspace.dispose();}
+});
+
+test('an orphaned queued entry reconciles a completed server snapshot without delivering a replacement event',async()=>{
+  const orphan={t_open:{eventId:'evt_no_envelope',goalId:GOAL,revision:1,outcome:'queued'}};
+  const {dom,calls,release}=await pageFixture({completions:orphan,goalOnFirstPage:true,holdFirstSync:true});
+  const before=dom.app.innerHTML.split('id="event-task-t_open"')[1].split('</article>')[0];
+  assert.match(before,/待完成 · 未取得回执/);
+  await dom.click({action:'event-task-complete',taskId:'t_open'});
+  await sheetClick({action:'event-task-complete-confirm',taskId:'t_open'});
+  assert.equal(calls.filter(r=>r.path==='/events').length,0);
+  release();await new Promise(r=>setTimeout(r,50));
+  assert.equal(pendingEvents(config).length,0);
+  assert.equal(calls.filter(r=>r.path==='/events').length,0);
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-t_open"/);
 });
