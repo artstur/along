@@ -1187,7 +1187,16 @@ function renderWorkspaceContent() {
   // 先记下他正在看的那条气泡，重渲染后按它复位，而不是按同一个 scrollTop。
   const anchor=follow?null:captureChatAnchor(scroller);
   const reading=captureResultReading(app,{activeElement:document.activeElement,scrollY:nativePage?app.scrollTop:window.scrollY});
+  const openMenu=app.querySelector('.goal-menu-trigger[aria-expanded="true"]')?.closest?.('[data-goal-menu]');
+  const selectedGoal=openMenu?.querySelector('.goal-option[aria-checked="true"]')?.dataset.goalId;
+  const highlighted=openMenu?.contains(document.activeElement)?document.activeElement.dataset.goalId:undefined;
   render();
+  if (openMenu) {
+    const menu=app.querySelector('[data-goal-menu="event-goal-select"]');
+    if (menu&&menu.querySelector('.goal-option[aria-checked="true"]')?.dataset.goalId===selectedGoal) {
+      setGoalMenu(menu,true,highlighted);
+    }
+  }
   restoreResultReading(app,reading,{scrollTo:options=>pageScroller.scrollTo(options)});
   const next=app.querySelector('#agent-form textarea');
   if (sameScope&&next&&typeof draft==='string') {next.value=draft;if (focused) {next.focus();next.setSelectionRange?.(selectionStart,selectionEnd);}}
@@ -1278,13 +1287,16 @@ function closeGoalMenus(except=null) {
     if(options)options.hidden=true;
   }
 }
-function setGoalMenu(menu,open) {
+function setGoalMenu(menu,open,highlighted) {
   if(!menu)return;
   closeGoalMenus(menu);
   const trigger=menu.querySelector('.goal-menu-trigger'),options=menu.querySelector('.goal-menu-options');
   trigger?.setAttribute('aria-expanded',String(open));
   if(options)options.hidden=!open;
-  if(open)(menu.querySelector('.goal-option[aria-checked="true"]')??menu.querySelector('.goal-option'))?.focus();
+  if(open) {
+    const option=highlighted===undefined?null:[...menu.querySelectorAll('.goal-option')].find(item=>item.dataset.goalId===highlighted);
+    (option??menu.querySelector('.goal-option[aria-checked="true"]')??menu.querySelector('.goal-option'))?.focus();
+  }
 }
 function selectGoal(pickerId,value) {
   if(pickerId==='event-goal-select'&&eventWorkspace) {
