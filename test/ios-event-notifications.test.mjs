@@ -121,3 +121,32 @@ precondition(Rule.accepts([request(past,false)]))
   const run=spawnSync('swift',['-'],{input:program,encoding:'utf8'});
   if (run.error?.code!=='ENOENT') assert.equal(run.status,0,run.stderr);
 });
+
+test('a dismissed tap consumes only the matching native route without recording the task as opened', t=>{
+  const source=readFileSync(new URL('../ios/AlongHealth/Sources/EventTaskNotifications.swift',import.meta.url),'utf8');
+  const method=source.match(/    func consumeRoute\([\s\S]*?\n    }/);
+  assert.ok(method);
+  const program=`import Foundation
+final class Device {
+    final class Defaults {var removals=0;func removeObject(forKey:String){removals += 1}}
+    let defaults=Defaults(), routeKey="route"
+    var openedTasks=[String]()
+    var pendingRoute:[String:Any]?=["userId":"u","goalId":"g","eventId":"latest","taskId":"t","bindingScopeId":"new-scope"]
+    func updateProbe(_ task:String,_ fields:[String:Any]){openedTasks.append(task)}
+${method[0]}
+}
+let phone=Device()
+let current=phone.pendingRoute!
+for change in [["eventId":"older"],["goalId":"other"],["userId":"another"],["bindingScopeId":"old-scope"]] {
+    phone.consumeRoute(current.merging(change){_,new in new},opened:false)
+}
+precondition(phone.defaults.removals==0)
+phone.consumeRoute(current,opened:false)
+precondition(phone.defaults.removals==1 && phone.openedTasks.isEmpty)
+phone.consumeRoute(current,opened:true)
+precondition(phone.defaults.removals==2 && phone.openedTasks==["t"])
+`;
+  const run=spawnSync('swift',['-'],{input:program,encoding:'utf8'});
+  if (run.error?.code==='ENOENT') return t.skip('Swift unavailable');
+  assert.equal(run.status,0,run.stderr);
+});
