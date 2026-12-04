@@ -160,8 +160,10 @@ function payloadReason(envelope) {
   if (payload.event_type !== envelope.event_type) return 'payload.event_type 与信封顶层不一致';
   const extra = Object.keys(payload).filter(key => key !== 'event_type');
   if (envelope.event_type === 'along.user_message') {
-    if (extra.length !== 1 || extra[0] !== 'text') return 'user_message 载荷字段不符';
+    // ATS-216：图片字节先经有界入口上传，事件只带服务端给的小引用；其余字段一律不收（strict 口径不变）。
+    if (extra.length > 2 || extra[0] !== 'text' || (extra.length === 2 && extra[1] !== 'attachment_id')) return 'user_message 载荷字段不符';
     if (!textBetween(payload.text, 1, 800) || payload.text.trim() === '') return 'user_message 原话为空或超长';
+    if (payload.attachment_id !== undefined && !isId(payload.attachment_id)) return 'attachment_id 无效';
     return null;
   }
   if (envelope.event_type === 'along.health_summary_updated') {
