@@ -1,4 +1,4 @@
-import {assembleEnvelope} from './event-envelope.mjs?v=158';
+import {assembleEnvelope} from './event-envelope.mjs?v=159';
 
 export const AGENT_KEY = 'along.agent.v1';
 // 事件待同步队列（docs/stage-a-tech-design.md §2.2.7，SD-4：队列落 web 层，协议层组件、不接任何 UI）。
@@ -36,6 +36,15 @@ export async function agentCall(config, path, body) {
   };
   if (config.bindingScopeId) payload.bindingScopeId = config.bindingScopeId;
   return window.AlongAgentBridge.request(payload);
+}
+
+/**
+ * 上传一张聊天图片并拿到服务端引用（ATS-216）。走同一条配对桥、同一个绑定身份与同一套鉴权，
+ * 只是请求体上限单独放宽；事件本身仍按原样入队、重发，图片字节不进 localStorage。
+ * @returns `{attachment_id, expires_at}`——上传回执只确认图片已暂存，消息是否受理仍以事件回执为准。
+ */
+export async function stageChatImage(config, {event_id, workspace_version, media_type, data_base64}) {
+  return agentCall(config, '/chat/images/stage', {event_id, workspace_version, media_type, data_base64});
 }
 
 // ---- 事件待同步队列（BC-08-01/02 的客户端断言）----------------------------------------------------------

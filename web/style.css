@@ -284,10 +284,20 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .agent-composer-dock { z-index: 5; padding: 11px 0 calc(9px + env(safe-area-inset-bottom)); background: linear-gradient(to bottom,#f6f6f500 0,#f6f6f5 18px,#f6f6f5 100%); flex: none; }
 .agent-composer { position: relative; padding-top: 9px; }
 .agent-composer textarea { display: block; width: 100%; min-height: 48px; max-height: 128px; padding: 13px 52px 12px 15px; overflow-y: auto; resize: none; border: 1px solid #d8d8d7; border-radius: 20px; outline: none; background: #fff; color: #222; box-shadow: 0 5px 18px #0000000a; font: inherit; font-size: 16px; line-height: 1.5; }
+/* 有选图入口时才给左侧留出按钮位置；服务未声明能力时输入区与纯文本时代一致。 */
+.agent-composer.has-image-pick textarea { padding-left: 52px; }
 .agent-composer textarea:focus { border-color: #bdbdbb; box-shadow: 0 6px 20px #00000010; }
 .agent-send { position: absolute; right: 7px; bottom: 6px; display: grid; width: 36px; height: 36px; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #202020; color: #fff; }
 .agent-send svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .agent-send:disabled { background: #d7d7d5; cursor: default; }
+/* 选图入口与发送键同属输入区：左侧选图，右侧发送，中间是同一个输入框。 */
+.agent-image-pick { position: absolute; left: 7px; bottom: 6px; display: grid; width: 36px; height: 36px; place-items: center; border-radius: 50%; color: #555; font-size: 20px; line-height: 1; cursor: pointer; }
+.agent-image-pick:hover { background: #efefee; }
+.agent-image-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.agent-image-preview { position: relative; display: inline-block; margin: 0 0 8px 8px; }
+.agent-image-preview img { display: block; width: 64px; height: 64px; object-fit: cover; border: 1px solid #e2e2e1; border-radius: 12px; }
+.agent-image-remove { position: absolute; top: -6px; right: -6px; display: grid; width: 22px; height: 22px; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #202020; color: #fff; font-size: 14px; line-height: 1; }
+.agent-image-tag { margin: 0 0 6px; color: #777; font-size: var(--text-caption); }
 .agent-disclaimer { margin: 7px 8px 0; color: #999; text-align: center; font-size: 12px; }
 
 @media (max-width: 600px) {
