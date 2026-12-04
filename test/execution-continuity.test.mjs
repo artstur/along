@@ -75,3 +75,76 @@ test('seen confirmation queued while an older status response is in flight is pr
   finish({version:1,items:[result]});await inFlight;
   assert.equal(w.view().continuity.results[0].seen,true);assert.equal(w.view().continuity.seenQueue.length,1);w.dispose();
 });
+
+test('a late answer for the previous input cannot hide a recoverable newest input', async () => {
+  installDomStub();
+  const message=(seq,eventId,role,replyToMessageId)=>({...base,seq,kind:'message',
+    payload:{snapshot,conversation_id:'root',message:{id:'msg_'+eventId,eventId,role,
+      direction:role==='user'?'inbound':'outbound',text:eventId,seq,replyToMessageId}}});
+  const items=[base,message(2,'old','user'),message(3,'new','user'),message(4,'answer','assistant','msg_old')];
+  window.AlongAgentBridge={request:async ({path,body})=>{
+    if(path==='/sync') return {items:items.filter(r=>r.seq>body.after_seq),remoteNotifications:false};
+    if(path==='/requests/status') return {version:1,items:body.event_ids.map(event_id=>({
+      event_id,conversation_id:'root',goal_id:'g_continuity',state:event_id==='new'?'recoverable':'answered',
+      can_resume:event_id==='new',reason_code:'fixture',revision:'rev',updated_at:result.created_at
+    }))};
+    return {version:1,items:[]};
+  }};
+  const w=createEventWorkspace({config,continuity:true});
+  await w.sync();await w.refreshContinuity();
+  assert.equal(w.view().execution?.event_id,'new');
+  assert.equal(w.view().execution?.state,'recoverable');
+  w.dispose();
+});
+
+test('two readings while the first acknowledgement is in flight survive reconnect and restart', async () => {
+  const h=harness(),w=h.create(),first=result,second={...result,result_id:'r_2',result_revision:'rev_2'};
+  const original=window.AlongAgentBridge.request,confirmed=new Set();
+  let entered,finish;
+  const started=new Promise(resolve=>entered=resolve);
+  window.AlongAgentBridge.request=async input=>{
+    if(input.path==='/results/status') return {version:1,items:[first,second].map(r=>({...r,seen:confirmed.has(r.result_id)}))};
+    if(input.path==='/results/seen') {
+      if(input.body.result_id===first.result_id){entered();await new Promise(resolve=>finish=resolve);}
+      confirmed.add(input.body.result_id);
+      return {version:1,status:'seen'};
+    }
+    return original(input);
+  };
+  await w.sync();await w.refreshContinuity();
+  w.markResultSeen(first.result_id,first.result_revision);
+  await started;
+  w.markResultSeen(second.result_id,second.result_revision);
+  finish();await w.refreshContinuity();
+  assert.ok(w.view().continuity.results.every(r=>r.seen));
+  w.dispose();
+  const reopened=h.create();
+  await reopened.refreshContinuity();
+  assert.deepEqual(confirmed,new Set([first.result_id,second.result_id]));
+  reopened.dispose();
+});
+
+test('unavailable request lookup does not hide independent task results; legacy endpoint 404 retains queued seen', async () => {
+  const h=harness(),w=h.create(),original=window.AlongAgentBridge.request;
+  let canSee=false;
+  window.AlongAgentBridge.request=async input=>{
+    if(input.path==='/requests/status') throw Object.assign(Error('not_found'),{status:404});
+    if(input.path==='/results/seen'&&!canSee) throw Object.assign(Error('未找到接口'),{status:404});
+    return original(input);
+  };
+  await w.sync();await w.refreshContinuity();
+  w.select('g_continuity');await w.submit('继续');await w.sync();await w.refreshContinuity();
+  h.setResult({...result,result_revision:'rev_after_404'});
+  await w.refreshContinuity();
+  assert.equal(w.view().continuity.results[0].result_revision,'rev_after_404');
+  w.markResultSeen(result.result_id,'rev_after_404');await w.refreshContinuity();
+  assert.equal(w.view().continuity.seenQueue.length,1);
+  canSee=true;await w.refreshContinuity();assert.equal(w.view().continuity.seenQueue.length,0);
+  w.dispose();
+});
+
+test('resumed and currently unavailable states describe their verified action',()=>{
+  assert.equal(requestCopy({reason_code:'original_request_resumed',state:'queued'}),'已恢复，等待继续处理');
+  assert.equal(requestCopy({reason_code:'original_request_resumed',state:'running'}),'已恢复，正在处理');
+  assert.match(requestCopy({state:'recoverable',can_resume:false}),/暂时无法继续/);
+});

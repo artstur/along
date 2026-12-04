@@ -281,10 +281,13 @@ async function handleAlongNewLink(req,res,path) {
     return respond(res,status,{error:status===409?'工作区已更新，请同步后重新确认':status===404?'目标已不可用':'删除请求未完成'});
   }
   if (['/requests/status','/requests/resume','/results/status','/results/seen'].includes(path)) {
-    const {status,result}=await upstream(()=>bridge.receipt('/along-source/api'+path,{value:input,identity:who}));
+    const {status,result}=await upstream(()=>bridge.receipt('/along-source/api'+path,{value:input,identity:who,allowNotFound:true}));
     const bound=authorized(req);
     if (!bound||bound.user_id!==who.userId||bound.device_id!==who.deviceId) throw new HostError('配对已变更',403);
-    return respond(res,status,result);
+    // Older Agents also answer unknown routes with an unversioned 'not_found'.
+    // Keep offline reading receipts queued until an actual continuity owner rejects them.
+    const response=status===404&&result?.version!==1?{error:'continuity_unavailable'}:result;
+    return respond(res,status,response);
   }
   if (path==='/events') {
     const eventType=input?.payload?.event_type??input?.event_type;

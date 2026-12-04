@@ -321,3 +321,28 @@ test('replaying the same off-page execution preserves its accepted body without 
     assert.equal(message.resultPresentation,undefined);
   }
 });
+
+test('an upgraded result cache replays the actual publication once and suppresses historical notification delivery',async()=>{
+  installDomStub();const item=wire('原有结果正文',{result_presentation:presentation});
+  bridge([item]);const first=createEventWorkspace({config});await first.sync();first.dispose();
+  const saved=JSON.parse(localStorage.getItem(key));
+  delete saved.resultPublicationVersion;
+  delete saved.messages[resultId].publicationSeq;
+  localStorage.setItem(key,JSON.stringify(saved));
+  const after=[],notices=[];
+  window.AlongAgentBridge.request=async ({path,body})=>{
+    if(path==='/sync'){
+      after.push(body.after_seq);
+      return {items:body.after_seq<item.seq?[item]:[],remoteNotifications:false};
+    }
+    return {acked:1};
+  };
+  const updated=createEventWorkspace({config,onNotifications:value=>notices.push(...value.results)});
+  await updated.sync();
+  assert.equal(updated.view().messages[0].publicationSeq,item.seq);
+  updated.dispose();
+  const reopened=createEventWorkspace({config});await reopened.sync();
+  assert.deepEqual(after,[0,item.seq]);
+  assert.deepEqual(notices,[]);
+  reopened.dispose();
+});

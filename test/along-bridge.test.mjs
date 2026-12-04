@@ -83,7 +83,11 @@ test('bridge.receipt 透传 200/400/409 回执，其余状态仍按上游故障�
       assert.equal(status,expect);
       assert.deepEqual(result,{status:'rejected',reason:'not_found'});
     }
-    await assert.rejects(()=>bridge.receipt('/along-source/api/events',{value:{expect:503}}),error=>error.status===502);
+    for (const expect of [404,503]) {
+      await assert.rejects(()=>bridge.receipt('/along-source/api/events',{value:{expect}}),error=>error.status===502);
+    }
+    const missing=await bridge.receipt('/along-source/api/results/seen',{value:{expect:404},allowNotFound:true});
+    assert.equal(missing.status,404);
   } finally { await agent.close(); }
 });
 
