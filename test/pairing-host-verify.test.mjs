@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {revokePairing} from '../host/pairing.mjs';
 import {request as tlsRequest} from 'node:https';
 import {createServer} from 'node:http';
 import net from 'node:net';
@@ -43,7 +44,7 @@ async function stubAlongAgent() {
     calls.push(record);
     // 按完整路径精确匹配：/sync 与 /sync/ack 是不同端点，不能前缀混配。
     const matched=[...script.keys()].find(path=>record.path===path);
-    const outcome=matched?script.get(matched)(record):{status:200,body:{}};
+    const outcome=matched?await script.get(matched)(record):{status:200,body:{}};
     res.writeHead(outcome.status??200,{'content-type':'application/json'});
     res.end(JSON.stringify(outcome.body??{}));
   });
@@ -454,4 +455,27 @@ test('the real Host accepts events and rejects every retired orchestration route
     }
   }
   assert.equal(agent.calls.length,calls,'removed routes never reach Along Agent');
+});
+
+test('a document already in flight stops when the original pairing is revoked',{timeout:40000},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'along-memory-binding-')),agent=await stubAlongAgent();
+  t.after(async()=>{await agent.close();rmSync(dir,{recursive:true,force:true});});
+  const token='e'.repeat(64),userId='u_aaaa1111',deviceId='d_aaaa1111';
+  writeFileSync(join(dir,'pairings.json'),JSON.stringify([{hash:sha256hex(token),user_id:userId,device_id:deviceId}]),{mode:0o600});
+  writeFileSync(join(dir,'bridge-token'),BRIDGE_TOKEN,{mode:0o600});
+  const upstream=Promise.withResolvers(),started=Promise.withResolvers();
+  agent.script.set('/along-source/api/memory/document',request=>{
+    assert.equal(request.headers['x-along-user'],userId);
+    started.resolve();return upstream.promise;
+  });
+  const host=await spawnHost({dir,agentPort:agent.port});
+  try {
+    const request=phoneCall(host.port,'/memory/document',{method:'POST',headers:{authorization:'Bearer '+token},body:{}});
+    await started.promise;
+    assert.equal(await revokePairing(dir,userId),true);
+    upstream.resolve({body:{version:'a'.repeat(64),workspace_version:0,updated_at:null,sections:[{title:'活动偏好',paragraphs:['这条山路太难了。']}]}});
+    const response=await request;
+    assert.equal(response.status,403);
+    assert.doesNotMatch(response.text,/这条山路/);
+  } finally { upstream.resolve({body:{}});await host.stop(); }
 });

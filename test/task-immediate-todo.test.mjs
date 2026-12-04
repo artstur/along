@@ -307,3 +307,35 @@ test('scheduled plain tasks align condition readiness in the confirmation sheet,
     assert.equal(document.querySelector('#sheet').innerHTML.includes('event-task-complete-confirm'),ready);
   }
 });
+
+test('a reschedule proposal can be accepted or ignored before preparation, without completing the task',async()=>{
+  for (const choice of ['accepted','ignored']) {
+    const task=oneOffTodo();
+    const proposal={id:'sug_move',kind:'reschedule',version:3,sourceTaskId:task.id,occurrenceId:task.occurrence.id,
+      expiresAt:PREPARE,options:[{id:'move',title:'建议改到 周一 18:30',reason:'当前活动与另一个已安排的活动时间重叠。',conditions:[]}]};
+    const {dom,events}=await pageFixture({tasks:[task],suggestions:[proposal]});
+    const html=card(dom.app.innerHTML,task.occurrence.id);
+    assert.match(html,/建议改到 周一 18:30/);
+    assert.match(html,/data-action="event-suggestion"/);
+    assert.doesNotMatch(html,/data-action="event-occurrence-action"/);
+    await dom.click({action:'event-task-detail',taskId:task.id,occurrenceId:task.occurrence.id});
+    assert.match(dom.app.innerHTML,/当前活动与另一个已安排的活动时间重叠/);
+    await dom.click({action:'event-suggestion',id:proposal.id,version:'3',choice,...(choice==='accepted'?{option:'move'}:{})});
+    await settle();
+    assert.deepEqual(suggestionEvents(events).map(e=>[e.kind,e.goal_id,e.task_id,e.payload.suggestion_id,e.payload.suggestion_version,e.payload.option_id]),
+      [['suggestion.'+choice,GOAL,task.id,proposal.id,3,choice==='accepted'?'move':undefined]]);
+  }
+});
+
+test('an expired, closed or mismatched reschedule proposal cannot enqueue a decision',async()=>{
+  for (const reason of ['expired','completed','foreign_task']) {
+    const task=oneOffTodo(),s={...routeSuggestion(),kind:'reschedule'};
+    if (reason==='expired') s.expiresAt=NOW;
+    if (reason==='completed') task.occurrence.result='completed';
+    if (reason==='foreign_task') s.sourceTaskId='unrelated';
+    const {dom,events}=await pageFixture({tasks:[task],suggestions:[s]});
+    await dom.click({action:'event-suggestion',id:s.id,version:'1',choice:'accepted',option:'opt_b'});
+    await settle();
+    assert.deepEqual(suggestionEvents(events),[]);
+  }
+});

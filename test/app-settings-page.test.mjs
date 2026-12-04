@@ -563,3 +563,36 @@ test('我的记忆 uses a plain-text reading card without copy actions and disca
   await settle();
   assert.doesNotMatch(dom.app.innerHTML,/过时正文|轻徒步/);
 });
+
+for (const boundary of ['offline','along-foreground','focus']) {
+  test('the '+boundary+' boundary invalidates an in-flight memory read before any late private text can render',async()=>{
+    const previous='之前只在这个目标晨跑',corrected='改成晚上散步';
+    const documentOf=(text,hash)=>({version:hash.repeat(64),workspace_version:0,updated_at:null,sections:[{title:'活动偏好',paragraphs:[text]}]});
+    let reads=0,finish;
+    const dom=await app({paired:true,request:async ({path})=>{
+      if (path==='/connection/status') return {along:true,ready:true,eventProtocol:1,userId:UID};
+      if (path==='/memory/document') {
+        reads++;
+        if (reads===1) return documentOf(previous,'a');
+        if (reads===2) return new Promise(resolve=>{finish=resolve;});
+        return documentOf(corrected,'b');
+      }
+      return {items:[]};
+    }});
+    await dom.click({action:'open-settings'});
+    await dom.click({action:'memory-open'});await settle();
+    assert.match(dom.app.innerHTML,new RegExp(previous));
+    await dom.tick(3000);await settle();
+    assert.equal(typeof finish,'function');
+    await dom.fireWindow(boundary);await settle();
+    assert.doesNotMatch(dom.app.innerHTML,new RegExp(previous));
+    finish(documentOf(previous,'a'));await settle();
+    assert.doesNotMatch(dom.app.innerHTML,new RegExp(previous));
+    if (boundary==='offline') {
+      assert.match(dom.app.innerHTML,/暂时读不到记忆文档/);
+      await dom.fireWindow('online');await settle();
+    }
+    assert.match(dom.app.innerHTML,new RegExp(corrected));
+    assert(!Array.from(dom.store.values()).some(value=>value.includes(previous)||value.includes(corrected)));
+  });
+}
