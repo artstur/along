@@ -751,7 +751,10 @@ async function openEventNotification(route,synced=false) {
   if (synced&&settledNotificationId===route.eventId) return;
   if (!synced) settledNotificationId=null;
   const workspace=eventWorkspace;
-  const intent={route,waitingForMessage:false};
+  const previous=pendingNotificationOpen;
+  const sameRoute=previous?.route.eventId===route.eventId&&previous.route.goalId===route.goalId&&
+    previous.route.taskId===route.taskId&&previous.route.occurrenceId===route.occurrenceId;
+  const intent={route,waitingForMessage:false,lookup:synced&&sameRoute?previous.lookup:{seen:new Set()}};
   pendingNotificationOpen=intent;
   const current=()=>pendingNotificationOpen===intent&&workspace===eventWorkspace;
   if (!synced&&(nativePage||agentConnection.workspaceReset===1||eventWorkspace.workspaceVersion())) {
@@ -775,15 +778,12 @@ async function openEventNotification(route,synced=false) {
     if (!synced) void eventWorkspace.sync();
     return;
   }
-  if (!synced&&!route.occurrenceId&&route.taskId&&!goal.tasks.some(t=>t.id===route.taskId)) {
-    void eventWorkspace.sync();return;
-  }
   const linkedTaskId=route.taskId??recommendationMessage?.taskId;
   // 通知指向的任务可能在按需翻页取回的那部分里：快照与分页缓存都算数。
   let task=workspace.taskById(goal.id,linkedTaskId,route.occurrenceId);
-  if (!task && route.occurrenceId) {
-    try { task=await workspace.loadOccurrence(goal.id,linkedTaskId,route.occurrenceId,current); } catch { return; }
-    if (!current()) return;
+  if (!task&&linkedTaskId) {
+    try { task=await workspace.loadNotificationTask(goal.id,linkedTaskId,route.occurrenceId,intent.lookup,current); } catch { return; }
+    if (!current()||!task) return;
   }
   if (route.occurrenceId!==undefined&&route.occurrenceId!==task?.occurrence?.id) return;
   const recommendation=Boolean(recommendationMessage?.recommendation);

@@ -637,6 +637,56 @@ test('a completed research task result opens the matching sourced recommendation
   assert.equal(JSON.parse(localStorage.getItem('along.event-workspace.v1:u_app_b')).goals[goal.id].tasks.find(t=>t.id==='t_outing').status,'open');
 });
 
+for (const location of ['cached','second page','interrupted','repeated cursor','fourth page','other goal']) {
+  test(`a result notification resolves its task outside the snapshot (${location})`,async()=>{
+    const cached=location==='cached';
+    const userId='u_app_b',goalId='g_history',taskId='t_old';
+    const goal={id:goalId,domain:'custom',status:'active',revision:1,title:'历史活动',metric:null,context:[],tasks:[]};
+    const old={id:taskId,goalId,revision:1,status:'done',content:'早期调研'};
+    const message={eventId:'old_notice',role:'assistant',text:'调研回执',goalId,taskId,status:'received',
+      recommendation:recommendation(),audience:'background',notificationRevision:1,resultEvidence:{kind:'research',id:'old_notice'},notificationEventId:'old_notice'};
+    const saved={version:1,recommendationsVersion:1,conversationVersion:1,userId,cursor:1,activeGoalId:goalId,conversationId:null,
+      goals:{[goalId]:goal},messages:{old_notice:message},drafts:{},...(cached?{history:{goalId,tasks:[old],exhausted:true,includesAgent:true,lifecycleVersion:1}}:{})};
+    const dom=installDomStub({storage:{...boundSeed(),['along.event-workspace.v1:'+userId]:JSON.stringify(saved)}});
+    document.visibilityState='visible';installEventBridge();
+    const bridge=window.AlongAgentBridge.request,lookups=[],opened=[];
+    window.AlongAgentBridge.request=async input=>{
+      const page=input.body?.tasks_page;
+      if (!page) return bridge(input);
+      lookups.push(page.cursor??'first');
+      if (page.cursor&&location==='interrupted'&&lookups.length===2) throw Error('暂时离线');
+      if (location==='repeated cursor') return {items:[],tasks_page:{items:[],nextCursor:'again'}};
+      if (location==='fourth page'&&lookups.length<4) return {items:[],tasks_page:{items:[],nextCursor:'page'+(lookups.length+1)}};
+      if (location==='other goal') return {items:[],tasks_page:{items:[{...old,goalId:'another_goal',currentRevision:1}]}};
+      return {items:[],tasks_page:page.cursor?{items:[{...old,currentRevision:1}]}:{items:[],nextCursor:'page2'}};
+    };
+    let route;
+    window.AlongAgentBridge.notification=async(name,value)=>{
+      if(name==='eventTaskOpened') opened.push(value.taskId);
+      return name==='eventTaskSync'?{route}:{};
+    };
+    document.getElementById=id=>dom.app.innerHTML.includes('id="'+id+'"')?{focus(){},scrollIntoView(){}}:null;
+    await import('../web/app.mjs?outside-notice='+location);await settle();
+    route={userId,goalId,taskId,eventId:'old_notice',kind:'task_result'};
+    await dom.fireWindow('along-notification-open',{detail:route});await settle();
+    if (['interrupted','repeated cursor','fourth page','other goal'].includes(location)) {
+      assert.deepEqual(opened,[]);
+      assert.match(dom.app.innerHTML,/<h1>历史活动<\/h1>/);
+    }
+    if (location==='fourth page') assert.deepEqual(lookups,['first','page2','page3']);
+    await dom.tick(3000);await settle(); // The native center returns the still-pending tap.
+    if (location==='other goal') {assert.deepEqual(opened,[]);assert.doesNotMatch(dom.app.innerHTML,/<h1>早期调研<\/h1>/);return;}
+    if (location==='repeated cursor') {
+      assert.deepEqual(lookups,['first','again']);assert.deepEqual(opened,[]);return;
+    }
+    assert.deepEqual(opened,[taskId]);
+    assert.match(dom.app.innerHTML,/<h1>早期调研<\/h1>/);
+    assert.match(dom.app.innerHTML,/周末徒步方案/);
+    assert.deepEqual(lookups,cached?[]:location==='interrupted'?['first','page2','page2']:location==='fourth page'?['first','page2','page3','page4']:['first','page2']);
+    assert.equal(JSON.parse(localStorage.getItem('along.event-workspace.v1:'+userId)).history?.tasks.length,cached?1:undefined);
+  });
+}
+
 test('a weekly reminder focuses its exact occurrence before recording that the detail opened',async()=>{
   const userId='u_app_b',goalId='g_recurrence',taskId='t_recurring';
   const occurrence=id=>({id,taskId,weekly:true,revision:1,result:'pending',timezone:'Asia/Shanghai',
