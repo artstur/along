@@ -451,3 +451,5 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .recommendation-intro { min-width:0; color:#616161; }
 .recommendation-option dl > div { display:grid; grid-template-columns:minmax(4em,.35fr) minmax(0,1fr); }
 .recommendation-option dd { min-width:0; }
+
+.task-new-result { display:inline-block; margin-left:8px; color:#796393; font-size:12px; font-weight:500; }
