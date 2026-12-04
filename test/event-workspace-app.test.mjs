@@ -638,6 +638,31 @@ test('a completed research task result opens the matching sourced recommendation
 });
 
 
+test('a weekly reminder focuses its exact occurrence before recording that the detail opened',async()=>{
+  const userId='u_app_b',goalId='g_recurrence',taskId='t_recurring';
+  const occurrence=id=>({id,taskId,weekly:true,revision:1,result:'pending',timezone:'Asia/Shanghai',
+    arrangement:{title:id,detail:'拉伸',prepare_at:'2026-12-01T00:00:00Z',action_at:'2026-12-01T01:00:00Z',scheduled_at:'2026-12-01T01:00:00Z'}});
+  const task={id:taskId,goalId,status:'open',content:'每周重复拉伸',currentRevision:1,
+    occurrence:occurrence('occ_first'),additionalOccurrences:[occurrence('occ_second')]};
+  const snapshot={occurrenceContract:1,goal:{id:goalId,domain:'custom',status:'active',currentRevision:1},
+    revision:{goalId,revision:1,status:'active',title:'练习'},tasks:[task]};
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
+  document.visibilityState='visible';
+  installEventBridge({syncItems:[{seq:1,userId,goalId,kind:'goal_updated',payload:{snapshot}}]});
+  const events=[];
+  window.AlongAgentBridge.notification=async(name,value)=>{if(name==='eventTaskOpened')events.push(['opened',value.eventId]);return {};};
+  document.getElementById=id=>{
+    const tag=dom.app.innerHTML.match(new RegExp('<[^>]+id="'+id+'"[^>]*>'))?.[0];
+    return tag?{focus(){if (tag.includes('tabindex="-1"'))events.push(['focus',id]);},scrollIntoView(){events.push(['scroll',id]);}}:null;
+  };
+  await import('../web/app.mjs?weekly-notice-focus');await settle();
+  await dom.fireWindow('along-notification-open',{detail:{userId,goalId,taskId,occurrenceId:'occ_second',eventId:'second_week',kind:'reminder'}});
+  await settle();
+  assert.match(dom.app.innerHTML,/id="event-task-occ_second"/);
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-occ_first"/);
+  assert.deepEqual(events,[['focus','event-task-occ_second'],['scroll','event-task-occ_second'],['opened','second_week']]);
+});
+
 test('goal chat contains direct dialogue while background recommendations stay in the goal and notification target',async()=>{
   const goal={id:'g_private_chat',domain:'custom',status:'active',revision:1,title:'真实目标',metric:null,context:[],tasks:[
     {id:'t_private_chat',goalId:'g_private_chat',status:'open',content:'周五安排徒步',revision:1}]};
