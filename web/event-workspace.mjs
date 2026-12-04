@@ -306,15 +306,19 @@ export function immediateTodoVisible(task) {
   if (!o||o.weekly||o.steps||o.sleep||o.health) return false;
   return !recurringPlan(task);
 }
-// 建议跟随它绑定的本次安排：准备时间未到就只读，既不接受也不忽略。
-// 一次性待办的卡片同步后立即展示（见 immediateTodoVisible），这个闸门保证
-// 提前展示的卡片不会把建议的操作窗口也一起提前打开。
+// 路线建议按准备时间开放；改时建议需要在相关安排开始前就能决定。
+// 时间窗口也在提交时检查，卡片出现与原任务可以完成是两件事。
 export function suggestionActionOpen(goal,suggestion,now=Date.now()) {
-  if (!suggestion?.occurrenceId) return true;
+  if (!suggestion?.occurrenceId) return suggestion?.kind!=='reschedule';
   const task=scheduledTasks(goal?.tasks??[]).find(item=>item.occurrence?.id===suggestion.occurrenceId);
-  if (!task) return false;
+  if (!task||task.status!=='open'||historicalTask(task,now)) return false;
+  if (suggestion.kind==='reschedule') {
+    const o=task.occurrence;
+    return goal.status==='active'&&task.trigger?.actor==='user'&&o.result==='pending'&&!o.steps&&!o.health&&!o.sleep&&
+      task.id===suggestion.sourceTaskId&&Date.parse(suggestion.expiresAt)>now;
+  }
   const a=task.occurrence.arrangement;
-  return task.status==='open'&&!historicalTask(task,now)&&Date.parse(a.prepare_at)<=now&&!(Date.parse(a.action_until)<=now);
+  return Date.parse(a.prepare_at)<=now&&!(Date.parse(a.action_until)<=now);
 }
 export function historicalTask(task,now=Date.now()) {
   const o=task.occurrence;
@@ -420,6 +424,7 @@ function cleanSuggestions(items=[]) {
         !absoluteTime(item.expiresAt)||(item.occurrenceId===undefined?!text(item.title,60)||!text(item.detail,1200)||!absoluteTime(item.scheduledAt)||!text(item.timezone,100):!id(item.occurrenceId))||
         !Array.isArray(item.options)||!item.options.length||item.options.length>3||item.options.some(o=>!id(o?.id)||!text(o.title,120)||o.reason!==undefined&&!text(o.reason,600)||o.conditions!==undefined&&(!Array.isArray(o.conditions)||o.conditions.length>12||o.conditions.some(c=>!text(c,300))))) throw Error('建议格式不正确');
     return {id:item.id,version:item.version,sourceTaskId:item.sourceTaskId,expiresAt:item.expiresAt,title:item.title,detail:item.detail,scheduledAt:item.scheduledAt,timezone:item.timezone,occurrenceId:item.occurrenceId,
+      ...(item.kind==='reschedule'?{kind:'reschedule'}:{}),
       options:item.options.map(({id,title,reason,conditions})=>({id,title,reason,conditions}))};
   });
 }
@@ -1017,7 +1022,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const goal=state.goals[state.activeGoalId],s=goal?.suggestions.find(item=>item.id===id&&item.version===version);
     if (!s||Date.parse(s.expiresAt)<=taskNow()||pendingSuggestion(s)||!['accepted','ignored'].includes(choice)||
         (choice==='accepted'?!s.options.some(o=>o.id===option):option!==undefined)) throw Error('建议已更新，请重新选择');
-    // 绑定期次的建议按准备时间开放：卡片提前展示不等于可以提前接受或忽略。
+    // 显示和提交共用一套条件，以免旧卡仍能提交已失效的选择。
     if (!suggestionActionOpen(goal,s,taskNow())) throw Error('当前不在建议的操作时间内');
     const kind='suggestion.'+choice;
     const receipt=await queueEvent(config,{event_type:'along.message',kind,goal_id:goal.id,task_id:s.sourceTaskId,

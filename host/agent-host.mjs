@@ -255,7 +255,8 @@ async function handleAlongNewLink(req,res,path) {
   }
   if (path==='/profile'||path==='/memory/document') {
     const {status,result}=await upstream(()=>bridge.receipt('/along-source/api'+path,{value:input,identity:who}));
-    if (!stillPaired(who)) throw new HostError('配对已变更',403);
+    const current=authorized(req);
+    if (current?.user_id!==who.userId||current.device_id!==who.deviceId) throw new HostError('配对已变更',403);
     return respond(res,status,result);
   }
   if (path==='/workspace/reset') {
