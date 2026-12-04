@@ -563,3 +563,23 @@ test('我的记忆 uses a plain-text reading card without copy actions and disca
   await settle();
   assert.doesNotMatch(dom.app.innerHTML,/过时正文|轻徒步/);
 });
+
+test('the demo explains iPhone pairing before either entry point accepts a code',async()=>{
+  const dom=installDomStub({});
+  await import('../web/app.mjs?demo-pair-availability');
+  await dom.click({action:'new-goal'});
+  assert.match(dom.app.innerHTML,/<summary>[^<]*iPhone[^<]*<\/summary>/);
+  function assertUnavailable(html) {
+    const form=html.match(/<form id="pair-form">([\s\S]*?)<\/form>/)[1];
+    for(const control of form.match(/<(?:input|button)\b[^>]*>/g))assert.match(control,/\bdisabled\b/);
+  }
+  assertUnavailable(dom.app.innerHTML);
+  await dom.click({action:'agent-back'});
+  await dom.click({action:'open-settings'});
+  assert.match(dom.app.innerHTML,/<p>请在 iPhone 的 Along App 中连接 Along<\/p>/);
+  assertUnavailable(dom.app.innerHTML);
+  const phone=await app();
+  await phone.click({action:'open-settings'});
+  const form=phone.app.innerHTML.match(/<form id="pair-form">([\s\S]*?)<\/form>/)[1];
+  assert.doesNotMatch(form,/\bdisabled\b/);
+});

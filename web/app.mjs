@@ -5,7 +5,7 @@ import {recommendationCard} from './recommendations.mjs?v=154';
 import {dataSourceProvider} from './data-sources.mjs?v=154';
 import {taskResultBodyRelevant} from './task-results.mjs?v=154';
 import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=154';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=154';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=154';
 import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=154';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
@@ -429,10 +429,12 @@ function lastMessageScrollTop(scroller) {
   return Math.min(Math.max(0,top),Math.max(0,scroller.scrollHeight-scroller.clientHeight));
 }
 function pairForm() {
-  return `<form id="pair-form"><input name="baseURL" type="url" aria-label="Along 服务地址" placeholder="Along 服务地址" value="${esc(agentConfig.baseURL||'')}" required><input name="code" aria-label="一次性连接码" placeholder="一次性连接码" inputmode="numeric" required><button class="button" ${connectionBusy?'disabled':''}>${agentConfig.token?'重新配对':'连接 Along'}</button></form>`;
+  const unavailable=pairingDeviceHint()?' disabled':'';
+  return `<form id="pair-form"><input name="baseURL" type="url" aria-label="Along 服务地址" placeholder="Along 服务地址" value="${esc(agentConfig.baseURL||'')}" required${unavailable}><input name="code" aria-label="一次性连接码" placeholder="一次性连接码" inputmode="numeric" required${unavailable}><button class="button"${connectionBusy?' disabled':unavailable}>${agentConfig.token?'重新配对':'连接 Along'}</button></form>`;
 }
 function connectionSetup(error) {
-  return `<details class="agent-setup" data-agent-connection><summary>${error?`连接需处理 · ${esc(error)}`:'Along 连接'}</summary>${pairForm()}</details>`;
+  const label=pairingDeviceHint()||(error?`连接需处理 · ${error}`:'Along 连接');
+  return `<details class="agent-setup" data-agent-connection><summary>${esc(label)}</summary>${pairForm()}</details>`;
 }
 // 设置页的三个功能都用同一批既有流程：健康与 OKX 走原生桥接的既有授权，
 // 配对走既有的 /pair 与 Keychain 凭据。设置页只做状态汇总与入口，不新造连接逻辑。
@@ -475,7 +477,7 @@ function okxSourceStatus(goal) {
 // 配对本身成功（凭据已存）时，卡片要说「已配对」，不能说「连接需处理」——
 // 那会让用户以为配对没成，白白重配一遍。
 function serverStatusView() {
-  if (!agentConfig.token) return {label:'未配对',kind:'none',detail:'还没有连接 Along 服务。'};
+  if (!agentConfig.token) return {label:'未配对',kind:'none',detail:pairingDeviceHint()||'还没有连接 Along 服务。'};
   if (agentConnection.status==='ready') return {label:'已连接',kind:'real',detail:`${agentConfig.baseURL||''}`};
   if (agentConnection.status==='error') {
     const code=agentConnection.httpStatus;
