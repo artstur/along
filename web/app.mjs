@@ -80,7 +80,7 @@ let focusedEventRecommendation=null;
 let selectedEventTaskId=null,selectedOccurrenceId;
 // 仅由用户从列表打开详情时记录；通知和切换目标各走自己的入口。
 let taskListEntry=null;
-let pendingRecommendationOpen=null;
+let pendingNotificationOpen=null,settledNotificationId=null;
 let waitingForSavedGoal=false;
 let lastNotificationProjection='',lastNotificationCheck=0,notificationGeneration=0;
 let renderedRecommendationValidity='';
@@ -114,7 +114,7 @@ function disconnectEventWorkspace() {
   eventWorkspace=null;
   eventWorkspaceBinding=null;
   okxStates.clear();okxPending.clear();okxStale.clear();
-  focusedEventRecommendation=null;selectedEventTaskId=null;pendingRecommendationOpen=null;taskListEntry=null;
+  focusedEventRecommendation=null;selectedEventTaskId=null;pendingNotificationOpen=null;settledNotificationId=null;taskListEntry=null;
   waitingForSavedGoal=false;
   if (resetConfirmation||goalDeleteConfirmation) sheet.close();
   resetConfirmation=null;resetSubmitting=null;
@@ -137,7 +137,7 @@ function connectEventWorkspace(userId) {
       canDelete:()=>agentConnection.goalDelete===1,
       onWorkspaceReset:()=>{
         if (eventWorkspace!==workspace) return;
-        selectedEventTaskId=null;focusedEventRecommendation=null;pendingRecommendationOpen=null;
+        selectedEventTaskId=null;focusedEventRecommendation=null;pendingNotificationOpen=null;settledNotificationId=null;
         okxStates.clear();okxPending.clear();okxStale.clear();
         agentBusy=false;agentBusyOwner=null;waitingForSavedGoal=false;taskListEntry=null;
         notificationGeneration++;lastNotificationProjection='';
@@ -152,7 +152,7 @@ function connectEventWorkspace(userId) {
       },onGoalDeleted:(goalId,wasSelected)=>{
         if (eventWorkspace!==workspace) return;
         if (goalDeleteConfirmation?.goalId===goalId) {goalDeleteConfirmation=null;sheet.close();}
-        if (pendingRecommendationOpen?.route.goalId===goalId) pendingRecommendationOpen=null;
+        if (pendingNotificationOpen?.route.goalId===goalId) pendingNotificationOpen=null;
         okxStates.delete(goalId);okxPending.delete(goalId);okxStale.delete(goalId);
         if (wasSelected) {
           selectedEventTaskId=null;focusedEventRecommendation=null;taskListEntry=null;
@@ -741,32 +741,37 @@ async function syncEventNotifications(value,binding) {
   if (projection===lastNotificationProjection && Date.now()-lastNotificationCheck<30_000) return;
   const generation=notificationGeneration;
   const response=await window.AlongAgentBridge.notification('eventTaskSync',value);
-  if (binding!==eventWorkspaceBinding) return;
+  if (binding!==eventWorkspaceBinding||generation!==notificationGeneration) return;
   lastNotificationProjection=projection;lastNotificationCheck=Date.now();
-  if (response?.route&&generation===notificationGeneration) await openEventNotification(response.route,true);
+  if (response?.route) await openEventNotification(response.route,true);
 }
 async function openEventNotification(route,synced=false) {
-  if (!eventWorkspace||route?.userId!==eventWorkspace.view().userId||
+  if (!eventWorkspace||route?.userId!==eventWorkspace.view().userId||route.bindingScopeId&&route.bindingScopeId!==agentConfig.bindingScopeId||
     !['reminder','reminder_due','recommendation_ready','task_result'].includes(route.kind)) return;
+  if (synced&&settledNotificationId===route.eventId) return;
+  if (!synced) settledNotificationId=null;
+  const workspace=eventWorkspace;
+  const intent={route,waitingForMessage:false};
+  pendingNotificationOpen=intent;
+  const current=()=>pendingNotificationOpen===intent&&workspace===eventWorkspace;
   if (!synced&&(nativePage||agentConnection.workspaceReset===1||eventWorkspace.workspaceVersion())) {
     if (agentConnection.status==='checking') await initialConnectionCheck;
-    const workspace=eventWorkspace;
-    if (!workspace||route.userId!==workspace.view().userId||agentConnection.status!=='ready') return;
+    if (!current()||agentConnection.status!=='ready') return;
     await workspace.sync();
-    if (eventWorkspace!==workspace||workspace.view().error) return;
+    if (!current()||workspace.view().error) return;
   }
   const goal=eventWorkspace.view().goals[route.goalId];
   if (!goal||goal.status!=='active') {
     if (eventWorkspace.goalDeleted(route.goalId)) return;
-    if (eventWorkspace.workspaceVersion()) {pendingRecommendationOpen=null;screen='home';render();}
+    if (eventWorkspace.workspaceVersion()) {pendingNotificationOpen=null;screen='home';render();}
     else if (!synced&&['recommendation_ready','task_result'].includes(route.kind)) {
-      pendingRecommendationOpen={route,binding:eventWorkspaceBinding};void eventWorkspace.sync();
+      intent.waitingForMessage=true;void eventWorkspace.sync();
     }
     return;
   }
   const recommendationMessage=eventWorkspace.view().messages.find(m=>m.goalId===route.goalId&&m.notificationEventId===route.eventId);
   if (['recommendation_ready','task_result'].includes(route.kind)&&!recommendationMessage) {
-    pendingRecommendationOpen={route,binding:eventWorkspaceBinding};
+    intent.waitingForMessage=true;
     if (!synced) void eventWorkspace.sync();
     return;
   }
@@ -775,18 +780,18 @@ async function openEventNotification(route,synced=false) {
   }
   const linkedTaskId=route.taskId??recommendationMessage?.taskId;
   // 通知指向的任务可能在按需翻页取回的那部分里：快照与分页缓存都算数。
-  const workspace=eventWorkspace;
   let task=workspace.taskById(goal.id,linkedTaskId,route.occurrenceId);
   if (!task && route.occurrenceId) {
-    try { task=await workspace.loadOccurrence(goal.id,linkedTaskId,route.occurrenceId); } catch { return; }
-    if (workspace!==eventWorkspace) return;
+    try { task=await workspace.loadOccurrence(goal.id,linkedTaskId,route.occurrenceId,current); } catch { return; }
+    if (!current()) return;
   }
   if (route.occurrenceId!==undefined&&route.occurrenceId!==task?.occurrence?.id) return;
   const recommendation=Boolean(recommendationMessage?.recommendation);
   // A result can never cross a task boundary merely because the goal matches.
   const matchesResult=!recommendation||recommendationMessage.taskId===task?.id;
   if (recommendation&&!matchesResult||recommendationMessage?.taskId&&route.taskId&&recommendationMessage.taskId!==route.taskId) return;
-  if (pendingRecommendationOpen?.route.eventId===route.eventId) pendingRecommendationOpen=null;
+  pendingNotificationOpen=null;
+  settledNotificationId=route.eventId;
   waitingForSavedGoal=false;
   eventWorkspace.select(goal.id);
   focusedEventRecommendation=recommendation&&matchesResult?recommendationMessage.eventId:null;
@@ -1166,9 +1171,9 @@ function renderEventUpdate() {
     waitingForSavedGoal=false;
   }
   renderWorkspaceContent();
-  const pending=pendingRecommendationOpen;
-  if (pending?.binding===eventWorkspaceBinding&&eventWorkspace.view().messages.some(m=>m.goalId===pending.route.goalId&&m.notificationEventId===pending.route.eventId)) {
-    pendingRecommendationOpen=null;void openEventNotification(pending.route,true);
+  const pending=pendingNotificationOpen;
+  if (pending?.waitingForMessage&&eventWorkspace.view().messages.some(m=>m.goalId===pending.route.goalId&&m.notificationEventId===pending.route.eventId)) {
+    void openEventNotification(pending.route,true);
   }
 }
 function renderWorkspaceContent() {
@@ -1371,6 +1376,15 @@ app.addEventListener('click', async event => {
   const actionTarget=event.target.closest('[data-action]');
   const action = actionTarget?.dataset.action;
   if (!action) return;
+  if (pendingNotificationOpen&&['goal-option','memory-open','memory-back','open-settings','settings-back','new-goal','event-task-detail',
+    'event-automatic-tasks','event-task-history','event-task-pending','event-task-back','event-chat','agent-back'].includes(action)) {
+    const {route}=pendingNotificationOpen;
+    pendingNotificationOpen=null;
+    settledNotificationId=route.eventId;
+    notificationGeneration++;
+    void window.AlongAgentBridge.notification('eventTaskDismissed',{eventId:route.eventId,userId:route.userId,goalId:route.goalId,
+      bindingScopeId:agentConfig.bindingScopeId}).catch(()=>{});
+  }
   if (action==='goal-menu-toggle') {
     const menu=actionTarget.closest('[data-goal-menu]');
     setGoalMenu(menu,menu.querySelector('.goal-menu-trigger')?.getAttribute('aria-expanded')!=='true');

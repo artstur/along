@@ -1195,12 +1195,12 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     return [...base,...other.filter(task=>!seen.has(task.id)&&!(completed.get(task.id)>=task.revision))]
       .filter(task=>task.goalId===goal.id&&activeAgentTask(task));
   }
-  async function loadOccurrence(goalId,taskId,occurrenceId) {
+  async function loadOccurrence(goalId,taskId,occurrenceId,current) {
     if (!canRequest()||!isActiveGoal(state,goalId)||!id(taskId)||!id(occurrenceId)) return;
     const generation=workspaceVersion();
     const page=await agentCall(config,'/sync',{after_seq:state.cursor,limit:1,...protocol(),
       tasks_page:{goal_id:goalId,task_id:taskId,occurrence_id:occurrenceId}});
-    if (!canRequest()||generation!==workspaceVersion()||generation!==(page.workspace?.version??0)||!isActiveGoal(state,goalId)) return;
+    if (!current()||!canRequest()||generation!==workspaceVersion()||generation!==(page.workspace?.version??0)||!isActiveGoal(state,goalId)) return;
     const rows=safeTaskPage(page.tasks_page?.items,state.goals[goalId]);
     if (rows.length!==1||rows[0].id!==taskId||rows[0].occurrence?.id!==occurrenceId) return;
     openedOccurrence=rows[0];
