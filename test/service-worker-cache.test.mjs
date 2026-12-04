@@ -3,57 +3,86 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
-// web/sw.js 是浏览器里的经典脚本，这里用一个最小的 self/caches 替身把它跑起来，
-// 直接验证「离线时带 ?v= 的资源还能不能命中缓存」。
-function loadServiceWorker(entries) {
+const source=readFileSync(new URL('../web/sw.js',import.meta.url),'utf8');
+const version=/along-shell-v(\d+)/.exec(source)[1];
+const name='along-shell-v'+version;
+const scope='https://along.test/along/';
+const app=scope+'app.mjs';
+const current=app+'?v='+version;
+
+function worker(entries=[],fetch=async()=>{ throw Error('offline'); }) {
   const listeners={};
-  const store=new Map(entries.map(entry=>[entry.url,{body:entry.body,status:200}]));
-  const urlOf=request=>request.url;
-  const sandbox={
-    self:{
-      addEventListener:(type,handler)=>{listeners[type]=handler;},
-      location:{origin:'https://along.test'},
-      registration:{scope:'https://along.test/'},
-      clients:{claim:async()=>{}},
-      skipWaiting:async()=>{},
+  const stores=new Map();
+  const key=request=>typeof request==='string'?new URL(request,scope).href:request.url;
+  function store(name) {
+    if(!stores.has(name))stores.set(name,new Map());
+    return stores.get(name);
+  }
+  for(const [url,body,cache=name] of entries)store(cache).set(url,new Response(body));
+  const caches={
+    async open(cache) {
+      return {put:async(request,response)=>{store(cache).set(key(request),response);}};
     },
-    caches:{
-      async open(){ return {async addAll(){}, async put(request,response){ store.set(urlOf(request),response); }}; },
-      async match(request,options={}) {
-        const target=urlOf(request);
-        for (const [url,value] of store) {
-          const same=options.ignoreSearch?url.split('?')[0]===target.split('?')[0]:url===target;
-          if (same) return value;
+    async match(request,{cacheName,ignoreSearch}={}) {
+      const target=key(request);
+      for(const [cache,items] of stores) {
+        if(cacheName&&cache!==cacheName)continue;
+        for(const [url,response] of items) {
+          if(target===url||(ignoreSearch&&target.split('?')[0]===url.split('?')[0]))return response.clone();
         }
-        return null;
-      },
+      }
     },
-    Response:class { constructor(body,init={}){ this.body=body; this.status=init.status??200; } },
-    fetch:async()=>{ throw Error('offline'); },
-    URL,console,Promise,Map,Set,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(readFileSync(new URL('../web/sw.js',import.meta.url),'utf8'),sandbox);
-  return {listeners,store};
+  const self={registration:{scope},location:new URL(scope),addEventListener:(type,fn)=>{listeners[type]=fn;}};
+  vm.runInNewContext(source,{self,caches,Response,URL,fetch});
+  return async(url,method='GET')=>{
+    let response;
+    listeners.fetch({request:{url,method},respondWith:promise=>{response=promise;}});
+    return response;
+  };
 }
 
-async function offlineFetch(listeners,url) {
-  let responded=null;
-  await listeners.fetch({request:{url,method:'GET'},respondWith(value){ responded=value; }});
-  return responded;
-}
-
-test('the offline shell still serves files that carry a version query',async()=>{
-  const {listeners}=loadServiceWorker([{url:'https://along.test/app.mjs',body:'cached-app'}]);
-  const response=await offlineFetch(listeners,'https://along.test/app.mjs?v=35');
-  assert.equal(response.body,'cached-app','带 ?v= 的资源离线时要命中缓存，而不是 503 白屏');
+test('the offline shell still serves files that carry the current version query',async()=>{
+  const request=worker([[app,'cached-app']]);
+  assert.equal(await (await request(current)).text(),'cached-app');
 });
 
-test('the exact versioned entry wins over the query-stripped one',async()=>{
-  const {listeners}=loadServiceWorker([
-    {url:'https://along.test/app.mjs',body:'stale-no-query'},
-    {url:'https://along.test/app.mjs?v=36',body:'fresh-with-query'},
-  ]);
-  const response=await offlineFetch(listeners,'https://along.test/app.mjs?v=36');
-  assert.equal(response.body,'fresh-with-query','精确命中优先，不能拿旧版本兜底');
+test('the exact versioned entry wins over the unversioned precache',async()=>{
+  const request=worker([[app,'base'],[current,'exact']]);
+  assert.equal(await (await request(current)).text(),'exact');
+});
+
+test('a temporary origin failure serves the cached home and versioned module, then recovers',async()=>{
+  let available=false;
+  const request=worker([[scope,'home'],[app,'module']],async url=>{
+    const res=new Response(available?'online':'maintenance',{status:available?200:503});
+    Object.defineProperty(res,'url',{value:url});
+    return res;
+  });
+  assert.equal(await (await request(scope)).text(),'home');
+  assert.equal(await (await request(current)).text(),'module');
+  available=true;
+  assert.equal(await (await request(current)).text(),'online');
+});
+
+test('cache misses and definitive or redirected HTTP responses retain their original status and body',async()=>{
+  for(const [status,entries,redirected] of [[503,[],false],[404,[[app,'module']],false],[403,[[app,'module']],false],[503,[[app,'module']],true]]) {
+    const original=new Response('upstream detail',{status});
+    Object.defineProperty(original,'redirected',{value:redirected});
+    const request=worker(entries,async()=>original);
+    assert.equal(await request(current),original);
+  }
+});
+
+test('an unavailable module cannot be replaced by a different shell version or origin cache',async()=>{
+  const request=worker([[current,'foreign','other-app'],[app,'this shell']]);
+  assert.equal(await (await request(current)).text(),'this shell');
+  assert.equal((await request(app+'?v='+(Number(version)+1))).status,503);
+});
+
+test('the shell never intercepts the event API, other origins, or non-GET requests',async()=>{
+  const request=worker([[app,'module']]);
+  assert.equal(await request(scope+'events'),undefined);
+  assert.equal(await request('https://example.test/along/app.mjs'),undefined);
+  assert.equal(await request(app,'POST'),undefined);
 });

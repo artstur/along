@@ -5,6 +5,17 @@ const FILES=['./','./index.html','./style.css','./app.mjs','./health.mjs','./wor
 // 源站更新后客户端仍加载不到新代码。壳内资源一律绕过 HTTP 缓存回源，离线时再退回 CacheStorage。
 const freshRequest=url=>fetch(url,{cache:'no-store'});
 const isShellFile=url=>FILES.some(f=>new URL(f,self.registration.scope).pathname===url.pathname);
+async function cachedShell(request){
+  const options={cacheName:CACHE};
+  const exact=await caches.match(request,options);
+  if(exact)return exact;
+  const url=new URL(request.url);
+  // 新入口可能由上一版 worker 接管；它的无参数预缓存只属于自己的版本。
+  const version=url.searchParams.get('v');
+  if(!url.search||(version!==null&&CACHE!=='along-shell-v'+version))return;
+  url.search='';
+  return caches.match(url.href,options);
+}
 self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(async cache=>{
   await Promise.all(FILES.map(async file=>{
     const response=await freshRequest(new URL(file,self.registration.scope).href);
@@ -18,9 +29,10 @@ self.addEventListener('fetch',event=>{
   if(event.request.method!=='GET')return;
   const url=new URL(event.request.url);
   if(url.origin!==self.location.origin||!isShellFile(url))return;
-  event.respondWith(freshRequest(event.request.url).then(response=>{
+  event.respondWith(freshRequest(event.request.url).then(async response=>{
+    if(response.status>=500&&!response.redirected)return await cachedShell(event.request)||response;
     // Do not cache login redirects or responses from another origin.
     if(response.ok&&!response.redirected&&response.url===event.request.url){const copy=response.clone();caches.open(CACHE).then(cache=>cache.put(event.request,copy));}
     return response;
-  }).catch(async()=>await caches.match(event.request)||await caches.match(event.request,{ignoreSearch:true})||new Response('请联网后重新打开 Along。',{status:503,headers:{'Content-Type':'text/plain; charset=utf-8'}})));
+  }).catch(async()=>await cachedShell(event.request)||new Response('请联网后重新打开 Along。',{status:503,headers:{'Content-Type':'text/plain; charset=utf-8'}})));
 });
