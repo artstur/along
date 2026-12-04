@@ -10,7 +10,7 @@ test('task tabs and other controls inherit a transparent touch highlight',()=>{
   assert.match(root,/-webkit-tap-highlight-color:\s*transparent\s*;/);
 });
 let instance=0;
-async function fixture({records=true,typed=false,extraTasks=[],pages,history,automaticPage}={}) {
+async function fixture({records=true,typed=false,extraTasks=[],pages,history,automaticPage,native=false}={}) {
   const goal={id:'goal_detail',domain:'custom',status:'active',revision:1,title:'周末安排',metric:null,context:[],
     dataSources:[{provider:'apple-health',status:'recommended',reason:'使用活动摘要安排周末运动'}],tasks:[
     {id:'research_task',goalId:'goal_detail',status:'open',content:'查天气后推荐周末路线',revision:1,scheduledAt:'2099-01-02T11:00:00Z',
@@ -33,6 +33,7 @@ async function fixture({records=true,typed=false,extraTasks=[],pages,history,aut
     ...(pages?{occurrenceContract:1}:{}),...(history?{history}:{}),...(automaticPage?{automaticPage}:{})};
   const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config),  'along.event-connection.v1':JSON.stringify({userId:'detail_user',bindingScopeId:config.bindingScopeId,bindingOrigin:'https://localhost:4176'}),  'along.event-workspace.v1:detail_user':JSON.stringify(saved)}});
   const calls=[];
+  if(native)location.protocol='along:';
   window.AlongAgentBridge={request:async r=>{calls.push(r);if(r.path==='/connection/status')return {along:true,ready:true,eventProtocol:1,userId:'detail_user'};if(r.path==='/sync')return {items:[],...(r.body?.tasks_page?{tasks_page:pages?.(r.body.tasks_page)??{items:[]}}:{})};if(r.path==='/sync/ack')return {acked:0};throw Error(r.path);},notification:async()=>({})};
   await import('../web/app.mjs?task-details='+ ++instance);await new Promise(r=>setTimeout(r,30));
   return {dom,calls,goal};
@@ -60,6 +61,47 @@ test('the three home modules keep sources last and put plans only inside the bou
   await dom.click({action:'event-task-back'});
   assert.match(dom.app.innerHTML,/任务分类/);assert.doesNotMatch(dom.app.innerHTML,/recommendation-card/);
   assert.equal(calls.some(r=>r.path==='/events'),false,'read-only details never send a user event');
+});
+
+for(const native of [false,true]) {
+  test(`task detail returns to the same reading position in the ${native?'App':'web'} list after rows move`,async()=>{
+    const {dom,calls}=await fixture({native});
+    let y=1750;
+    const scroller=native?dom.app:window;
+    Object.defineProperty(scroller,native?'scrollTop':'scrollY',{get:()=>y});
+    scroller.scrollTo=({top})=>{y=top;};
+    const link=dom.app.querySelector('[data-action="event-task-detail"][data-task-id="research_task"]');
+    link.dataset={action:'event-task-detail',taskId:'research_task'};
+    let documentTop=2000,focused=false;
+    link.getBoundingClientRect=()=>({top:documentTop-y});
+    link.focus=options=>{focused=options?.preventScroll===true;};
+    await dom.click(link.dataset,{target:{closest:()=>link}});
+    assert.match(dom.app.innerHTML,/class="content event-task-detail"/);
+    assert.equal(y,0,'the detail starts at the top even if it has enough content to stay scrolled');
+    documentTop+=150; // Another card was added above the original while reading detail.
+    await dom.click({action:'event-task-back'});
+    assert.equal(focused,true,'keyboard navigation resumes from the detail link');
+    assert.equal(documentTop-y,250,'the same card stays at its original viewport offset');
+    assert.equal(calls.some(r=>r.path==='/events'),false);
+  });
+}
+
+test('returning from one period of a repeated task focuses that period in history',async()=>{
+  const taskId='walk';
+  const occurrence=id=>({id,taskId,revision:1,result:'completed',timezone:'Asia/Shanghai',weekly:true,
+    arrangement:{title:'周末散步',detail:'沿河走一圈',prepare_at:'2026-01-01T08:00:00Z',
+      action_at:'2026-01-01T09:00:00Z',scheduled_at:'2026-01-01T09:00:00Z'}});
+  const {dom}=await fixture({extraTasks:[{id:taskId,goalId:'goal_detail',revision:1,status:'open',content:'散步',
+    occurrence:occurrence('week_one'),additionalOccurrences:[occurrence('week_two')]}]});
+  await dom.click({action:'event-task-history'});
+  for(const period of ['week_one','week_two'])assert.ok(dom.app.innerHTML.includes(`id="event-task-${period}"`));
+  const link=dom.app.querySelector('[data-action="event-task-detail"][data-task-id="walk"][data-occurrence-id="week_two"]');
+  let focused=false;
+  link.focus=()=>{focused=true;};
+  await dom.click({action:'event-task-detail',taskId,occurrenceId:'week_two'});
+  assert.ok(dom.app.innerHTML.includes('id="event-task-week_two"'));
+  await dom.click({action:'event-task-back'});
+  assert.equal(focused,true);
 });
 
 const userTask=(id,content,scheduledAt)=>({id,goalId:'goal_detail',status:'open',content,revision:1,scheduledAt});

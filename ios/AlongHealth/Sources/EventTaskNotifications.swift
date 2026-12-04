@@ -374,10 +374,11 @@ import UserNotifications
         return route
     }
 
-    func opened(_ value: [String:Any]) {
+    func consumeRoute(_ value: [String:Any], opened: Bool) {
         guard let route = pendingRoute, let event = value["eventId"] as? String, route["eventId"] as? String == event,
               route["goalId"] as? String == value["goalId"] as? String, route["userId"] as? String == value["userId"] as? String else { return }
-        if let task = route["taskId"] as? String, task == value["taskId"] as? String { updateProbe(task,["openedAt":ISO8601DateFormatter().string(from:Date())]) }
+        if !opened, route["bindingScopeId"] as? String != value["bindingScopeId"] as? String { return }
+        if opened, let task = route["taskId"] as? String, task == value["taskId"] as? String { updateProbe(task,["openedAt":ISO8601DateFormatter().string(from:Date())]) }
         defaults.removeObject(forKey:routeKey)
     }
 
