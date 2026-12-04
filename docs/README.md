@@ -39,6 +39,7 @@
 
 ## 开发与质量流程
 
+- [全链路交互评审与可复用 Prompt](interaction-journey-review.md) · 五条用户旅程、问题优先级、复现步骤和跨端验收用例。
 - [修 bug Goal Prompt](bugfix-goal-prompt.md)：复现、独立核实、回退检测、交付及已踩过的坑。
 - [两仓库质量与文档整理 Goal](code-quality-goal.md)：可复用 Prompt、清理范围与验证记录。
 - [CI 测试夹具生命周期](ci-fixture-lifecycle.md)：Host、子进程和临时状态的启动与收尾约定。
