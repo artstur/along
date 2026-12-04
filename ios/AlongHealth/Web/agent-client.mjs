@@ -1,4 +1,4 @@
-import {assembleEnvelope} from './event-envelope.mjs?v=156';
+import {assembleEnvelope} from './event-envelope.mjs?v=158';
 
 export const AGENT_KEY = 'along.agent.v1';
 // 事件待同步队列（docs/stage-a-tech-design.md §2.2.7，SD-4：队列落 web 层，协议层组件、不接任何 UI）。
@@ -90,7 +90,7 @@ function recordFailure(eventId, receipt,config) {
  * - 401/404/5xx 与网络失败 → 保留待同步项，等下一次 flush 用同一份信封同号重试（BC-08-02）。
  * iOS 桥把非 2xx 的回执体挂在 Error.receipt 上（仅协议层透传，不带状态码时一律按可重试处理）。
  */
-async function sendQueuedEvent(config, item, onRejected) {
+async function sendQueuedEvent(config, item, onRejected, onTerminal) {
   const envelope=JSON.stringify(item.envelope);
   let receipt;
   try {
@@ -109,12 +109,14 @@ async function sendQueuedEvent(config, item, onRejected) {
   if(receipt?.event_id!==item.event_id)return {event_id:item.event_id,status:'retry',error:'回执事件不匹配'};
   const taskId=item.envelope?.kind==='task.completed'&&!item.envelope.payload?.occurrence_id&&typeof item.envelope.task_id==='string'?item.envelope.task_id:undefined;
   if (receipt?.status === 'accepted' || receipt?.status === 'duplicate') {
+    onTerminal?.(item.envelope,receipt);
     dropPending(item.event_id,config,envelope);
     return {event_id:item.event_id, status:receipt.status, ...(taskId?{task_id:taskId}:{}), ...(receipt.received_seq !== undefined ? {received_seq:receipt.received_seq} : {})};
   }
   if (receipt?.status === 'rejected' || receipt?.status === 'conflict') {
     recordFailure(item.event_id, receipt,config);
     onRejected?.(item.envelope);
+    onTerminal?.(item.envelope,receipt);
     dropPending(item.event_id,config,envelope);
     return {event_id:item.event_id, status:receipt.status, reason:receipt.reason, ...(taskId?{task_id:taskId}:{})};
   }
@@ -150,15 +152,16 @@ export async function queueEvent(config, envelope, {send=true}={}) {
  * `defer` 用来暂缓某一条待同步项：这一项暂时不能送达（调用方还没确认它的去向），与暂时性失败同样
  * 停止重投，保留顺序与至少一次语义——它仍留在队列里，下次重投照旧按原顺序、原 event_id 进行。
  */
-export async function flushEventQueue(config, {defer,onRejected}={}) {
+export async function flushEventQueue(config, {defer,onRejected,onTerminal}={}) {
   let removed = 0, retried = 0;
   const outcomes = [];
   for (const item of pendingEvents(config)) {
+    if (!pendingEvents(config).some(row=>row.event_id===item.event_id)) continue;
     if (typeof defer==='function'&&defer(item)) {
       outcomes.push({event_id:item.event_id, status:'defer'});
       break;
     }
-    const outcome = await sendQueuedEvent(config, item, onRejected);
+    const outcome = await sendQueuedEvent(config, item, onRejected, onTerminal);
     retried += 1;
     outcomes.push(outcome);
     if (outcome.status === 'retry') break;
