@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=154';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=154';
-import {validateGoalReply} from './goal-agent-core.mjs?v=154';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=154';
-import {safeRecommendation} from './recommendations.mjs?v=154';
-import {safeDataSources} from './data-sources.mjs?v=154';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=154';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=154';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=155';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=155';
+import {validateGoalReply} from './goal-agent-core.mjs?v=155';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=155';
+import {safeRecommendation} from './recommendations.mjs?v=155';
+import {safeDataSources} from './data-sources.mjs?v=155';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=155';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=155';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -612,7 +612,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
   const resetKey=eventStorageKey('along.workspace-reset.pending.v1',config);
   const deleteKey=eventStorageKey('along.goal-delete.pending.v1',config);
   let state=empty(config.userId),flight=null,lastError='',disposed=false;
-  let resetFlight=null,deleteFlight=null,boundaryTimer,openedOccurrence,serverOffset=0;
+  let resetFlight=null,deleteFlight=null,boundaryTimer,openedTask,serverOffset=0;
   const taskNow=()=>Date.now()+serverOffset;
   const canRequest=()=>!disposed&&canSync();
   const workspaceVersion=()=>state.workspaceVersion??0;
@@ -761,7 +761,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     }
     if (workspace.afterSeq<=state.cursor) throw Error('工作区起点无效');
     save({...empty(config.userId),workspaceVersion:workspace.version,workspaceAfterSeq:workspace.afterSeq,cursor:workspace.afterSeq,composing:false});
-    historySession++;openedOccurrence=undefined;clearTimeout(boundaryTimer);
+    historySession++;openedTask=undefined;clearTimeout(boundaryTimer);
     discardPreviousWorkspaceEvents(config,workspace.version);
     if (pendingGoalDelete()?.workspace_version<workspace.version) localStorage.removeItem(deleteKey);
     onWorkspaceReset?.();
@@ -844,7 +844,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     if (removed.length||addedRoots) pruneDeletedQueue();
     if (removed.length) {
       if (removed.includes(previousSelection)) historySession++;
-      if (removed.includes(openedOccurrence?.goalId)) openedOccurrence=undefined;
+      if (removed.includes(openedTask?.goalId)) openedTask=undefined;
       for (const goalId of removed) onGoalDeleted?.(goalId,goalId===previousSelection);
     }
   }
@@ -1195,23 +1195,30 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     return [...base,...other.filter(task=>!seen.has(task.id)&&!(completed.get(task.id)>=task.revision))]
       .filter(task=>task.goalId===goal.id&&activeAgentTask(task));
   }
-  async function loadOccurrence(goalId,taskId,occurrenceId) {
-    if (!canRequest()||!isActiveGoal(state,goalId)||!id(taskId)||!id(occurrenceId)) return;
+  async function loadNotificationTask(goalId,taskId,occurrenceId,lookup,current) {
+    if (!id(taskId)||occurrenceId!==undefined&&!id(occurrenceId)) return;
     const generation=workspaceVersion();
-    const page=await agentCall(config,'/sync',{after_seq:state.cursor,limit:1,...protocol(),
-      tasks_page:{goal_id:goalId,task_id:taskId,occurrence_id:occurrenceId}});
-    if (!canRequest()||generation!==workspaceVersion()||generation!==(page.workspace?.version??0)||!isActiveGoal(state,goalId)) return;
-    const rows=safeTaskPage(page.tasks_page?.items,state.goals[goalId]);
-    if (rows.length!==1||rows[0].id!==taskId||rows[0].occurrence?.id!==occurrenceId) return;
-    openedOccurrence=rows[0];
-    return openedOccurrence;
+    const usable=()=>current()&&canRequest()&&generation===workspaceVersion()&&isActiveGoal(state,goalId);
+    // Only a notification tap scans older tasks. Resume at its cursor on the next native
+    // reconciliation so a large goal cannot tie up foreground sync in a single pass.
+    for (let pages=0;pages<3&&usable()&&!lookup.exhausted;pages++) {
+      const filter=occurrenceId===undefined?{limit:200,...(lookup.cursor?{cursor:lookup.cursor}:{})}:{task_id:taskId,occurrence_id:occurrenceId};
+      const page=await agentCall(config,'/sync',{after_seq:state.cursor,limit:1,...protocol(),tasks_page:{goal_id:goalId,...filter}});
+      if (!usable()||generation!==(page.workspace?.version??0)) return;
+      const tasks=safeTaskPage(page.tasks_page?.items,state.goals[goalId]);
+      const found=tasks.find(task=>task.id===taskId&&(occurrenceId===undefined||task.occurrence?.id===occurrenceId));
+      if (found) {openedTask=found;return found;}
+      const cursor=page.tasks_page.nextCursor;
+      lookup.exhausted=occurrenceId!==undefined||typeof cursor!=='string'||!cursor||lookup.seen.has(cursor);
+      if (!lookup.exhausted) {lookup.cursor=cursor;lookup.seen.add(cursor);}
+    }
   }
   function taskById(goalId,taskId,occurrenceId) {
     const goal=goalId?state.goals[goalId]:undefined;
     if (!goal||!id(taskId)) return undefined;
     if (occurrenceId!==undefined) {
       const matches=task=>task.id===taskId&&task.occurrence?.id===occurrenceId;
-      return scheduledTasks(goal.tasks).find(matches)??(state.history?.goalId===goalId?state.history.tasks.find(matches):undefined)??(openedOccurrence?.goalId===goalId && matches(openedOccurrence)?openedOccurrence:undefined);
+      return scheduledTasks(goal.tasks).find(matches)??(state.history?.goalId===goalId?state.history.tasks.find(matches):undefined)??(openedTask?.goalId===goalId && matches(openedTask)?openedTask:undefined);
     }
     const found=goal.tasks.find(task=>task.id===taskId);
     if (found) return found;
@@ -1219,7 +1226,9 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const paged=automatic?.goalId===goalId?automatic.tasks.find(task=>task.id===taskId&&task.goalId===goalId):undefined;
     const history=historyOf(state.history);
     const historical=history?.goalId===goalId?history.tasks.find(task=>task.id===taskId):undefined;
-    return paged&&(!historical||paged.revision>historical.revision)?paged:historical;
+    const cached=paged&&(!historical||paged.revision>historical.revision)?paged:historical;
+    const opened=openedTask?.goalId===goalId&&openedTask.id===taskId?openedTask:undefined;
+    return cached&&(!opened||cached.revision>=opened.revision)?cached:opened;
   }
   /**
    * 旧缓存里的完成条目（更早的客户端写的，没有 outcome）：结果不明。
@@ -1529,7 +1538,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
             const o=changed.occurrence;
             if (!o||o.id!==item.payload.occurrence_id||changed.id!==item.taskId) throw Error('期次更新关联不正确');
             if (next.occurrenceReceipts?.[o.id]<o.revision) delete next.occurrenceReceipts[o.id];
-            if (openedOccurrence?.occurrence.id===o.id) openedOccurrence=changed;
+            if (openedTask?.occurrence?.id===o.id) openedTask=changed;
             if (next.history?.goalId===goal.id) {
               const rows=next.history.tasks.filter(task=>taskKey(task)!==taskKey(changed));
               if (historicalTask(changed,taskNow())) rows.unshift(changed);
@@ -1631,7 +1640,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       .finally(()=>{flight=null;if(!disposed&&lastError!==beforeError) onChange();});
     return flight;
   }
-  return {view,draft,setDraft,select,leaveConversation,prepareRecommendationFeedback,actOnSuggestion,pendingSuggestion,actOnOccurrence,pendingOccurrence,automaticTasks,occurrenceFailure,completeTask,pendingTaskCompletions,acceptedTaskCompletions,loadHistoryPage,historyTasks,historyExhausted,taskNow,taskById,loadOccurrence,submit,sync,workspaceVersion,pendingReset,resetWorkspace,
+  return {view,draft,setDraft,select,leaveConversation,prepareRecommendationFeedback,actOnSuggestion,pendingSuggestion,actOnOccurrence,pendingOccurrence,automaticTasks,occurrenceFailure,completeTask,pendingTaskCompletions,acceptedTaskCompletions,loadHistoryPage,historyTasks,historyExhausted,taskNow,taskById,loadNotificationTask,submit,sync,workspaceVersion,pendingReset,resetWorkspace,
     goalDeleted,pendingGoalDelete,deleteGoal,
     dispose:()=>{clearTimeout(boundaryTimer);disposed=true;retireEventAuthority(config);}};
 }
