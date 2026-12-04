@@ -1,12 +1,13 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=158';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=158';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=158';
-import {recommendationCard} from './recommendations.mjs?v=158';
-import {dataSourceProvider} from './data-sources.mjs?v=158';
-import {taskResultBodyRelevant} from './task-results.mjs?v=158';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=158';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=158';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=158';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=159';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=159';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=159';
+import {recommendationCard} from './recommendations.mjs?v=159';
+import {dataSourceProvider} from './data-sources.mjs?v=159';
+import {taskResultBodyRelevant} from './task-results.mjs?v=159';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=159';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=159';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=159';
+import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=159';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -67,6 +68,13 @@ let nicknameDraftScope = null;
 let agentBusy = false;
 let agentBusyOwner = null;
 let chatComposition=null;
+// 语音输入（首版）：一次录音绑定「工作区实例 + 草稿作用域 + 录音 ID」。
+// 离开聊天、换目标、换绑、归档或重置都会让这三样对不上，那次录音立刻作废。
+let voiceSession=null;
+// 中文选词期间到达的转写：等候选提交后再追加，不能把拼音串挤进草稿。
+let pendingVoiceText=null;
+// 权限被拒时留着「打开设置」入口，直到用户重新录音或把消息发出去。
+let voiceDenied=null;
 let connectionBusy = false;
 let agentConfig=validConfig(readStored(AGENT_KEY,{}))??{};
 let agentConnection = {status:agentConfig.token?'checking':'unconfigured',error:''};
@@ -123,6 +131,77 @@ function disconnectEventWorkspace() {
   resetConfirmation=null;resetSubmitting=null;
   goalDeleteConfirmation=null;goalDeleteSubmitting=null;
   lastNotificationProjection='';lastNotificationCheck=0;
+  discardVoice();
+}
+// ---- 语音输入（首版）----
+// 原生桥只在 App 内置页面注入：网页演示页没有麦克风，按钮也就不渲染。
+function voiceBridge() { return window.AlongSpeechBridge; }
+function voiceAvailable() { return Boolean(voiceBridge()?.start); }
+// 录音会话是否仍然属于「现在这个输入框」：工作区实例、草稿作用域、聊天页三者都要对得上。
+function voiceSessionValid(session) {
+  return Boolean(session&&eventWorkspace&&eventWorkspace===session.workspace&&screen==='agent'&&
+    eventWorkspace.view().draftScope===session.scope);
+}
+// 作废当前录音：先让原生停下，再清掉本地会话；迟到回调因此找不到主人。
+function discardVoice() {
+  const session=voiceSession;
+  voiceSession=null;
+  pendingVoiceText=null;
+  if (!session) return;
+  try { voiceBridge()?.cancel?.(session.id); } catch { /* 原生侧已经结束也没关系。 */ }
+}
+function syncVoiceSession() {
+  if (voiceSession&&!voiceSessionValid(voiceSession)) discardVoice();
+  if (pendingVoiceText&&!voiceSessionValid(pendingVoiceText)) pendingVoiceText=null;
+}
+function startVoice() {
+  if (!voiceAvailable()||!eventWorkspace||voiceSession) return;
+  const session={id:newVoiceSessionId(),workspace:eventWorkspace,scope:eventWorkspace.view().draftScope,state:'requesting'};
+  voiceSession=session;
+  pendingVoiceText=null;
+  voiceDenied=null;
+  try { voiceBridge().start(session.id); }
+  catch { voiceSession=null; notice('无法开始录音，请重试'); }
+  renderEventUpdate();
+}
+function stopVoice() {
+  if (!voiceSession) return;
+  try { voiceBridge()?.stop?.(voiceSession.id); } catch { /* 原生侧已结束。 */ }
+}
+// 把转写追加到「此刻」同会话的最新草稿；录音期间用户可以继续打字。
+function applyVoiceText(session,text) {
+  if (!voiceSessionValid(session)) return;
+  const input=app.querySelector('#agent-form textarea');
+  const sameScope=Boolean(input)&&input.dataset?.draftScope===session.scope;
+  const current=sameScope&&typeof input.value==='string'?input.value:eventWorkspace.draft();
+  const result=appendTranscript(current,text);
+  if (!result.ok) { notice(`草稿已满 ${VOICE_TEXT_LIMIT} 字，请先缩短后再试`); return; }
+  eventWorkspace.setDraft(result.value);
+  if (sameScope) {
+    input.value=result.value;
+    input.style.height='auto';
+    input.style.height=`${Math.min(input.scrollHeight,120)}px`;
+  }
+}
+function handleVoiceEvent(detail) {
+  const event=normalizeVoiceEvent(detail);
+  const session=voiceSession;
+  // 旧会话、迟到回调、形状不对的回调一律不认。
+  if (!event||!session||event.sessionId!==session.id) return;
+  if (!voiceSessionValid(session)) { discardVoice(); renderEventUpdate(); return; }
+  if (!isTerminalVoiceState(event.state)) { session.state=event.state; renderEventUpdate(); return; }
+  // 终态只认一次：之后同一 session 的任何回调都因为找不到主人而丢弃。
+  voiceSession=null;
+  if (event.state==='done'&&event.text) {
+    const input=app.querySelector('#agent-form textarea');
+    if (chatComposition&&chatComposition.input===input) pendingVoiceText={...session,text:event.text};
+    else applyVoiceText(session,event.text);
+  } else {
+    const message=voiceMessage(event.state,event.code);
+    if (message) notice(message);
+    if (voiceNeedsSettings(event.state,event.code)) voiceDenied=event.code;
+  }
+  renderEventUpdate();
 }
 function connectEventWorkspace(userId) {
   const binding={bindingScopeId:agentConfig.bindingScopeId,userId,bindingOrigin:originOf(agentConfig.baseURL)};
@@ -1163,6 +1242,26 @@ function visibleGoalProgress(goal,now) {
 function agentMessageBody({role,text}) {
   return role==='assistant'?`<div class="task-result-prose">${readableResultText(text)}</div>`:`<p>${esc(text)}</p>`;
 }
+// 麦克风只在原生桥存在时出现：网页演示页没有语音输入。
+const VOICE_STATE_TEXT={requesting:'正在等待麦克风与语音识别权限…',listening:'正在录音，说完点停止',transcribing:'正在转写…'};
+const VOICE_MIC_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
+const VOICE_STOP_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
+function voiceComposerParts() {
+  if (!voiceAvailable()) return {button:'',bar:''};
+  const session=voiceSession;
+  const listening=session?.state==='listening';
+  const button=!session
+    ? `<button type="button" class="agent-mic" data-action="voice-start" aria-label="语音输入">${VOICE_MIC_ICON}</button>`
+    : listening
+      ? `<button type="button" class="agent-mic recording" data-action="voice-stop" aria-label="停止录音">${VOICE_STOP_ICON}</button>`
+      : `<button type="button" class="agent-mic recording" disabled aria-label="${esc(VOICE_STATE_TEXT[session.state]??'正在处理语音')}">${VOICE_STOP_ICON}</button>`;
+  const bar=session
+    ? `<div class="voice-bar"><p class="voice-status" role="status">${esc(VOICE_STATE_TEXT[session.state]??'')}</p><button type="button" class="voice-cancel" data-action="voice-cancel">取消</button></div>`
+    : voiceDenied
+      ? `<div class="voice-bar"><p class="voice-status" role="status">语音权限未开启，可以继续打字</p><button type="button" class="voice-cancel" data-action="voice-open-settings">打开设置</button></div>`
+      : '';
+  return {button,bar};
+}
 function eventWorkspacePage() {
   const view=eventWorkspace.view();
   renderedRecommendationValidity=recommendationValidity(view);
@@ -1204,9 +1303,11 @@ function eventWorkspacePage() {
   const content=chat?`${backButton('agent-back','返回目标')}${emptyNewGoal?'<div class="new-goal-empty"><h1>说说你想做什么</h1><p>说说你的想法，Along 会和你一起理清下一步。</p></div>':conversation}`
     :goal&&screen==='task'?eventTaskDetail(goal,scopedMessages)
     :goal?`${goalCard}${taskTabs(screen)}${taskPanel}${screen==='home'?eventDataSources(goal):''}`:'';
-  return `<div class="app-shell ${chat?'agent-shell':''}${newGoal?' new-goal-shell':''}${newGoal&&view.awaiting?' is-awaiting':''}">${topbar()}<main class="content ${chat?'agent-page':goal&&screen==='task'?'event-task-detail':''}"><div class="${chat?'agent-scroll':''}">${newGoal?'':goalPicker}${content}</div>${chat?`<div class="agent-composer-dock"><form id="agent-form" class="agent-composer"><textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" data-draft-scope="${esc(view.draftScope)}" required>${esc(eventWorkspace.draft())}</textarea><button class="agent-send" aria-label="发送" ${agentBusy?'disabled':''}>↑</button></form><p class="agent-disclaimer">Along · 一起，慢慢向前</p></div>`:''}</main></div>`;}
+  const voice=voiceComposerParts();
+  return `<div class="app-shell ${chat?'agent-shell':''}${newGoal?' new-goal-shell':''}${newGoal&&view.awaiting?' is-awaiting':''}">${topbar()}<main class="content ${chat?'agent-page':goal&&screen==='task'?'event-task-detail':''}"><div class="${chat?'agent-scroll':''}">${newGoal?'':goalPicker}${content}</div>${chat?`<div class="agent-composer-dock"><form id="agent-form" class="agent-composer${voice.button?' has-voice':''}"><textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" data-draft-scope="${esc(view.draftScope)}" required>${esc(eventWorkspace.draft())}</textarea>${voice.button}<button class="agent-send" aria-label="发送" ${agentBusy?'disabled':''}>↑</button></form>${voice.bar}<p class="agent-disclaimer">Along · 一起，慢慢向前</p></div>`:''}</main></div>`;}
 function renderEventUpdate() {
   if (!eventWorkspace||screen==='memory') return;
+  syncVoiceSession();
   if (waitingForSavedGoal&&eventWorkspace.view().activeGoalId) {
     if (screen!=='settings') screen='home';
     waitingForSavedGoal=false;
@@ -1257,6 +1358,7 @@ function renderWorkspaceContent() {
   }
 }
 function render() {
+  syncVoiceSession();
   chatComposition=null;
   if (screen!=='memory') clearMemoryDocument();
   // Event sync redraws the workspace. Keep unsent connection fields only in the
@@ -1394,6 +1496,11 @@ app.addEventListener('compositionend',event=>{
   if (chatComposition?.input!==event.target) return;
   const {input,needsRender}=chatComposition;
   chatComposition=null;
+  // 选词期间到达的转写等候选提交后再追加：有些键盘在 compositionend 之后才送来最终
+  // input 事件，立刻写会把候选词挤掉，所以跟重画一样推到下一个任务。
+  const pending=pendingVoiceText;
+  pendingVoiceText=null;
+  if (pending) setTimeout(()=>applyVoiceText(pending,pending.text),0);
   // Some keyboards deliver the final input event after compositionend.
   if (needsRender) setTimeout(()=>{
     if (input===app.querySelector('#agent-form textarea')) renderEventUpdate();
@@ -1432,6 +1539,7 @@ app.addEventListener('click', async event => {
     return;
   }
   if (action==='goal-option') {
+    discardVoice();
     selectGoal(actionTarget.dataset.goalPicker,actionTarget.dataset.goalId??'');
     return;
   }
@@ -1458,7 +1566,12 @@ app.addEventListener('click', async event => {
   if (action==='settings-retry-connection') {void refreshAgentConnection().then(()=>render());return;}
   if (action==='settings-location') {void updateLocationStatus(nativeLocationStatus?.permission==='unavailable'?'status':'connect');return;}
   if (action==='settings-retry-health') {void refreshFromNative(true).then(()=>render());return;}
-  if (action==='new-goal') {beginNewGoal();return;}
+  if (action==='new-goal') {discardVoice();beginNewGoal();return;}
+  // 语音输入：只有原生桥存在时这些按钮才会渲染出来。
+  if (action==='voice-start') {startVoice();return;}
+  if (action==='voice-stop') {stopVoice();return;}
+  if (action==='voice-cancel') {discardVoice();renderEventUpdate();return;}
+  if (action==='voice-open-settings') {try {voiceBridge()?.openSettings?.();} catch { /* 设置打不开时用户仍可继续打字。 */ } return;}
   if (eventWorkspace) {
     if (action==='event-task-detail') {
       // 分页加载出来的历史卡片同样能打开详情：任务在快照里或按需翻页取回的都算数。
@@ -1495,7 +1608,7 @@ app.addEventListener('click', async event => {
     }
     else if (action==='event-task-complete') {openEventTaskCompleteConfirm(actionTarget.dataset.taskId);}
     else if (action==='event-task-back') {returnToTaskList();}
-    else if (action==='event-chat') {selectedEventTaskId=null;focusedEventRecommendation=null;taskListEntry=null;screen='agent';render();}
+    else if (action==='event-chat') {discardVoice();selectedEventTaskId=null;focusedEventRecommendation=null;taskListEntry=null;screen='agent';render();}
     else if (action==='event-recommendation-feedback') {
       if (eventWorkspace.prepareRecommendationFeedback(actionTarget.dataset.eventId)) {focusedEventRecommendation=null;screen='agent';render();}
     }
@@ -1506,6 +1619,7 @@ app.addEventListener('click', async event => {
       void connectOkx(goalId);
     }
     else if (action==='agent-back') {
+      discardVoice();
       selectedEventTaskId=null;focusedEventRecommendation=null;taskListEntry=null;
       if (!eventWorkspace.view().activeGoalId) eventWorkspace.leaveConversation();
       screen='home';render();
@@ -1570,6 +1684,9 @@ app.addEventListener('submit', async event => {
   const message=String(form.get('message')).trim();
   if (!message) return;
   const workspace=eventWorkspace;
+  // 用户先手动发送：本次录音立刻作废，迟到的转写不能再落到这条已发送的会话上。
+  discardVoice();
+  voiceDenied=null;
   waitingForSavedGoal=false;
   void enableAgentNotifications().then(()=>{
     if (eventWorkspace===workspace) {lastNotificationProjection='';return workspace.sync();}
@@ -1600,6 +1717,8 @@ window.addEventListener('along-notification-open',event=>{
   lastNotificationProjection='';
   void openEventNotification(detail).catch(()=>{});
 });
+// 原生语音回调：{sessionId, state, text?, code?}。旧会话、迟到回调与重复终态都在这里被丢掉。
+window.addEventListener('along-speech',event=>{handleVoiceEvent(event?.detail);});
 sheet.addEventListener('cancel',()=>{goalDeleteConfirmation=null;taskCompletionConfirmation=null;});
 sheet.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
