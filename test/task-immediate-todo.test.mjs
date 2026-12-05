@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installDomStub} from './dom-stub.mjs';
+import {historicalTask,occurrenceActions} from '../web/event-workspace.mjs';
 
 const config={baseURL:'https://localhost:4176',bindingScopeId:'scope-local-test',token:'b'.repeat(64)};
 const USER='u_app_b';
@@ -230,6 +231,7 @@ test('an explicit later confirmation window allows recording completion after th
   const {dom,events}=await pageFixture({tasks:[task],now:a.action_until});
   assert.match(card(dom.app.innerHTML,'occ_once'),/data-choice="completed"/);
   await dom.click({action:'event-occurrence-action',taskId:task.id,occurrenceId:'occ_once',revision:'1',choice:'completed'});
+  await document.querySelector('#sheet').dispatch('click',{target:{closest:()=>({dataset:{action:'event-task-complete-confirm'}})}});
   await settle();
   assert.deepEqual(events.map(e=>[e.kind,e.payload.occurrence_id,e.payload.expected_revision]),[['task.completed','occ_once',1]]);
 });
@@ -286,6 +288,7 @@ test('condition readiness gates scheduled and historical manual occurrences at t
       await dom.click({action:'event-task-detail',taskId:task.id,occurrenceId:task.occurrence.id});
       assert.equal(dom.app.innerHTML.includes('data-choice="completed"'),ready);
       await dom.click({action:'event-occurrence-action',taskId:task.id,occurrenceId:task.occurrence.id,revision:'1',choice:'completed'});
+      await document.querySelector('#sheet').dispatch('click',{target:{closest:()=>({dataset:{action:'event-task-complete-confirm'}})}});
       await settle();
       assert.equal(events.filter(event=>event.kind==='task.completed').length,ready?1:0);
     }
@@ -338,4 +341,133 @@ test('an expired, closed or mismatched reschedule proposal cannot enqueue a deci
     await settle();
     assert.deepEqual(suggestionEvents(events),[]);
   }
+});
+
+function oldWeeklyReminder(taskId,day,time,zone=ZONE) {
+  const at=day+'T'+time+':00+08:00',start=day+'T00:00:00+08:00';
+  const next=new Date(Date.parse(start)+7*DAY).toISOString();
+  return {...recurringTodo(),id:taskId,scheduledAt:at,
+    reminderPlan:{state:'scheduled',source:'user',explanation:'按每周计划提醒',repeat:'weekly',weekday:new Date(day+'T00:00:00Z').getUTCDay()||7,timezone:zone},
+    occurrence:{id:'occ_'+taskId,taskId,revision:1,result:'pending',timezone:zone,weekly:true,reminderRepeat:'weekly',rolloverAt:next,
+      arrangement:{title:taskId,detail:'测试日期明确的活动',prepare_at:start,action_at:start,scheduled_at:at,remind_at:at,confirm_until:next}}};
+}
+
+test('expired generated weekly and legacy timed slots move to history without touching upcoming slots or reminders',async()=>{
+  const now='2026-12-04T17:52:00+08:00';
+  const original=Date.now;
+  Date.now=()=>Date.parse(now);
+  try {
+    const legacy={...oneOffTodo(),id:'old_once',scheduledAt:'2026-12-02T01:00:00+08:00'};
+    delete legacy.occurrence;delete legacy.reminderPlan.timezone;
+    const booking=oldWeeklyReminder('booking','2026-12-03','10:00');
+    const next=oldWeeklyReminder('next','2026-12-10','10:00').occurrence;
+    next.taskId=booking.id;
+    booking.additionalOccurrences=[next];
+    const yoga=oldWeeklyReminder('class','2026-12-04','18:00');
+    const evening={...oneOffTodo(),id:'today_once',scheduledAt:'2026-12-04T23:30:00+08:00'};
+    delete evening.occurrence;
+    const {dom,notifications,events}=await pageFixture({tasks:[legacy,booking,yoga,evening],now});
+    const checkHome=page=>{
+      for (const id of ['old_once','occ_booking','occ_next']) assert.equal(card(page.app.innerHTML,id),'',id);
+      for (const id of ['occ_class','today_once']) assert.ok(card(page.app.innerHTML,id),id);
+    };
+    checkHome(dom);
+    const plan=notifications.at(-1);
+    assert.ok(plan.reminders.some(r=>r.taskId===booking.id&&r.occurrenceId===next.id));
+    assert.ok(plan.activeTasks.some(r=>r.occurrenceId===next.id));
+    assert.ok(!plan.activeTasks.some(r=>r.taskId===legacy.id||r.occurrenceId===booking.occurrence.id));
+    await dom.click({action:'event-task-history'});
+    for(const id of ['old_once','occ_booking']) {
+      assert.match(card(dom.app.innerHTML,id),/过期|未确认/);
+      assert.doesNotMatch(card(dom.app.innerHTML,id),/已完成|data-choice="completed"|data-action="event-task-complete"/);
+    }
+    assert.deepEqual(events,[]);
+    const cold=await pageFixture({storage:Object.fromEntries(dom.store),offline:true});
+    checkHome(cold.dom);
+    await cold.dom.click({action:'event-task-history'});
+    assert.match(card(cold.dom.app.innerHTML,'occ_booking'),/过期|未确认/);
+    assert.match(card(cold.dom.app.innerHTML,'old_once'),/过期|未确认/);
+  } finally { Date.now=original; }
+});
+
+test('legacy one-time activity expires at the scheduling timezone midnight on foreground refresh and offline relaunch',async()=>{
+  const now='2026-11-02T04:59:59.900Z';
+  const original=Date.now;
+  let clock=Date.parse(now);
+  Date.now=()=>clock;
+  try {
+    const legacy={...oneOffTodo(),id:'dst_once',scheduledAt:'2026-11-01T05:30:00Z'};
+    delete legacy.occurrence;legacy.reminderPlan.timezone='America/New_York';
+    const {dom}=await pageFixture({tasks:[legacy],now});
+    assert.ok(card(dom.app.innerHTML,legacy.id),'still November 1 locally');
+    const offline=await pageFixture({storage:Object.fromEntries(dom.store),offline:true});
+    assert.ok(card(offline.dom.app.innerHTML,legacy.id));
+    clock+=100;
+    window.dispatchEvent(new Event('along-foreground'));
+    assert.equal(card(offline.dom.app.innerHTML,legacy.id),'','first midnight after DST fall-back');
+    await offline.dom.click({action:'event-task-history'});
+    assert.match(card(offline.dom.app.innerHTML,legacy.id),/过期|未确认/);
+    const cold=await pageFixture({storage:Object.fromEntries(offline.dom.store),offline:true});
+    assert.equal(card(cold.dom.app.innerHTML,legacy.id),'');
+  } finally { Date.now=original; }
+});
+
+
+test('generated weekly compatibility respects explicit later confirmation, ordinary open-ended reminders and unmoved next slots',()=>{
+  const now=Date.parse('2026-12-04T17:52:00+08:00');
+  const task=oldWeeklyReminder('genuine','2026-12-03','10:00');
+  const a=task.occurrence.arrangement;
+  a.confirm_until='2026-12-04T21:00:00+08:00';
+  task.occurrence.rolloverAt=a.confirm_until;
+  assert.equal(historicalTask(task,now),false,'explicit multi-day confirmation remains actionable');
+  assert.ok(occurrenceActions(task.occurrence,now).includes('completed'));
+  a.action_until='2026-12-03T15:00:00+08:00';
+  assert.equal(historicalTask(task,now),false);
+  assert.deepEqual(occurrenceActions(task.occurrence,now),['completed']);
+  assert.equal(historicalTask(task,Date.parse(a.confirm_until)),true);
+
+  delete a.action_until;delete a.confirm_until;delete task.occurrence.rolloverAt;
+  assert.equal(historicalTask(task,now),true,'older generated reminder missing its window still has a dated slot');
+  delete task.occurrence.reminderRepeat;delete task.occurrence.weekly;
+  assert.equal(historicalTask(task,now),false,'an ordinary reminder with no activity deadline remains open');
+  assert.equal(historicalTask({status:'open'},now),false,'an unscheduled todo remains open');
+  const legacy={...oneOffTodo(),scheduledAt:'2026-12-03T10:00:00+08:00'};
+  delete legacy.occurrence;legacy.trigger.actor='agent';
+  assert.equal(historicalTask(legacy,now),false,'automatic work stays with the executor');
+  legacy.trigger.actor='user';legacy.trigger.kind='event';
+  assert.equal(historicalTask(legacy,now),false,'a condition-triggered task does not imply a one-time activity');
+  legacy.trigger.kind='time';legacy.trigger.conditions=[{kind:'task_completed',task_id:'prerequisite'}];
+  assert.equal(historicalTask(legacy,now),false,'legacy clock alone cannot end a conditional task');
+  legacy.trigger.conditions=[];delete legacy.reminderPlan.timezone;
+  const grace=Date.parse(legacy.scheduledAt)+48*HOUR;
+  assert.equal(historicalTask(legacy,grace-1),false);
+  assert.equal(historicalTask(legacy,grace),true,'missing timezone has the same conservative cutoff as the service');
+});
+
+test('old unzoned cache replays once to recover the scheduling zone and cold history without sending user events',async()=>{
+  const now='2026-11-02T05:00:00.000Z',original=Date.now;
+  Date.now=()=>Date.parse(now);
+  try {
+    const legacy={...oneOffTodo(),id:'zone_replay',scheduledAt:'2026-11-01T05:30:00.000Z'};
+    delete legacy.occurrence;delete legacy.reminderPlan.timezone;
+    const old=await pageFixture({tasks:[legacy],now});
+    assert.ok(card(old.dom.app.innerHTML,legacy.id),'unknown zone is still in grace');
+    const storage=Object.fromEntries(old.dom.store);
+    const key=Object.keys(storage).find(k=>k.startsWith('along.event-workspace.v1'));
+    const cache=JSON.parse(storage[key]);
+    delete cache.occurrenceReceiptReplayVersion;
+    storage[key]=JSON.stringify(cache);
+    const offline=await pageFixture({storage,offline:true});
+    assert.ok(card(offline.dom.app.innerHTML,legacy.id));
+    legacy.reminderPlan.timezone='America/New_York';
+    const recovered=await pageFixture({storage:Object.fromEntries(offline.dom.store),tasks:[legacy],now});
+    assert.equal(card(recovered.dom.app.innerHTML,legacy.id),'');
+    await recovered.dom.click({action:'event-task-history'});
+    assert.match(card(recovered.dom.app.innerHTML,legacy.id),/过期|未确认/);
+    assert.deepEqual(recovered.events,[]);
+    const cold=await pageFixture({storage:Object.fromEntries(recovered.dom.store),offline:true});
+    assert.equal(card(cold.dom.app.innerHTML,legacy.id),'');
+    await cold.dom.click({action:'event-task-history'});
+    assert.match(card(cold.dom.app.innerHTML,legacy.id),/过期|未确认/);
+  } finally {Date.now=original;}
 });

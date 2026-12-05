@@ -17,7 +17,9 @@
 | iPhone 安装、桥接、HealthKit 与签名 | [iPhone README](../ios/README.md) | 系统和设备要求以当前工具链为准 |
 | 设置、账号与工作区重置 | [用户设置页](user-settings.md) | 昵称同步、个人记忆入口、连接状态及重置范围 |
 | iPhone 授权采集 | [设备数据来源](device-data-sources.md) | 健康摘要、目标私有 OKX 报告以及账号内地理位置 |
+| iPhone 授权采集 | [健康上下文：近期运动与睡眠分期](health-context-details.md) | 运动与睡眠分期的汇总字段、观察窗与不确定标记 |
 | 目标卡与动态任务 | [目标重要进展](goal-agent-flow.md#目标重要进展)、[动态任务](dynamic-task-design.md)、[任务详情](task-detail-layout.md) | 查询进展的证据规则、任务期次、跟进状态和执行记录 |
+| 联网推荐 | [联网推荐在原目标内展示](live-recommendations.md) | 来源有效期、过期标注与重新核实口径 |
 | 提醒与结果通知 | [任务与通知职责](agent-architecture.md#任务与通知职责)、[iPhone 通知与验收](../ios/README.md#新协议任务通知) | 通知资格、排程回执、远程投递与真机送达 |
 | Agent 运行时、派工及长期记忆 | [Along Agent 实施与验收](https://github.com/artstur/along-superagent/blob/main/docs/along/003-implementation.md#1-现有能力与扩展位置) | 服务端入口、业务库版本与能力状态 |
 
@@ -27,6 +29,7 @@
 - [字号层级](typography-scale.md)：App 与网页共用的排版层级，对话正文 17 px / 行高 1.6，其余按文字用途分档。
 - [阶段 A 设计](stage-a-tech-design.md)：骨架、存储及协议设计，保留设计时基线与行号。
 - [业务测试用例](business-test-cases.md)：业务验收标准；未登记执行结果的项目不能视为已通过。
+- [OKX 只读连接](okx-readonly-connection.md)：现行规则已迁到[设备数据来源](device-data-sources.md)，本文只保留 Mac 采集与凭证保存的历史兼容契约。
 - [Along Agent 决策](https://github.com/artstur/along-superagent/blob/main/docs/along/000-decisions.md)、[目标架构](https://github.com/artstur/along-superagent/blob/main/docs/along/001-architecture.md)及[实施范围](https://github.com/artstur/along-superagent/blob/main/docs/along/003-implementation.md)：已定边界、设计目标与已实现范围分开查阅。
 
 ## 兼容与历史参考
@@ -36,6 +39,8 @@
 - [新目标返回修复](bugfix-new-goal-back.md)：PR #16 的行为与验收标准；后续归档问题见本轮质量记录。
 - [左上角图标连点缩放修复](bugfix-brand-double-tap-zoom.md)：Bug#4 的正确行为、局部 `touch-action` 方案与模拟器手势实测；真机复测待做。
 - [App 页面双指缩放修复](bugfix-pinch-page-zoom.md)：Bug#5 的正确行为、各层实测对比（原生容器与 CSS 都拦不住，只有 viewport 有效）与模拟器手势实测；真机复测待做。
+- [内置页面进程意外退出](bugfix-web-content-process-termination.md)：Bug#17 的正确行为——WebContent 进程退出是 WebKit 的正常生命周期事件，外壳要自己把页面重新加载回来。
+- 2026-12-04 的三条交互旅程验收：[首次连接与聊天](journey-chat-dec04.md)、[任务列表查看详情再返回](journey-daily-dec04.md)、[后台结果与通知返回](journey-notification-dec04.md)；可复跑脚本在 `docs/verification/journey-dec04/`。
 
 ## 开发与质量流程
 
@@ -43,5 +48,7 @@
 - [修 bug Goal Prompt](bugfix-goal-prompt.md)：复现、独立核实、回退检测、交付及已踩过的坑。
 - [两仓库质量与文档整理 Goal](code-quality-goal.md)：可复用 Prompt、清理范围与验证记录。
 - [CI 测试夹具生命周期](ci-fixture-lifecycle.md)：Host、子进程和临时状态的启动与收尾约定。
+
+`docs/verification/` 放可复跑的验收脚本（`journey-dec04/` 跨端旅程、`pr-61/` 视觉对比），不属于文档正文。
 
 历史验收中的日期、构建号、提交和测试条数均保留原值。跨仓链接指向 GitHub 各自 `main`；本地开发仍采用 `Along/` 与 `along-superagent/` 相邻布局。

@@ -1,13 +1,15 @@
-import {requestCopy} from './execution-continuity.mjs?v=157';
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=157';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=157';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=157';
-import {recommendationCard} from './recommendations.mjs?v=157';
-import {dataSourceProvider} from './data-sources.mjs?v=157';
-import {taskResultBodyRelevant} from './task-results.mjs?v=157';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=157';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=157';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=157';
+import {requestCopy} from './execution-continuity.mjs?v=162';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=162';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=162';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=162';
+import {recommendationCard} from './recommendations.mjs?v=162';
+import {dataSourceProvider} from './data-sources.mjs?v=162';
+import {taskResultBodyRelevant} from './task-results.mjs?v=162';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=162';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=162';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=162';
+import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=162';
+import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=162';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -68,10 +70,29 @@ let nicknameDraftScope = null;
 let agentBusy = false;
 let agentBusyOwner = null;
 let chatComposition=null;
+// 当前输入区选中的图片（ATS-216）。只保留一份：首版每条消息一张图。
+// 选图时就在本地转码并生成预览，点发送才上传；发送失败时图片与文字都留在输入区，可重试或移除。
+// 图片跟着它被选中时的草稿作用域走：换目标、换会话或换绑之后，旧图不再属于当前输入区。
+let chatImage=null;
+let chatImageToken=0;
+function discardChatImage(image=chatImage) {
+  // 作废在途的选图转码：它回来时不得再写进输入区。
+  chatImageToken++;
+  if (image?.previewUrl) URL.revokeObjectURL(image.previewUrl);
+  if (chatImage===image) chatImage=null;
+}
+// 语音输入（首版）：一次录音绑定「工作区实例 + 草稿作用域 + 录音 ID」。
+// 离开聊天、换目标、换绑、归档或重置都会让这三样对不上，那次录音立刻作废。
+let voiceSession=null;
+// 中文选词期间到达的转写：等候选提交后再追加，不能把拼音串挤进草稿。
+let pendingVoiceText=null;
+// 权限被拒时留着「打开设置」入口，直到用户重新录音或把消息发出去。
+let voiceDenied=null;
 let connectionBusy = false;
 let agentConfig=validConfig(readStored(AGENT_KEY,{}))??{};
 let agentConnection = {status:agentConfig.token?'checking':'unconfigured',error:''};
 let eventWorkspace=null,eventWorkspaceBinding=null;
+let taskCompletionConfirmation=null;
 let resetConfirmation=null,resetSubmitting=null;
 let goalDeleteConfirmation=null,goalDeleteSubmitting=null;
 const okxStates=new Map();
@@ -112,16 +133,89 @@ function eventConnection() {
 }
 function disconnectEventWorkspace() {
   clearMemoryDocument();
+  discardChatImage();
   eventWorkspace?.dispose();
   eventWorkspace=null;
   eventWorkspaceBinding=null;
   okxStates.clear();okxPending.clear();okxStale.clear();
   focusedEventRecommendation=null;selectedEventTaskId=null;pendingNotificationOpen=null;settledNotificationId=null;taskListEntry=null;
   waitingForSavedGoal=false;
-  if (resetConfirmation||goalDeleteConfirmation) sheet.close();
+  if (resetConfirmation||goalDeleteConfirmation||taskCompletionConfirmation) sheet.close();
+  taskCompletionConfirmation=null;
   resetConfirmation=null;resetSubmitting=null;
   goalDeleteConfirmation=null;goalDeleteSubmitting=null;
   lastNotificationProjection='';lastNotificationCheck=0;
+  discardVoice();
+}
+// ---- 语音输入（首版）----
+// 原生桥只在 App 内置页面注入：网页演示页没有麦克风，按钮也就不渲染。
+function voiceBridge() { return window.AlongSpeechBridge; }
+function voiceAvailable() { return Boolean(voiceBridge()?.start); }
+// 录音会话是否仍然属于「现在这个输入框」：工作区实例、草稿作用域、聊天页三者都要对得上。
+function voiceSessionValid(session) {
+  return Boolean(session&&eventWorkspace&&eventWorkspace===session.workspace&&screen==='agent'&&
+    eventWorkspace.view().draftScope===session.scope);
+}
+// 作废当前录音：先让原生停下，再清掉本地会话；迟到回调因此找不到主人。
+function discardVoice() {
+  const session=voiceSession;
+  voiceSession=null;
+  pendingVoiceText=null;
+  if (!session) return;
+  try { voiceBridge()?.cancel?.(session.id); } catch { /* 原生侧已经结束也没关系。 */ }
+}
+function syncVoiceSession() {
+  if (voiceSession&&!voiceSessionValid(voiceSession)) discardVoice();
+  if (pendingVoiceText&&!voiceSessionValid(pendingVoiceText)) pendingVoiceText=null;
+}
+function startVoice() {
+  if (!voiceAvailable()||!eventWorkspace||voiceSession) return;
+  const session={id:newVoiceSessionId(),workspace:eventWorkspace,scope:eventWorkspace.view().draftScope,state:'requesting'};
+  voiceSession=session;
+  pendingVoiceText=null;
+  voiceDenied=null;
+  try { voiceBridge().start(session.id); }
+  catch { voiceSession=null; notice('无法开始录音，请重试'); }
+  renderEventUpdate();
+}
+function stopVoice() {
+  if (!voiceSession) return;
+  try { voiceBridge()?.stop?.(voiceSession.id); } catch { /* 原生侧已结束。 */ }
+}
+// 把转写追加到「此刻」同会话的最新草稿；录音期间用户可以继续打字。
+function applyVoiceText(session,text) {
+  if (!voiceSessionValid(session)) return;
+  const input=app.querySelector('#agent-form textarea');
+  const sameScope=Boolean(input)&&input.dataset?.draftScope===session.scope;
+  const current=sameScope&&typeof input.value==='string'?input.value:eventWorkspace.draft();
+  const result=appendTranscript(current,text);
+  if (!result.ok) { notice(`草稿已满 ${VOICE_TEXT_LIMIT} 字，请先缩短后再试`); return; }
+  eventWorkspace.setDraft(result.value);
+  if (sameScope) {
+    input.value=result.value;
+    input.style.height='auto';
+    input.style.height=`${Math.min(input.scrollHeight,120)}px`;
+  }
+}
+function handleVoiceEvent(detail) {
+  const event=normalizeVoiceEvent(detail);
+  const session=voiceSession;
+  // 旧会话、迟到回调、形状不对的回调一律不认。
+  if (!event||!session||event.sessionId!==session.id) return;
+  if (!voiceSessionValid(session)) { discardVoice(); renderEventUpdate(); return; }
+  if (!isTerminalVoiceState(event.state)) { session.state=event.state; renderEventUpdate(); return; }
+  // 终态只认一次：之后同一 session 的任何回调都因为找不到主人而丢弃。
+  voiceSession=null;
+  if (event.state==='done'&&event.text) {
+    const input=app.querySelector('#agent-form textarea');
+    if (chatComposition&&chatComposition.input===input) pendingVoiceText={...session,text:event.text};
+    else applyVoiceText(session,event.text);
+  } else {
+    const message=voiceMessage(event.state,event.code);
+    if (message) notice(message);
+    if (voiceNeedsSettings(event.state,event.code)) voiceDenied=event.code;
+  }
+  renderEventUpdate();
 }
 function connectEventWorkspace(userId) {
   const binding={bindingScopeId:agentConfig.bindingScopeId,userId,bindingOrigin:originOf(agentConfig.baseURL)};
@@ -256,7 +350,7 @@ async function refreshAgentConnection() {
       throw Error('Along 服务尚未就绪');
     const previousWorkspace=eventWorkspace;
     connectEventWorkspace(status.userId);
-    agentConnection={status:'ready',error:'',httpStatus:null,workspaceReset:status.workspaceReset,goalDelete:status.goalDelete};
+    agentConnection={status:'ready',error:'',httpStatus:null,workspaceReset:status.workspaceReset,goalDelete:status.goalDelete,chatImages:status.chatImages};
     if (previousWorkspace===eventWorkspace && screen==='agent') renderEventUpdate();
     else render();
     void eventWorkspace.sync();
@@ -909,12 +1003,21 @@ function taskRequirements(task,title) {
   if (arrangement) requirements.push(arrangement.detail);
   return [...new Set(requirements)].filter(line=>line && line!==title).map(line=>`<p>${esc(line)}</p>`).join('');
 }
+function feedbackStatus(feedback) {
+  if (!feedback) return '';
+  if (feedback.outcome==='failed') return '未受理 · 可重试';
+  if (feedback.outcome==='unknown') return '待完成 · 未取得回执';
+  if (feedback.choice==='recorded') return '操作已受理 · 待核对结果';
+  const label=feedback.choice==='completed'?'已完成':'已忽略';
+  return feedback.outcome==='queued'?label+' · 待同步':label+' · 已受理';
+}
 function occurrenceFeedback(task) {
   const o=task.occurrence,a=o.arrangement,now=eventWorkspace.taskNow();
   const goal=eventWorkspace.view().goals[task.goalId];
   const blocked=taskConditionsPending(task,goal.tasks);
   const actions=task.status==='open'&&task.trigger?.actor==='user'&&!blocked?occurrenceActions(o,now):[];
-  const buttons=eventWorkspace.pendingOccurrence(o)?'提交中':actions.map(action=>`<button class="task-detail-link" data-action="event-occurrence-action" data-choice="${action}" data-task-id="${esc(task.id)}" data-occurrence-id="${esc(o.id)}" data-revision="${o.revision}">${action==='completed'?'完成':'忽略'}</button>`).join('');
+  const feedback=eventWorkspace.taskFeedback(task);
+  const buttons=feedback&&feedback.outcome!=='failed'?'':actions.map(action=>`<button class="task-detail-link" data-action="event-occurrence-action" data-choice="${action}" data-task-id="${esc(task.id)}" data-occurrence-id="${esc(o.id)}" data-revision="${o.revision}">${action==='completed'?'完成':'忽略'}</button>`).join('');
   let status;
   if (o.result==='completed') status=o.completionSource==='health'?'已完成 · 健康数据已确认':'已完成';
   else if (o.result==='ignored') status='已忽略';
@@ -927,7 +1030,7 @@ function occurrenceFeedback(task) {
   else if (blocked) status='等待条件';
   else if (Date.parse(a.action_until)<=now) status='待确认';
   else status=actions.includes('completed')?'待完成':'待执行';
-  return {status,buttons};
+  return {status:feedbackStatus(feedback)||status,buttons};
 }
 function occurrenceCard(task,{detail=false,showTimeLabel=true}={}) {
   const o=task.occurrence,a=o.arrangement;
@@ -948,15 +1051,18 @@ function occurrenceDeadlines(o) {
     .map(([label,at])=>`<p>${label} · ${esc(eventTaskStamp(at,o.timezone))}</p>`).join('');
 }
 function eventTaskCard(task,pending,{showTimeLabel=true,goalTasks=[],unreadTasks}={}) {
+  if (task.periodEventId) return `<article class="task-row event-task-card" id="event-task-${esc(task.periodEventId)}"><div><strong>${esc(task.content)}</strong><p>执行时间 · ${esc(eventTaskStamp(task.scheduledAt,task.reminderPlan.timezone))}</p></div><span class="task-row-status">已完成 · 已受理</span></article>`;
   if (task.occurrence) return occurrenceCard(task,{showTimeLabel});
   if (task.trigger?.actor==='agent') return agentTaskCard(task,{unreadTasks});
   const prerequisites=waitingTaskPrerequisites(task,goalTasks),blocked=taskConditionsPending(task,goalTasks);
   const titles=prerequisites.map(id=>goalTasks.find(item=>item.id===id)).filter(Boolean).map(taskHeading);
   const summary=titles.length&&titles.length===prerequisites.length&&/^等待前置(?:周期)?任务/.test(task.trigger.label)
     ?'前置任务 · '+titles.join('、'):eventTaskTime(task);
-  const complete=task.status==='open'&&!blocked&&!pending.has(task.id)
+  const expired=task.status==='open'&&historicalTask(task,eventWorkspace.taskNow());
+  const complete=task.status==='open'&&!expired&&!blocked&&!pending.has(task.id)
     ?`<button class="task-detail-link" data-action="event-task-complete" data-task-id="${esc(task.id)}">完成</button>`:'';
-  const status=task.status==='done'?'已完成':task.status==='cancelled'?'已取消':pending.has(task.id)?'提交中':blocked?'等待条件':'待完成';
+  const feedback=eventWorkspace.taskFeedback(task);
+  const status=expired&&(!feedback||['unknown','failed'].includes(feedback.outcome))?'已过期 · 未确认':feedbackStatus(feedback)||(task.status==='done'?'已完成':task.status==='cancelled'?'已取消':pending.has(task.id)?'待核对结果':blocked?'等待条件':'待完成');
   return `<article class="task-row event-task-card" id="event-task-${esc(task.id)}"><div><strong>${esc(taskHeading(task))}</strong>${newResultLabel(task,unreadTasks)}<p>${showTimeLabel?'执行时间 · ':''}${esc(summary)}</p></div><div class="event-task-meta"><span class="task-row-status">${status}</span><div class="event-task-links">${complete}<button class="task-detail-link" data-action="event-task-detail" data-task-id="${esc(task.id)}">查看详情<span class="task-detail-chevron" aria-hidden="true">›</span></button></div></div></article>`;
 }
 function newResultLabel(task,unreadTasks) {
@@ -1002,16 +1108,20 @@ async function loadMoreHistory() {
 }
 // 完成确认层：取消不发任何请求，卡片状态原样保留（服务端只认确认后发出的 task.completed）。
 // 周期任务完成的是「本次」：服务端续排并保持 open，文案必须与实际行为一致。
-function openEventTaskCompleteConfirm(taskId) {
+function openEventTaskCompleteConfirm(taskId,occurrenceId,revision) {
   if (!eventWorkspace||!taskId) return;
-  const view=eventWorkspace.view();
-  const goal=view.goals[view.activeGoalId];
-  const task=goal?.tasks.find(item=>item.id===taskId&&item.status==='open');
-  if (!task||task.trigger?.actor==='agent'||taskConditionsPending(task,goal.tasks)) return;
-  const copy=recurringPlan(task)
+  const workspace=eventWorkspace,view=workspace.view(),goal=view.goals[view.activeGoalId];
+  const task=workspace.taskById(view.activeGoalId,taskId,occurrenceId);
+  if (!goal||!task||task.status!=='open'||task.trigger?.actor==='agent'||taskConditionsPending(task,goal.tasks)) return;
+  if (occurrenceId) {
+    const o=task.occurrence;
+    if (!o||o.revision!==revision||!occurrenceActions(o,workspace.taskNow()).includes('completed')||workspace.pendingOccurrence(o)) return;
+  } else if (task.occurrence||historicalTask(task,workspace.taskNow())||workspace.pendingTaskCompletions().has(taskId)) return;
+  taskCompletionConfirmation={workspace,generation:workspace.workspaceVersion(),goalId:goal.id,taskId,occurrenceId,revision:revision??task.revision,scheduledAt:task.scheduledAt};
+  const copy=task.occurrence?.weekly||recurringPlan(task)
     ?'本次将移入已结束；下一期到准备时间后会出现在待完成。'
     :'确认后任务会移入历史任务。';
-  show(`<div class="sheet-head"><h2 id="sheet-title">确认完成</h2><button class="icon-button" data-action="close" aria-label="关闭">×</button></div><p class="sheet-copy">确认「${esc(task.content)}」已完成？${copy}</p><div class="sheet-actions"><button class="button sheet-main-button" data-action="event-task-complete-confirm" data-task-id="${esc(task.id)}">确认完成</button><button class="button secondary" data-action="event-task-complete-cancel">取消</button></div>`);
+  show(`<div class="sheet-head"><h2 id="sheet-title">确认完成</h2><button class="icon-button" data-action="close" aria-label="关闭">×</button></div><p class="sheet-copy">确认「${esc(task.occurrence?.arrangement.title??task.content)}」已完成？${copy}</p><div class="sheet-actions"><button class="button sheet-main-button" data-action="event-task-complete-confirm" data-task-id="${esc(task.id)}">确认完成</button><button class="button secondary" data-action="event-task-complete-cancel">取消</button></div>`);
 }
 function openWorkspaceReset() {
   if (!eventWorkspace||agentConnection.workspaceReset!==1||connectionBusy||resetSubmitting) return;
@@ -1060,14 +1170,28 @@ async function confirmGoalDelete({workspace,goalId,version}) {
   }
   if (eventWorkspace===workspace&&!workspace.pendingGoalDelete()) await workspace.sync({afterCurrent:true});
 }
-async function completeEventTask(taskId) {
-  if (!eventWorkspace||!taskId) return;
-  const workspace=eventWorkspace;
+async function submitOccurrence(workspace,taskId,occurrenceId,revision,choice) {
+  const eventId=await workspace.actOnOccurrence(taskId,occurrenceId,revision,choice);
+  if (workspace!==eventWorkspace) return;
+  await workspace.sync({afterCurrent:true});
+  if (workspace!==eventWorkspace) return;
+  const failure=workspace.occurrenceFailure(eventId);
+  const occurrence=workspace.taskById(workspace.view().activeGoalId,taskId,occurrenceId)?.occurrence;
+  if (failure) notice(failure);
+  else if (choice==='completed'&&occurrence?.reminderRepeat&&occurrence.result==='completed') notice('本次已完成');
+  if (!occurrence&&screen==='task'&&selectedOccurrenceId===occurrenceId) returnToTaskList();
+}
+async function completeEventTask({workspace,generation,goalId,taskId,occurrenceId,revision,scheduledAt}) {
+  if (eventWorkspace!==workspace||generation!==workspace.workspaceVersion()||workspace.view().activeGoalId!==goalId) return;
   try {
-    await workspace.completeTask(taskId);
+    if (occurrenceId) return await submitOccurrence(workspace,taskId,occurrenceId,revision,'completed');
+    const task=workspace.taskById(goalId,taskId);
+    if (!task||task.revision!==revision||task.scheduledAt!==scheduledAt) throw Error('本次安排已更新，请重新选择');
+    const eventId=await workspace.completeTask(taskId);
     if (eventWorkspace!==workspace) return;
-    // 与既有发送路径同型：先投递队列，再拉一次同步，状态以服务端快照为准。
-    await workspace.sync();
+    await workspace.sync({afterCurrent:true});
+    const failure=workspace.occurrenceFailure(eventId);
+    if (failure&&workspace===eventWorkspace) notice(failure);
   } catch(error) {
     if (eventWorkspace===workspace) notice(error?.message||'完成反馈未提交，请稍后重试');
   }
@@ -1121,8 +1245,10 @@ function eventTaskDetail(goal,messages,continuityResults) {
 function recommendationValidity(view) {
   const now=eventWorkspace.taskNow();
   const goal=view.goals[view.activeGoalId];
-  const clocks=scheduledTasks(goal?.tasks??[]).filter(t=>t.occurrence?.result==='pending'||t.occurrence?.steps||t.occurrence?.sleep||t.occurrence?.health).map(t=>{
+  const clocks=scheduledTasks(goal?.tasks??[]).filter(t=>t.occurrence?.result==='pending'||t.occurrence?.steps||t.occurrence?.sleep||t.occurrence?.health||
+    !t.occurrence&&t.status==='open'&&t.trigger?.kind==='time'&&t.reminderPlan?.repeat==='once').map(t=>{
     const o=t.occurrence;
+    if (!o) return [t.id,historicalTask(t,now)].join(',');
     return [o.id,historicalTask(t,now),Date.parse(o.arrangement.action_until)<=now,Date.parse(o.arrangement.prepare_at)<=now,...occurrenceActions(o,now)].join(',');
   }).join('|');
   return `${visibleGoalProgress(goal,now)}|`+clocks+(goal?.suggestions??[]).map(s=>Date.parse(s.expiresAt)<=now).join(',')+view.messages.filter(m=>m.goalId===view.activeGoalId&&m.recommendation).map(m=>
@@ -1136,11 +1262,35 @@ function visibleGoalProgress(goal,now) {
   if (progress?.validUntil&&window.AlongHealthBridge?.refresh&&nativeHealthStatus==='unlinked') return '';
   return progress&&(!progress.validUntil||Date.parse(progress.validUntil)>now)?progress.text:'';
 }
-function agentMessageBody({role,text}) {
-  return role==='assistant'?`<div class="task-result-prose">${readableResultText(text)}</div>`:`<p>${esc(text)}</p>`;
+function agentMessageBody({role,text,hasImage}) {
+  const marker=hasImage?'<p class="agent-image-tag">已发送一张图片</p>':'';
+  return role==='assistant'?`<div class="task-result-prose">${readableResultText(text)}</div>`:`${marker}<p>${esc(text)}</p>`;
+}
+// 麦克风只在原生桥存在时出现：网页演示页没有语音输入。
+const VOICE_STATE_TEXT={requesting:'正在等待麦克风与语音识别权限…',listening:'正在录音，说完点停止',transcribing:'正在转写…'};
+const VOICE_MIC_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
+const VOICE_STOP_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
+function voiceComposerParts() {
+  if (!voiceAvailable()) return {button:'',bar:''};
+  const session=voiceSession;
+  const listening=session?.state==='listening';
+  const button=!session
+    ? `<button type="button" class="agent-mic" data-action="voice-start" aria-label="语音输入">${VOICE_MIC_ICON}</button>`
+    : listening
+      ? `<button type="button" class="agent-mic recording" data-action="voice-stop" aria-label="停止录音">${VOICE_STOP_ICON}</button>`
+      : `<button type="button" class="agent-mic recording" disabled aria-label="${esc(VOICE_STATE_TEXT[session.state]??'正在处理语音')}">${VOICE_STOP_ICON}</button>`;
+  const bar=session
+    ? `<div class="voice-bar"><p class="voice-status" role="status">${esc(VOICE_STATE_TEXT[session.state]??'')}</p><button type="button" class="voice-cancel" data-action="voice-cancel">取消</button></div>`
+    : voiceDenied
+      ? `<div class="voice-bar"><p class="voice-status" role="status">语音权限未开启，可以继续打字</p><button type="button" class="voice-cancel" data-action="voice-open-settings">打开设置</button></div>`
+      : '';
+  return {button,bar};
 }
 function eventWorkspacePage() {
   const view=eventWorkspace.view();
+  // 选中的图片只属于它被选中时的那个会话：换目标、换会话后旧图必须作废并释放，
+  // 否则它会跟着输入区飘到另一段对话（换绑时甚至飘到另一个账号）里被发出去。
+  if (chatImage&&chatImage.scope!==view.draftScope) discardChatImage();
   renderedRecommendationValidity=recommendationValidity(view);
   const goals=Object.values(view.goals).filter(goal=>goal.status==='active');
   const goal=view.goals[view.activeGoalId];
@@ -1149,15 +1299,13 @@ function eventWorkspacePage() {
   const scopedMessages=view.scopedMessages;
   const messages=view.visibleMessages;
   const pendingCompletions=eventWorkspace.pendingTaskCompletions();
-  // 服务端已受理的完成事实：这一项已经不是「待完成」，不再留在当前列表里
-  // （服务端补发快照后它在快照里就是 done，两处口径一致）。
-  const acceptedCompletions=eventWorkspace.acceptedTaskCompletions();
   const goalTasks=goal?.tasks??[];
   const now=eventWorkspace.taskNow();
   const openTasks=scheduledTasks(goalTasks).filter(task=>{
     if (task.status!=='open'||task.trigger?.actor==='agent'||historicalTask(task,now)) return false;
     const o=task.occurrence;
-    if (!o) return !acceptedCompletions.has(task.id);
+    if (eventWorkspace.feedbackHistory(task)) return false;
+    if (!o) return true;
     // 一次性人工待办同步到客户端就出现在「待完成」，准备时间只约束操作窗口（ATS-156）。
     if (immediateTodoVisible(task)) return true;
     return Date.parse(o.arrangement.prepare_at)<=now;
@@ -1189,9 +1337,17 @@ function eventWorkspacePage() {
   const content=chat?`${backButton('agent-back','返回目标')}${emptyNewGoal?'<div class="new-goal-empty"><h1>说说你想做什么</h1><p>说说你的想法，Along 会和你一起理清下一步。</p></div>':conversation}`
     :goal&&screen==='task'?eventTaskDetail(goal,scopedMessages,goalResults)
     :goal?`${goalCard}${taskTabs(screen,unreadResults.length)}${taskPanel}${screen==='home'?eventDataSources(goal):''}`:'';
-  return `<div class="app-shell ${chat?'agent-shell':''}${newGoal?' new-goal-shell':''}${newGoal&&view.awaiting?' is-awaiting':''}">${topbar()}<main class="content ${chat?'agent-page':goal&&screen==='task'?'event-task-detail':''}"><div class="${chat?'agent-scroll':''}">${newGoal?'':goalPicker}${content}</div>${chat?`<div class="agent-composer-dock"><form id="agent-form" class="agent-composer"><textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" data-draft-scope="${esc(view.draftScope)}" required>${esc(eventWorkspace.draft())}</textarea><button class="agent-send" aria-label="发送" ${agentBusy?'disabled':''}>↑</button></form><p class="agent-disclaimer">Along · 一起，慢慢向前</p></div>`:''}</main></div>`;}
+  // 语音输入与选图共用同一个输入区：左侧选图、右侧发送与麦克风，语音只追加文字草稿，
+  // 不碰图片的预览与移除状态。
+  const voice=voiceComposerParts();
+  // 选图入口与输入框同属一个输入区：预览、移除、换图都在这里完成，历史气泡只显示「已发送一张图片」。
+  const imagePreview=chatImage?`<div class="agent-image-preview"><img src="${esc(chatImage.previewUrl)}" alt="已选择的图片"><button type="button" class="agent-image-remove" data-action="agent-image-remove" aria-label="移除图片">×</button></div>`:'';
+  // 选图入口只在服务明确声明支持后出现：能力撤掉时旧版本 App 自动回到纯文本，图片不会被静默丢弃。
+  const imagePicker=agentConnection.chatImages===1?`<label class="agent-image-pick" aria-label="添加图片"><input type="file" id="agent-image-input" accept="image/png,image/jpeg,image/webp,image/gif,image/*" ${agentBusy?'disabled':''}>＋</label>`:'';
+  return `<div class="app-shell ${chat?'agent-shell':''}${newGoal?' new-goal-shell':''}${newGoal&&view.awaiting?' is-awaiting':''}">${topbar()}<main class="content ${chat?'agent-page':goal&&screen==='task'?'event-task-detail':''}"><div class="${chat?'agent-scroll':''}">${newGoal?'':goalPicker}${content}</div>${chat?`<div class="agent-composer-dock">${imagePreview}<form id="agent-form" class="agent-composer${imagePicker?' has-image-pick':''}${voice.button?' has-voice':''}">${imagePicker}<textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" data-draft-scope="${esc(view.draftScope)}" required>${esc(eventWorkspace.draft())}</textarea>${voice.button}<button class="agent-send" aria-label="发送" ${agentBusy?'disabled':''}>↑</button></form>${voice.bar}<p class="agent-disclaimer">Along · 一起，慢慢向前</p></div>`:''}</main></div>`;}
 function renderEventUpdate() {
   if (!eventWorkspace||screen==='memory') return;
+  syncVoiceSession();
   if (waitingForSavedGoal&&eventWorkspace.view().activeGoalId) {
     if (screen!=='settings') screen='home';
     waitingForSavedGoal=false;
@@ -1261,6 +1417,7 @@ function observeDisplayedResult() {
 }
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')observeDisplayedResult();});
 function render() {
+  syncVoiceSession();
   chatComposition=null;
   if (screen!=='memory') clearMemoryDocument();
   // Event sync redraws the workspace. Keep unsent connection fields only in the
@@ -1399,6 +1556,11 @@ app.addEventListener('compositionend',event=>{
   if (chatComposition?.input!==event.target) return;
   const {input,needsRender}=chatComposition;
   chatComposition=null;
+  // 选词期间到达的转写等候选提交后再追加：有些键盘在 compositionend 之后才送来最终
+  // input 事件，立刻写会把候选词挤掉，所以跟重画一样推到下一个任务。
+  const pending=pendingVoiceText;
+  pendingVoiceText=null;
+  if (pending) setTimeout(()=>applyVoiceText(pending,pending.text),0);
   // Some keyboards deliver the final input event after compositionend.
   if (needsRender) setTimeout(()=>{
     if (input===app.querySelector('#agent-form textarea')) renderEventUpdate();
@@ -1418,10 +1580,38 @@ app.addEventListener('input', event => {
   event.target.style.height='auto';
   event.target.style.height=`${Math.min(event.target.scrollHeight,120)}px`;
 });
+// 选图只在本地处理（ATS-216）：转码、去元数据、缩放与预览都在这里完成，点发送才上传。
+// 取消选择（没有文件）什么都不改；失败时保留当前输入区的文字与已有预览，只提示原因。
+app.addEventListener('change', async event => {
+  if (!event.target.matches?.('#agent-image-input')) return;
+  const file=event.target.files?.[0];
+  if (!file) return;
+  const token=++chatImageToken;
+  const workspace=eventWorkspace;
+  const scope=workspace?.view().draftScope;
+  try {
+    const prepared=await prepareChatImage(file);
+    // 转码期间这张图已被移除、被另一张取代，或输入区已换了会话/绑定：直接丢弃，不写进任何输入区。
+    if (!workspace||token!==chatImageToken||workspace!==eventWorkspace||scope!==eventWorkspace.view().draftScope) return;
+    discardChatImage();
+    chatImage={...prepared,previewUrl:URL.createObjectURL(file),scope};
+    // 仅发图片时用发送前可见的默认文字，沿用原来的「非空文本」约定。
+    const input=app.querySelector('#agent-form textarea');
+    if (input&&!input.value.trim()) {input.value=DEFAULT_IMAGE_TEXT;eventWorkspace?.setDraft(DEFAULT_IMAGE_TEXT);}
+    renderEventUpdate();
+  } catch(error) { notice(error?.message||'这张图片无法使用，请换一张'); }
+  finally { event.target.value=''; }
+});
 app.addEventListener('click', async event => {
   const actionTarget=event.target.closest('[data-action]');
   const action = actionTarget?.dataset.action;
   if (!action) return;
+  if (action==='agent-image-remove') {
+    // 移除只清掉本地预览与已转码数据，文字留在输入区，用户可以直接改发纯文本。
+    discardChatImage();
+    renderEventUpdate();
+    return;
+  }
   if (pendingNotificationOpen&&['goal-option','memory-open','memory-back','open-settings','settings-back','new-goal','event-task-detail',
     'event-automatic-tasks','event-task-history','event-task-pending','event-task-back','event-chat','agent-back'].includes(action)) {
     const {route}=pendingNotificationOpen;
@@ -1437,6 +1627,7 @@ app.addEventListener('click', async event => {
     return;
   }
   if (action==='goal-option') {
+    discardVoice();
     selectGoal(actionTarget.dataset.goalPicker,actionTarget.dataset.goalId??'');
     return;
   }
@@ -1463,7 +1654,12 @@ app.addEventListener('click', async event => {
   if (action==='settings-retry-connection') {void refreshAgentConnection().then(()=>render());return;}
   if (action==='settings-location') {void updateLocationStatus(nativeLocationStatus?.permission==='unavailable'?'status':'connect');return;}
   if (action==='settings-retry-health') {void refreshFromNative(true).then(()=>render());return;}
-  if (action==='new-goal') {beginNewGoal();return;}
+  if (action==='new-goal') {discardVoice();beginNewGoal();return;}
+  // 语音输入：只有原生桥存在时这些按钮才会渲染出来。
+  if (action==='voice-start') {startVoice();return;}
+  if (action==='voice-stop') {stopVoice();return;}
+  if (action==='voice-cancel') {discardVoice();renderEventUpdate();return;}
+  if (action==='voice-open-settings') {try {voiceBridge()?.openSettings?.();} catch { /* 设置打不开时用户仍可继续打字。 */ } return;}
   if (eventWorkspace) {
     if (action==='event-request-resume') {
       try {await eventWorkspace.resumeRequest(actionTarget.dataset.eventId);} catch {notice('暂时无法继续，请稍后重试');}
@@ -1496,25 +1692,15 @@ app.addEventListener('click', async event => {
     }
     else if (action==='event-occurrence-action') {
       const workspace=eventWorkspace,{taskId,occurrenceId,revision,choice}=actionTarget.dataset;
-      try {
-        const eventId=await workspace.actOnOccurrence(taskId,occurrenceId,Number(revision),choice);
-        if (workspace===eventWorkspace) {
-          await workspace.sync({afterCurrent:true});
-          const failure=workspace.occurrenceFailure(eventId);
-          if (workspace===eventWorkspace) {
-            const occurrence=workspace.taskById(workspace.view().activeGoalId,taskId,occurrenceId)?.occurrence;
-            if (failure) notice(failure);
-            else if (choice==='completed'&&occurrence?.reminderRepeat&&occurrence.result==='completed') notice('本次已完成');
-            if (!occurrence && screen==='task' && selectedOccurrenceId===occurrenceId) {
-              returnToTaskList();
-            }
-          }
-        }
-      } catch(error) {if (workspace===eventWorkspace) notice(error.message);}
+      if (choice==='completed') openEventTaskCompleteConfirm(taskId,occurrenceId,Number(revision));
+      else {
+        try {await submitOccurrence(workspace,taskId,occurrenceId,Number(revision),choice);}
+        catch(error) {if (workspace===eventWorkspace) notice(error.message);}
+      }
     }
     else if (action==='event-task-complete') {openEventTaskCompleteConfirm(actionTarget.dataset.taskId);}
     else if (action==='event-task-back') {returnToTaskList();}
-    else if (action==='event-chat') {selectedEventTaskId=null;focusedEventRecommendation=null;taskListEntry=null;screen='agent';render();}
+    else if (action==='event-chat') {discardVoice();selectedEventTaskId=null;focusedEventRecommendation=null;taskListEntry=null;screen='agent';render();}
     else if (action==='event-recommendation-feedback') {
       if (eventWorkspace.prepareRecommendationFeedback(actionTarget.dataset.eventId)) {focusedEventRecommendation=null;screen='agent';render();}
     }
@@ -1525,6 +1711,7 @@ app.addEventListener('click', async event => {
       void connectOkx(goalId);
     }
     else if (action==='agent-back') {
+      discardVoice();
       selectedEventTaskId=null;focusedEventRecommendation=null;taskListEntry=null;
       if (!eventWorkspace.view().activeGoalId) eventWorkspace.leaveConversation();
       screen='home';render();
@@ -1589,20 +1776,29 @@ app.addEventListener('submit', async event => {
   const message=String(form.get('message')).trim();
   if (!message) return;
   const workspace=eventWorkspace;
+  // 用户先手动发送：本次录音立刻作废，迟到的转写不能再落到这条已发送的会话上。
+  discardVoice();
+  voiceDenied=null;
   waitingForSavedGoal=false;
   void enableAgentNotifications().then(()=>{
     if (eventWorkspace===workspace) {lastNotificationProjection='';return workspace.sync();}
   });
   agentBusy=true;
   agentBusyOwner=workspace;
+  const image=chatImage;
   try {
-    await workspace.submit(message);
+    await workspace.submit(message,image);
     if (eventWorkspace!==workspace) return;
+    // 上传期间若用户又换了一张图，只释放这一张：新的那张仍留在输入区。
+    discardChatImage(image);
     formElement.reset();
     const input=app.querySelector('#agent-form textarea');
     if (input) input.value='';
     void workspace.sync();
-  } catch(error) {if (eventWorkspace===workspace) notice(error.message||'消息尚未保存，请保留原文后重试');}
+  } catch(error) {
+    // 上传或入队失败：图片与文字都留在输入区，用户可以重试或移除图片再发。
+    if (eventWorkspace===workspace) notice(error.message||'消息尚未保存，请保留原文后重试');
+  }
   finally {if (eventWorkspace===workspace&&agentBusyOwner===workspace) {agentBusy=false;agentBusyOwner=null;renderEventUpdate();}}
 });
 window.addEventListener('along-health-update',event=>{
@@ -1619,10 +1815,12 @@ window.addEventListener('along-notification-open',event=>{
   lastNotificationProjection='';
   void openEventNotification(detail).catch(()=>{});
 });
-sheet.addEventListener('cancel',()=>{goalDeleteConfirmation=null;});
+// 原生语音回调：{sessionId, state, text?, code?}。旧会话、迟到回调与重复终态都在这里被丢掉。
+window.addEventListener('along-speech',event=>{handleVoiceEvent(event?.detail);});
+sheet.addEventListener('cancel',()=>{goalDeleteConfirmation=null;taskCompletionConfirmation=null;});
 sheet.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
-  if (action === 'close') sheet.close();
+  if (action === 'close') {taskCompletionConfirmation=null;sheet.close();}
   if (action==='workspace-reset-cancel'||action==='workspace-reset-confirm') {
     const confirmation=resetConfirmation;
     resetConfirmation=null;sheet.close();
@@ -1633,11 +1831,11 @@ sheet.addEventListener('click', event => {
     goalDeleteConfirmation=null;sheet.close();
     if (action==='goal-delete-confirm'&&confirmation) void confirmGoalDelete(confirmation);
   }
-  if (action === 'event-task-complete-cancel') sheet.close();
-  if (action === 'event-task-complete-confirm') {
-    const taskId = event.target.closest('[data-action]')?.dataset.taskId;
+  if (action==='event-task-complete-cancel'||action==='event-task-complete-confirm') {
+    const confirmation=taskCompletionConfirmation;
+    taskCompletionConfirmation=null;
     sheet.close();
-    void completeEventTask(taskId);
+    if (action==='event-task-complete-confirm'&&confirmation) void completeEventTask(confirmation);
   }
   if (action === 'health-demo') {
     saveHealth(setSnapshot(state, {steps:6842, weightKg:64.2, workoutMinutes:75, workoutCount:2, sleepMinutes:437}, 'demo'));
@@ -1711,8 +1909,8 @@ function resumeNativeHealth() {
   void refreshFromNative();
 }
 window.addEventListener('pageshow',resumeNativeHealth);
-window.addEventListener('focus', () => {void refreshFromNative();refreshChangedMemory();});
-window.addEventListener('along-foreground',refreshChangedMemory);
+window.addEventListener('focus', () => {refreshRecommendationValidity();void refreshFromNative();refreshChangedMemory();});
+window.addEventListener('along-foreground',()=>{refreshRecommendationValidity();refreshChangedMemory();});
 window.addEventListener('offline',()=>{memoryOffline=true;refreshChangedMemory();});
 window.addEventListener('online',()=>{memoryOffline=false;void readMemoryDocument();});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumeNativeHealth(); });
