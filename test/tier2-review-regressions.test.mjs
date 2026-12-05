@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseDocument} from 'yaml';
-import {lockdownRows,verifyEffectiveConfig} from '../deploy/superagent-preset-lockdown.mjs';
+import {lockdownRows,presetRegistryRow,verifyEffectiveConfig} from '../deploy/superagent-preset-lockdown.mjs';
 
 // PR #43 的审查修复回归（审查项 P1-1/2/3/4、P2-5/6）。
 //
@@ -66,6 +66,30 @@ test('Tier 2 rejects incomplete scopes, unreviewed plugins and an incorrect defa
   assert.match(verify(registry,allowed,router,group(standard)).join(),/未知、无效或重复的 preset/);
   assert.match(verify(registry,worker([group(todo,{id:'unknown',name:'fixture:unknown'})]),router).join(),/不在白名单内/);
   assert.match(verify(registry,allowed,router,{id:'workflow',name:'@deepseek-ai/dsh-workflow-ptc'}).join(),/不在白名单内/);
+});
+
+test('Tier 2 把已选 preset 也按允许集合核对，并让覆盖行自己给出已选 preset',()=>{
+  const verify=(...rows)=>verifyEffectiveConfig(configParser,JSON.stringify(rows));
+  const allowed=worker([todo]);
+  const standard={...preset('standard',[todo]),disabled:true};
+  // 覆盖行同时给出 default 与 selectedDefault：两者都指向允许集合里的 Worker。
+  const row=presetRegistryRow();
+  assert.equal(row.config.default,'dsh-superagent-worker');
+  assert.equal(row.config.selectedDefault,'dsh-superagent-worker');
+  assert.deepEqual(verify(row,allowed,router,standard),[]);
+  // selectedDefault 指向被整行关掉的 preset 时必须拒绝启动：default 对、已选错，
+  // 面板仍会把会话落到一个不存在的东西上。
+  assert.match(verify({...row,config:{...row.config,selectedDefault:'cordis'}},allowed,router,standard).join(),/已选 preset/);
+  assert.match(verify({...row,config:{...row.config,selectedDefault:'standard'}},allowed,router,standard).join(),/已选 preset/);
+  // 没有 selectedDefault 的旧行仍然通过：这一项只在出现时核对。
+  assert.deepEqual(verify(registry,allowed,router,standard),[]);
+});
+
+test('规范 profile patch 不再声明指向已关掉 preset 的注册表默认值',()=>{
+  const entries=parseDocument(readFileSync(join(DEPLOY_DIR,'superagent-profile.patch.yml'),'utf8')).toJS();
+  const declared=entries.find(entry=>entry.id==='agent-preset-registry');
+  assert.equal(declared,undefined,
+    '规范 patch 不得再声明 agent-preset-registry：它的 default/selectedDefault 只能由启动脚本追加的覆盖行给出');
 });
 
 // ---- P1-2：固定上游构建版本 ---------------------------------------------------

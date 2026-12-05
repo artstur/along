@@ -17,6 +17,15 @@
 # - llm-pi-ai：MiniMax 的 OpenAI 兼容路由。密钥名 MINIMAX_API_KEY 由 DSH 凭证存储
 #   提供（/var/lib/dsh/.credentials.yaml 的 refs 段），密钥值不进本文件。
 # - agent-default-model：新会话的默认模型（worker 见 settings.executor.model）。
+#
+# **刻意不写 `agent-preset-registry`**：这份文件原先声明 `default: standard`、
+# `selectedDefault: cordis`，而 standard 与 cordis 在本部署形态下都被
+# deploy/superagent-preset-lockdown.mjs 整行关掉（ALLOWED_PRESETS 只有
+# dsh-superagent-worker / dsh-superagent-router）。启动脚本
+# （deploy/superagent-start.sh §3b）在复制完本文件之后追加同一 id 的覆盖行，
+# 靠「同 id 覆盖」才把 default 纠正过来——一份自称「唯一真相」的文件要靠后面
+# 追加的补丁才自洽，换个读取顺序或换个 patch 算法就会让启动脚本的最终生效配置
+# 校验（§3c）直接拒绝启动。默认与已选 preset 统一由那份追加行给出。
 - id: webserver
   config:
     host: 127.0.0.1
@@ -53,11 +62,6 @@
   name: "@deepseek-ai/dsh-client-ui-settings-general"
   config:
     welcomeNoticeVersion: 2026-09-28.1
-- id: agent-preset-registry
-  name: "@deepseek-ai/dsh-agent-preset-registry"
-  config:
-    default: standard
-    selectedDefault: cordis
 - insert:
     - id: llm-pi-ai
       name: '@deepseek-ai/dsh-llm-pi-ai'
