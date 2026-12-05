@@ -1,11 +1,11 @@
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=159';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=159';
-import {validateGoalReply} from './goal-agent-core.mjs?v=159';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=159';
-import {safeRecommendation} from './recommendations.mjs?v=159';
-import {safeDataSources} from './data-sources.mjs?v=159';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=159';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=159';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=161';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=161';
+import {validateGoalReply} from './goal-agent-core.mjs?v=161';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=161';
+import {safeRecommendation} from './recommendations.mjs?v=161';
+import {safeDataSources} from './data-sources.mjs?v=161';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=161';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=161';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -526,6 +526,8 @@ function safeMessage(message,item,previous) {
       ?item.payload.notification.event_id:undefined,
     ...(version(item.payload.notification?.revision)?{notificationRevision:item.payload.notification.revision}:{}),
     ...(version(item.payload.task_execution_revision)&&item.payload.task_execution_revision>0?{taskExecutionRevision:item.payload.task_execution_revision}:{}),
+    // ATS-216：服务端同步只带图片标记，不带引用与字节；历史气泡据此显示「有图」。
+    ...(item.payload.has_image===true?{hasImage:true}:{}),
     ...(resultEvidence(item.payload)?{resultEvidence:resultEvidence(item.payload)}:{}),status:'received'};
   // 发送时间只是显示用的可选字段：用户消息用入队信封的 occurred_at，Agent 回复用落库时间。
   // 缺失或非法就当这条没有时间，不影响气泡本身。
@@ -968,7 +970,9 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       const sentAt=absoluteTime(envelope.occurred_at)?envelope.occurred_at:undefined;
       const cached=next.messages[envelope.event_id];
       if (!cached) next.messages[envelope.event_id]={eventId:envelope.event_id,role:'user',text:envelope.payload.text,
-        goalId:envelope.goal_id,conversationId:envelope.causation_id??envelope.event_id,status:'pending',...(sentAt?{sentAt}:{})};
+        goalId:envelope.goal_id,conversationId:envelope.causation_id??envelope.event_id,status:'pending',
+        // 待发恢复沿用入队信封里的引用标记：重启后气泡仍显示这条带图。
+        ...(envelope.payload.attachment_id?{hasImage:true}:{}),...(sentAt?{sentAt}:{})};
       else if (sentAt&&!cached.sentAt) next.messages[envelope.event_id]={...cached,sentAt};
     }
     return next;
@@ -1397,17 +1401,39 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     save({...state,drafts:{...state.drafts,[scope]:draft},feedbackContext:{goalId:state.activeGoalId,...(taskId?{taskId}:{})}});
     onChange();return true;
   }
-  async function submit(message) {
+  /**
+   * 入队一条用户原话（ATS-216：可带一张图片）。
+   *
+   * 有图时先按候选 event_id 上传图片，拿到服务端引用后再组装信封入队；上传失败就直接抛错，
+   * 消息不入队、输入区内容与预览都保留，用户可以重试或移除图片。上传回执只确认图片暂存，
+   * 消息是否被受理仍由事件回执决定，所以重发语义与纯文本完全一致。
+   */
+  async function submit(message, image) {
     if (!text(message,800)) throw Error('请输入 800 字以内的消息');
     const next=recoverPending();
     const generation=workspaceVersion();
     const composingScope=draftScope(next);
     if (!next.activeGoalId) next.composing=true;
-    const assembled=assembleEnvelope({event_type:'along.user_message',occurred_at:new Date().toISOString(),
+    const hasImage=Boolean(image);
+    const eventId=hasImage?newEventId():undefined;
+    if (hasImage) {
+      let staged;
+      try {
+        staged=await stageChatImage(config,{event_id:eventId,workspace_version:generation||0,
+          media_type:image.mediaType,data_base64:image.dataBase64});
+      } catch(error) {
+        // 配对、工作区或草稿在上传期间变了：这次上传的结果不再属于当前会话，直接丢弃。
+        if (disposed||generation!==workspaceVersion()) return eventId;
+        throw Error(error?.message||'图片上传失败，请重试或移除图片');
+      }
+      if (disposed||generation!==workspaceVersion()||!id(staged?.attachment_id)) return eventId;
+      image={...image,attachmentId:staged.attachment_id};
+    }
+    const assembled=assembleEnvelope({...(eventId?{event_id:eventId}:{}),event_type:'along.user_message',occurred_at:new Date().toISOString(),
       timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Shanghai',goal_id:next.activeGoalId??undefined,
       causation_id:next.activeGoalId===null?next.conversationId??undefined:undefined,workspace_version:generation||undefined,
       task_id:next.feedbackContext?.goalId===next.activeGoalId&&next.goals[next.activeGoalId]?.tasks.some(t=>t.id===next.feedbackContext.taskId&&t.status!=='cancelled')?next.feedbackContext.taskId:undefined,
-      payload:{event_type:'along.user_message',text:message}});
+      payload:{event_type:'along.user_message',text:message,...(hasImage?{attachment_id:image.attachmentId}:{})}});
     if (!assembled.ok) throw Error(assembled.reason);
     const receipt=await queueEvent(config,assembled.envelope,{send:false});
     if (!receipt.ok) throw Error(receipt.reason);
@@ -1421,6 +1447,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     next.conversationId=root;
     next.drafts={...next.drafts};delete next.drafts[composingScope];delete next.feedbackContext;
     next.messages[receipt.event_id]={eventId:receipt.event_id,role:'user',text:message,goalId:next.activeGoalId??undefined,conversationId:root,status:'pending',
+      ...(hasImage?{hasImage:true}:{}),
       ...(absoluteTime(assembled.envelope.occurred_at)?{sentAt:assembled.envelope.occurred_at}:{})};
     // The queue is already durable even if this display cache cannot be written.
     try { save(next); } catch { state=next; }

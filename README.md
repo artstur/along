@@ -116,17 +116,30 @@ npm run activate
 ```text
 .
 ├── web/                                   # 前端唯一源码（保持平铺）
-│   ├── index.html  app.mjs  style.css     # 页面与交互
-│   ├── sw.js  manifest.webmanifest        # 离线缓存与 PWA
-│   ├── health.mjs                        # 目标进度与健康摘要
-│   ├── workspace.mjs  adaptive-ui.mjs     # 目标空间与自适应布局校验
-│   ├── goal-agent-core.mjs                # Agent 回复解析、路由与校验
-│   └── event-workspace.mjs  agent-client.mjs  # 事件工作区与前端 Agent 客户端
+│   ├── index.html  style.css  app.mjs     # 页面、样式与交互
+│   ├── sw.js  manifest.webmanifest  app-icon.png  # 离线缓存与 PWA
+│   ├── health.mjs  contextual-planning.mjs  # 健康摘要与健康上下文清洗
+│   ├── workspace.mjs  adaptive-ui.mjs     # 演示目标空间与自适应布局校验
+│   ├── goal-agent-core.mjs                # Agent 回复解析与目标提案校验
+│   ├── event-envelope.mjs  agent-client.mjs  # 事件信封与前端 Agent 客户端
+│   ├── event-workspace.mjs                # 事件工作区：同步、任务与完成事实台账
+│   ├── task-results.mjs  task-result-view.mjs  # 结果相关性判定与结果正文渲染
+│   ├── recommendations.mjs  data-sources.mjs  # 联网推荐卡片与数据源目录
+│   ├── chat-image.mjs                     # 聊天图片的本地转码（上传前）
+│   ├── voice-input.mjs                     # 语音输入的会话、草稿拼接与提示规则
+│   └── user-profile.mjs                   # 昵称按「已核验 Host + UID」隔离
 ├── host/                                  # Mac 和云端共用的服务源码
-│   ├── agent-host.mjs                     # HTTPS Agent Host
-│   └── server.mjs                         # npm run dev 本地服务
+│   ├── agent-host.mjs                     # HTTPS Agent Host（配对、同步、通知与来源桥）
+│   ├── server.mjs                         # npm run dev 本地服务
+│   ├── pairing.mjs  pair-code.mjs         # 绑定表、按来源失败窗口与发码 CLI
+│   ├── task-notifications.mjs  apns.mjs   # 任务通知登记、排程回执与 APNs 投递
+│   ├── source-event-bridge.mjs  device-source-gateway.mjs  # 来源事件日志与设备采集缓存
+│   ├── device-source-routes.mjs  source-access.mjs  # 设备来源路由与 OKX 归属守卫
+│   ├── okx-history.mjs                    # OKX 明细契约与确定性复盘报告
+│   ├── along-bridge.mjs  tls-material.mjs  ca-profile.mjs  # 回环桥接、云端证书与根描述文件
+│   └── host-error.mjs  request-body.mjs   # 上游故障口径与请求体读取
 ├── test/                                  # *.test.mjs，npm run check 自动运行
-├── tools/                                 # build.mjs 构建脚本
+├── tools/                                 # build.mjs、bump-shell-version.mjs、activate.mjs、install-ios.sh
 ├── ios/                                   # iPhone App（HealthKit + WKWebView）
 └── deploy/                                # 云端部署入口
 ```
