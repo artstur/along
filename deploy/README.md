@@ -101,6 +101,8 @@ Along 服务端的运行时区统一为 `Asia/Shanghai`（UTC+8）。宿主机�
 
 Tier 2 只启用 Along Worker 和 Router。启动脚本生成 preset 覆盖并校验最终 DSH 配置，失败即退出。应用继续按用户与任务约束 Along 业务工具。
 
+preset 注册表的**默认**与**已选**两项都必须在允许集合里：`default` 与 `selectedDefault` 都会决定会话落在哪套 preset 上，指向被整行关掉的 standard / ptc / minimal / cordis 就是收紧的一个漏口。`superagent-preset-lockdown.mjs` 的覆盖行同时给出这两项，校验也按同一口径核对（`selectedDefault` 只在出现时核对）。`superagent-profile.patch.yml` 因此**不声明** `agent-preset-registry`——它原先写的 `default: standard` / `selectedDefault: cordis` 要靠启动脚本后面追加的同 id 覆盖行才被纠正，一份自称唯一真相的文件不该依赖这个顺序。
+
 ### 命名空间锚点
 
 Tier 2 叠加文件里的 `netns` 服务只持有一个网络命名空间，`host` 与 `superagent` 都加入它

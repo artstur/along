@@ -401,13 +401,17 @@ export function lockdownRows(deps,cliDir,bundleDir) {
  * preset 注册表的默认 preset：web 模板默认是 standard（不允许存在的那套）。
  * 指到允许集合里，否则「新建会话没指定 preset」会落在一个被关掉的 preset 上。
  *
+ * selectedDefault 一并指到允许集合里：web 模板把它设成 cordis，而 cordis 在本部署
+ * 形态下整行被关掉。留着它就是让面板的「已选 preset」指向一个不存在的东西——
+ * verify 之前只查 default，selectedDefault 可以带着一个已关掉的 preset 通过校验。
+ *
  * 这行是**常量**而不是推导结果，所以它不参与「推导结果是否为空」的判据
  * （否则推导结果永远非空，判据失效）。
  * @returns the preset registry override row.
  */
 export function presetRegistryRow() {
   return {id:'agent-preset-registry',name:'@deepseek-ai/dsh-agent-preset-registry',
-    config:{default:DEFAULT_PRESET}};
+    config:{default:DEFAULT_PRESET,selectedDefault:DEFAULT_PRESET}};
 }
 
 /**
@@ -517,6 +521,12 @@ export function verifyEffectiveConfig(deps,text) {
       if (name==='@deepseek-ai/dsh-agent-preset-registry') {
         registries+=1;
         if (row.config?.default!==DEFAULT_PRESET) problems.push('默认 preset 必须是 Along Worker');
+        // selectedDefault 与 default 一样会决定会话落在哪套 preset 上：指向被关掉的
+        // standard / ptc / minimal / cordis 就是收紧的一个漏口，必须和 default 同口径核对。
+        const selected=row.config?.selectedDefault;
+        if (selected!==undefined&&!ALLOWED_PRESETS.has(selected)) {
+          problems.push(`已选 preset 不能是被关掉的 ${selected}`);
+        }
       }
       if (name==='@deepseek-ai/dsh-agent-preset') {
         const config=row.config;
