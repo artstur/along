@@ -126,6 +126,7 @@ npm run activate
 │   ├── task-results.mjs  task-result-view.mjs  # 结果相关性判定与结果正文渲染
 │   ├── recommendations.mjs  data-sources.mjs  # 联网推荐卡片与数据源目录
 │   ├── chat-image.mjs                     # 聊天图片的本地转码（上传前）
+│   ├── voice-input.mjs                     # 语音输入的会话、草稿拼接与提示规则
 │   └── user-profile.mjs                   # 昵称按「已核验 Host + UID」隔离
 ├── host/                                  # Mac 和云端共用的服务源码
 │   ├── agent-host.mjs                     # HTTPS Agent Host（配对、同步、通知与来源桥）

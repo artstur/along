@@ -21,7 +21,11 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
-	<string>127</string>
+	<string>128</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Along 在你点麦克风时录音，把你的话转成文字填进聊天输入框；音频只在本机处理，不会上传。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Along 用系统语音识别把你的话转成文字，填进聊天输入框后再由你确认发送。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Along 在打开 App 时读取当前位置，提供与你所在位置相关的数据。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

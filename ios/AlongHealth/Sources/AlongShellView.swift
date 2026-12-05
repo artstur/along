@@ -448,7 +448,7 @@ enum AlongConnectionStore {
 
 struct AlongWebView: UIViewRepresentable {
     @ObservedObject var bridge: AlongBridgeModel
-    private let site = URL(string: "along://app/index.html?build=160")!
+    private let site = URL(string: "along://app/index.html?build=161")!
 
     func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
 
@@ -461,7 +461,9 @@ struct AlongWebView: UIViewRepresentable {
         controller.add(context.coordinator, name: "alongHealthRefresh")
         controller.add(context.coordinator, name: "alongHealthClear")
         controller.add(context.coordinator, name: "alongAgent")
+        controller.add(context.coordinator, name: "alongSpeech")
         controller.addUserScript(WKUserScript(source: Self.bridgeScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.addUserScript(WKUserScript(source: Self.speechBridgeScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = controller
         configuration.setURLSchemeHandler(BundledWebSchemeHandler(), forURLScheme: "along")
@@ -561,6 +563,24 @@ struct AlongWebView: UIViewRepresentable {
     })();
     """
 
+    /// 语音输入桥：只在 App 内置页面（along://app 主框架）注入，网页演示页没有麦克风。
+    /// 每次录音只有一个终态；只有成功终态带文字。原生回调统一走 window.__alongSpeechEvent。
+    static let speechBridgeScript = """
+    (() => {
+      if (location.protocol !== 'along:' || location.host !== 'app') return;
+      const post = payload => window.webkit?.messageHandlers?.alongSpeech?.postMessage(payload);
+      window.__alongSpeechEvent = payload => {
+        window.dispatchEvent(new CustomEvent('along-speech', {detail: payload}));
+      };
+      window.AlongSpeechBridge = {
+        start: sessionId => post({action: 'start', sessionId}),
+        stop: sessionId => post({action: 'stop', sessionId}),
+        cancel: sessionId => post({action: 'cancel', sessionId}),
+        openSettings: () => post({action: 'openSettings'})
+      };
+    })();
+    """
+
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
         let bridge: AlongBridgeModel
         private weak var webView: WKWebView?
@@ -586,6 +606,18 @@ struct AlongWebView: UIViewRepresentable {
                 edgeBackGesture = gesture
             }
             suppressKeyboardAssistant()
+            // 语音结果只回到当前这个 WebView；换页面或进程退出时由导航回调作废当前录音。
+            Task { @MainActor in
+                VoiceInputController.shared.emit = { [weak webView] sessionId, state, text, code in
+                    guard let webView else { return }
+                    var payload: [String: Any] = ["sessionId": sessionId, "state": state]
+                    if let text { payload["text"] = text }
+                    if let code { payload["code"] = code }
+                    guard let data = try? JSONSerialization.data(withJSONObject: payload),
+                          let json = String(data: data, encoding: .utf8) else { return }
+                    webView.evaluateJavaScript("window.__alongSpeechEvent?.(\(json))")
+                }
+            }
         }
 
         @objc private func handleEdgeBack(_ gesture: UIScreenEdgePanGestureRecognizer) {
@@ -609,6 +641,32 @@ struct AlongWebView: UIViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             let origin = message.frameInfo.securityOrigin
+            if message.name == "alongSpeech" {
+                // 语音桥只认内置页面主框架发来的动作，且必须是当前这个 WebView。
+                guard origin.protocol == "along", origin.host == "app", message.frameInfo.isMainFrame,
+                      let body = message.body as? [String: Any], let action = body["action"] as? String,
+                      let webView = message.webView, webView === self.webView else { return }
+                let sessionId = Self.voiceSessionId(body)
+                Task { @MainActor in
+                    switch action {
+                    case "start":
+                        guard let sessionId else { return }
+                        VoiceInputController.shared.start(sessionId: sessionId)
+                    case "stop":
+                        guard let sessionId else { return }
+                        VoiceInputController.shared.stop(sessionId: sessionId)
+                    case "cancel":
+                        guard let sessionId else { return }
+                        VoiceInputController.shared.cancel(sessionId: sessionId)
+                    case "openSettings":
+                        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                        UIApplication.shared.open(url)
+                    default:
+                        return
+                    }
+                }
+                return
+            }
             let trustedOrigin = (origin.protocol == "along" && origin.host == "app") ||
                                 (origin.protocol == "https" && origin.host == "artstur.github.io")
             guard ["alongHealth", "alongHealthRefresh", "alongHealthClear", "alongAgent"].contains(message.name), message.frameInfo.isMainFrame,
@@ -730,6 +788,13 @@ struct AlongWebView: UIViewRepresentable {
                 return AlongConnectionStore.load() ?? [:]
             default: throw AgentBridgeError.invalidConfiguration
             }
+        }
+
+        /// 录音会话 ID 只用来把一次录音和它的结果对上，形状收紧到不会带出别的内容。
+        static func voiceSessionId(_ input: [String: Any]) -> String? {
+            guard let sessionId = input["sessionId"] as? String, !sessionId.isEmpty, sessionId.count <= 64,
+                  sessionId.range(of: #"^[A-Za-z0-9_-]{1,64}$"#, options: .regularExpression) != nil else { return nil }
+            return sessionId
         }
 
         static func notificationOperation(_ input: [String: Any]) async throws -> [String: Any] {
@@ -873,6 +938,8 @@ struct AlongWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             webReady = false
             recovery.loadStarted(navigation)
+            // 页面要走了：当前录音立即作废，不能让迟到的结果落到新页面上。
+            Task { @MainActor in VoiceInputController.shared.cancelActive(code: "navigated") }
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
@@ -926,6 +993,7 @@ struct AlongWebView: UIViewRepresentable {
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             print("Along web content process terminated")
+            Task { @MainActor in VoiceInputController.shared.cancelActive(code: "process_terminated") }
             recoverWebPage(webView)
         }
 

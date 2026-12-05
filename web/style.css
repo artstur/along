@@ -290,6 +290,16 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .agent-send { position: absolute; right: 7px; bottom: 6px; display: grid; width: 36px; height: 36px; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #202020; color: #fff; }
 .agent-send svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .agent-send:disabled { background: #d7d7d5; cursor: default; }
+.agent-composer.has-voice textarea { padding-right: 90px; }
+.agent-mic { position: absolute; right: 47px; bottom: 6px; display: grid; width: 36px; height: 36px; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #efefee; color: #202020; }
+.agent-mic svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.agent-mic.recording { background: #202020; color: #fff; }
+.agent-mic.recording svg { fill: currentColor; stroke: none; }
+.agent-mic:disabled { background: #d7d7d5; color: #fff; cursor: default; }
+/* 录音状态与取消/打开设置：状态文字留给读屏播报，按钮独立可点。 */
+.voice-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 8px 0; }
+.voice-status { margin: 0; color: #555; font-size: var(--text-caption); }
+.voice-cancel { flex: none; padding: 5px 12px; border: 1px solid #d8d8d7; border-radius: 14px; background: #fff; color: #222; font: inherit; font-size: var(--text-caption); }
 /* 选图入口与发送键同属输入区：左侧选图，右侧发送，中间是同一个输入框。 */
 .agent-image-pick { position: absolute; left: 7px; bottom: 6px; display: grid; width: 36px; height: 36px; place-items: center; border-radius: 50%; color: #555; font-size: 20px; line-height: 1; cursor: pointer; }
 .agent-image-pick:hover { background: #efefee; }

@@ -20,6 +20,7 @@
 		DE66DFD80001000000000001 /* TaskNotificationSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE66DFD80001000000000002 /* TaskNotificationSupport.swift */; };
 		E55CBCA90001000000000001 /* EventTaskNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = E55CBCA90001000000000002 /* EventTaskNotifications.swift */; };
 		0C8C00000001000000000001 /* OkxConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C8C00000001000000000002 /* OkxConnection.swift */; };
+		0C8C00000002000000000001 /* VoiceInputController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C8C00000002000000000002 /* VoiceInputController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -33,6 +34,7 @@
 		DE66DFD80001000000000002 /* TaskNotificationSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskNotificationSupport.swift; sourceTree = "<group>"; };
 		E55CBCA90001000000000002 /* EventTaskNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventTaskNotifications.swift; sourceTree = "<group>"; };
 		0C8C00000001000000000002 /* OkxConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OkxConnection.swift; sourceTree = "<group>"; };
+		0C8C00000002000000000002 /* VoiceInputController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceInputController.swift; sourceTree = "<group>"; };
 		50B67BD0E2D1DE69F5A8B26B /* AlongHealth.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AlongHealth.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		558B32A1B3669EFDE3602320 /* AlongShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlongShellView.swift; sourceTree = "<group>"; };
 		6821CB996D4B3D95F42D8C7C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -54,6 +56,7 @@
 				DE66DFD80001000000000002 /* TaskNotificationSupport.swift */,
 				E55CBCA90001000000000002 /* EventTaskNotifications.swift */,
 				0C8C00000001000000000002 /* OkxConnection.swift */,
+				0C8C00000002000000000002 /* VoiceInputController.swift */,
 			);
 			name = Sources;
 			path = AlongHealth/Sources;
@@ -172,6 +175,7 @@
 				DE66DFD80001000000000001 /* TaskNotificationSupport.swift in Sources */,
 				E55CBCA90001000000000001 /* EventTaskNotifications.swift in Sources */,
 				0C8C00000001000000000001 /* OkxConnection.swift in Sources */,
+				0C8C00000002000000000001 /* VoiceInputController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
