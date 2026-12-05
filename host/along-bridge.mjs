@@ -112,7 +112,9 @@ export function createBridge({url,token=null}) {
       if (!body||body.service!=='along-source'||body.ready!==true) throw new HostError('DSH Along Source 尚未就绪',503);
       if (!capabilities) return true;
       return {...(body.workspaceReset===1?{workspaceReset:1,workspaceVersion:body.workspaceVersion}:{}),
-        ...(body.goalDelete===1?{goalDelete:1}:{})};
+        ...(body.goalDelete===1?{goalDelete:1}:{}),
+        // ATS-216：选图入口只在 Agent 明确声明支持后才开放，回退时先撤这条能力。
+        ...(body.chatImages===1?{chatImages:1}:{})};
     },
   };
 }

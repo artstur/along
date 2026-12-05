@@ -53,15 +53,30 @@ test('a manual reminder moves to history on confirmation and returns with a diff
   const card=id=>new RegExp(`id="event-task-${id}"`);
   assert.match(dom.app.innerHTML,card(today.id));
   assert.doesNotMatch(dom.app.innerHTML,card(tomorrow.id));
-  const click=dom.click({action:'event-occurrence-action',taskId,occurrenceId:today.id,revision:'1',choice:'completed'});
+  const tap=()=>dom.click({action:'event-occurrence-action',taskId,occurrenceId:today.id,revision:'1',choice:'completed'});
+  const sheet=document.querySelector('#sheet');
+  const choose=action=>sheet.dispatch('click',{target:{closest:()=>({dataset:{action,taskId}})}});
+  void tap();await settle();
+  assert.match(sheet.innerHTML,/确认完成/);
+  assert.equal(event,undefined,'the initial tap must never submit');
+  await choose('event-task-complete-cancel');
+  assert.match(dom.app.innerHTML,card(today.id));
+  await tap();await choose('close');
+  assert.equal(event,undefined,'closing the sheet sends nothing');
+  await tap();await choose('event-task-complete-confirm');await choose('event-task-complete-confirm');
   await settle();
-  assert.match(dom.app.innerHTML,/提交中/);
+  assert.doesNotMatch(dom.app.innerHTML,card(today.id));
+  await dom.click({action:'event-task-history'});
+  assert.match(dom.app.innerHTML,card(today.id));
+  assert.match(dom.app.innerHTML,/已完成 · 待同步/);
+  assert.doesNotMatch(dom.app.innerHTML,/提交中/);
+  await dom.click({action:'event-task-pending'});
   assert.equal(event.payload.occurrence_id,today.id);
   assert.equal(event.payload.expected_revision,1);
   const completed={...today,revision:2,result:'completed'};
   syncItems.push({seq:2,userId,goalId,taskId,kind:'task_updated',
     payload:{snapshot:snapshot(tomorrow,[completed]),occurrence_id:today.id,changed_task:{...task,occurrence:completed}}});
-  completeRequest();await click;
+  completeRequest();await settle();
   assert.doesNotMatch(dom.app.innerHTML,/id="event-task-occ_(?:today|tomorrow)"/);
   assert.equal(document.querySelector('#toast').textContent,'本次已完成');
   await dom.click({action:'event-task-history'});
@@ -72,7 +87,7 @@ test('a manual reminder moves to history on confirmation and returns with a diff
   await dom.click({action:'event-task-pending'});
   assert.match(dom.app.innerHTML,card(tomorrow.id));
   assert.doesNotMatch(dom.app.innerHTML,card(today.id));
-  assert.ok(requests.some(input=>input.path==='/events'));
+  assert.equal(requests.filter(input=>input.path==='/events').length,1);
 });
 
 test('goal cards summarize synced and cached goals without exposing historical context',async()=>{

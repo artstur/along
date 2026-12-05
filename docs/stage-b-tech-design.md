@@ -182,3 +182,72 @@ iPhone 的原话通过阶段 A 事件队列进入 Mac；Worker 读取服务端�
 进入或重新打开对话时，在消息列表首次渲染后定位到最后一条消息。对话已打开时沿用近底部跟随和历史阅读锚点，由原有同步逻辑恢复草稿与阅读位置。
 
 验收：带格式的历史回复打开后显示为相应的 HTML 结构，用户输入的 Markdown 原样显示；多屏长对话首次进入和返回后重开均定位到末条，向上阅读期间同步仍保留原有气泡的位置。
+
+## 2026-12-05 语音输入（首版）
+
+目标：在 Along iPhone App 的「新目标」和已有目标聊天里，用语音把原话说给助手，转写结果只作为**可编辑的文字草稿**回到现有输入框，发送仍走原来的发送按钮与事件协议。首版范围止于前台单次录音、转写、编辑、发送；不做连续对话、不做音频上传、不改 Host / Along Agent / 事件协议。
+
+### 方案
+
+1. **原生采集与端侧转写**（`ios/AlongHealth/Sources/VoiceInputController.swift`，加入 Xcode target）：`AVAudioEngine` + `AVAudioSession` + `SFSpeechRecognizer`。首点时分别请求 `AVAudioApplication.requestRecordPermission` 与 `SFSpeechRecognizer.requestAuthorization`；两项通过、App 仍在前台且会话仍有效才采集。先确认识别器存在、`isAvailable` 且 `supportsOnDeviceRecognition`，再设 `requiresOnDeviceRecognition = true`。音频缓冲只在内存里流转，不落盘、不外发；日志只记状态与错误码。`ios/AlongHealth/Info.plist` 声明 `NSMicrophoneUsageDescription` 与 `NSSpeechRecognitionUsageDescription`。
+2. **WKWebView 桥**（`ios/AlongHealth/Sources/AlongShellView.swift`）：新增 `alongSpeech` 消息处理器与独立注入脚本，注入与原生处理都只认 `along://app` 主框架、且 `message.webView` 是当前 WebView。网页调用 `{action: start | stop | cancel | openSettings, sessionId}`；原生用 JSON 序列化回调 `window.__alongSpeechEvent({sessionId, state, text?, code?})`。非终态 `requesting`（等授权）、`listening`、`transcribing`；终态 `done`（唯一带 `text`）、`empty`、`error`（带 `code`）、`cancelled`。**每次录音只有一个终态**，终态发出后同一 session 的后续回调全部丢弃。
+3. **输入框与会话隔离**（`web/voice-input.mjs`、`web/app.mjs:1207`、`web/style.css`）：麦克风是 `type="button"`，只有原生桥存在时才渲染，网页演示页不出现。录音会话绑定「工作区实例 + `view().draftScope` + 录音 ID」；离开聊天、换目标、换绑、归档、重置任一发生就立刻失效并通知原生取消，切回原目标也不认旧回调。录音期间不锁输入框，用户可继续打字；成功终态把文字追加到**回调那一刻同会话的最新草稿**。中文选词（composition）期间不写入，延到候选提交后再追加。沿用 800 字上限：超限时提示先缩短草稿，草稿原文保持不变。用户先手动发送时先废弃本次录音，再走原有提交。
+4. **消息与图片**：表单提交仍走 `web/event-workspace.mjs` 的 `submit` 与 `along.user_message.payload.text`，会话归属由既有队列、回执与同步决定。语音只追加文字草稿，不碰选图、预览、移除的独立状态（图片工单 ATS-216 改同一输入框，两边合并后需复验「图片 + 转写文字」同一次发送）。
+
+### 权限、失败与回退
+
+- 拒绝任一权限：保留草稿，提示原因并提供「打开设置」。系统限制、无可用音频输入、端侧识别不可用：说明原因，可继续打字。权限对话框期间保持 `requesting`；回到前台且原会话仍有效才开始录音。
+- 单次录音上限 30 秒。到时或手动停止都立即停止采集并 `endAudio()`，最多等 5 秒终稿；无有效文本、超时或识别错误都提示重试，不写入草稿。取消、切后台、音频中断、WebView 导航与内容进程退出都终止采集、移除 tap、清计时器与识别任务并释放音频会话。失败路径保留原草稿和已选图片。
+- 停止采集后识别器常以错误收尾（例如全程静音）：此时**已经有识别出的文字就按成功终态交付这段文字**，没有文字才提示重试——把用户已经说清楚的话丢掉比提示重试更糟。全程静音、5 秒超时和采集中出错仍一律提示重试。
+- 端侧能力不足的机型继续用文字输入。回退时停止发布新版，或回退本次壳与资源改动并用更高 Build 重发；已提交文本仍按原协议同步。
+
+### 可复现验收
+
+1. **首次表达目标**：隔离配对账号的真机点「新建」，首次点麦克风并允许两项权限，说「我想养成晚饭后散步二十分钟的习惯」。停止后只出现可编辑草稿、发件队列无新增消息；把「二十」改成「十五」再发送，首个信封无 `goal_id`，只有一条编辑后的原话，收到回复并落到创建的目标。
+2. **语音追问与重投**：进入「聊聊这个目标」，先打字「补充：」，再说「下雨时就在家走十五分钟」。断网完成端侧转写并发送，原话显示待同步；重连后同一事件号、该目标的 `goal_id`、一条原话和该目标内的回复，重开聊天顺序一致。
+3. **权限、失败与迟到**：分别拒绝麦克风与语音识别再从设置恢复；静音后停止、取消、回桌面或来电中断、录音未结束切到另一目标再切回；换绑或重置后的迟到回调。每项核对原草稿未被改写、没有误发、录音指示已结束、可继续打字或重试。
+4. **现有输入**：两个入口用中文拼音保持候选，期间触发同步，再选词发送，核对焦点、选词与发件内容；网页演示页无麦克风。桥接回归覆盖无自动发送、重复终态、旧会话结果丢弃。`npm run check` 全绿，build 后源码与两份产物一致。
+
+### 资源版本
+
+Web 壳资源版本 158 → 159（`web/index.html` 的 `?v=`、`web/sw.js` 的 `CACHE`、原生壳 `build=` 与全部模块说明符），`ios/AlongHealth/Info.plist` 的 `CFBundleVersion` 127 → 128。新增前端文件 `web/voice-input.mjs` 同时登记到 `tools/build.mjs` 与 `web/sw.js` 的 `FILES`。
+## 2026-12-05 对话支持上传图片（ATS-216）
+
+### 目标与范围
+
+「新目标」和已有目标聊天共用一个选图入口。首版每条消息一张图，支持图文同发或仅发图片。输入区可预览、移除或换图，历史保留图片标记。
+
+范围之外：本轮历史不提供原图回看；图片只提供给获授权的对话 Worker，任何目标或任务变更继续走现有原话证据和变更校验。
+
+### 方案
+
+图片先上传到 Along Agent，聊天事件只携带一个小型引用。三条既有边界因此全部保留：Host 普通 JSON 入口仍为 32,000 字符，Agent 回环入口仍为 128 KiB，客户端待发队列仍用 localStorage 且不含图片字节。
+
+1. **客户端选取与发送**（`web/chat-image.mjs`、`web/app.mjs`）。选图只在本地处理：等比缩到长边最多 2048 px，重画到新画布后导出为 JPEG 或 PNG（输出不含 EXIF，拍摄时间与位置不随图片走），编码后最多 1 MiB；超限时依次降 JPEG 质量，仍超限则提示换图。点发送才上传。仅发图片时把默认文字「请看这张图片。」写进输入框，发送前可见，沿用原来的非空文本约定。
+2. **配对上传**（`web/agent-client.mjs`、`host/agent-host.mjs`）。新增 `POST /chat/images/stage`，复用同一条配对桥、同一个绑定身份与同一套鉴权；只有这条路径把请求体上限放宽到 1.5 MiB（低于两份边缘 nginx 配置现有的 3 MiB），代理到 Agent 的 `/along-source/api/chat/images/stage`。原生桥的路径白名单同步加入该路径。
+3. **原子关联与同步**（`web/event-envelope.mjs`、`web/event-workspace.mjs`，Agent 侧 `src/along/envelope.ts`、`src/along/inbox.ts`、`src/along/store.ts`）。先生成候选 `event_id`，暂存按配对账号、设备、工作区版本和该事件绑定；图片暂存成功后事件才入队。事件保留 schema v1，`payload.text` 沿用 1–800 字符，新增可选 `payload.attachment_id`。Agent 在已有事务里校验图片绑定、固化关联，并一起提交 Inbox、用户消息、投递行与同步行。业务同步只带 `has_image` 标记，不带引用与字节。
+4. **交给模型**（Agent 侧 `src/along/chat-image-delivery.ts`、`src/executor/dsh.ts`、`src/app/delivery.ts`）。Router 候选卡与 Worker 输入只带文字和 `has_image` 标记；Worker 首次入队与续聊都从**已接收事件**按服务端归属取图，复用 `attachments.saveImage()` 与 `llm.resolveModelInfo()`，把 `ImageAttachmentRef` 与文字放进同一条 user 消息。图片字节只经过上传与模型附件链路。
+
+### 数据与失败处理
+
+- 暂存请求 `{event_id, workspace_version, media_type, data_base64}`，回应 `{attachment_id, expires_at}`。响应丢失时同号同摘要返回原引用，同号异内容返回 409。入队后原封原号重试，先按原事件判断 duplicate，再检查首次关联需要的暂存状态。
+- 选图取消、转码失败、超限、上传断网或服务失败时，保留当前会话的文字与可用预览并显示对应提示，可重试或移除；**上传成功前消息不入队**。配对、工作区或草稿切换后丢弃旧响应。上传回执只确认图片暂存，事件回执只确认消息受理。
+- 选中的图片只属于它被选中时的那个会话（`web/app.mjs` 按草稿作用域绑定）：换目标、新建目标或重新配对后，旧图立即作废并释放预览，不再出现在输入区，也不得被上传到新的会话或新的绑定；连选两张时，先发起的那张转码回来不得覆盖后选的那张。
+- Agent 的拒绝码按类给用户可读提示（`host/agent-host.mjs`）：`image_too_large` 与 `image_dimensions_invalid` 说「换一张或裁剪后重试」，`unsupported_media_type` 与 `image_format_mismatch` 说「换一张」，`invalid_request` 与 `invalid_base64` 说「重新选择图片」，`stage_capacity_reached`（每用户 20 张未关联暂存、30 分钟过期）说「稍后再试」。表外的码一律走通用兜底，不把 Agent 原文漏给手机；409 仍按「图片已更换或工作区已更新」口径。
+- Agent 侧准入独立于 DSH 附件服务：规范 Base64、解码大小、声明格式与实际字节是否一致、内在尺寸都在暂存时拒绝，伪装或截断的上传不落行。Worker 发请求前检查有效路由的图像能力；附件缺失、模型不支持或提供商拒收时，沿用 `delivery_failed` 同步形式给原消息回传稳定原因并结束等待态，日志只记稳定错误码与事件 ID。
+- 未关联的暂存 30 分钟过期并按账号封顶；已关联数据保留到 Worker 持久化确认，清理前覆盖崩溃重试。删除目标、重置工作区时旧引用失效。冷迁移包不携带暂存表。
+
+### 能力开关与回退
+
+就绪探测新增 `chatImages: 1`，经 `/connection/status` 透传；前端只在收到该能力时渲染选图入口。回退先撤能力（选图入口随之消失），再停止新上传，服务端对已入队的图片事件继续处理直至排空，最后回退版本。
+
+### 验收标准
+
+- 选图、预览、移除、换图、取消都不改动已有文字；仅发图片时默认文字在发送前可见。
+- 带图发送先上传后入队；事件只带引用，待发队列与同步里都没有图片字节；上传失败或回执缺引用时消息不入队。
+- 换目标、换绑之后输入区不再出现旧图，也不会发起图片上传；连选两张时只上传后选的那张。
+- Agent 拒绝上传时，手机拿到的是能照着做的提示而不是同一句通用文案；未知拒绝码走通用兜底且不泄漏原文。
+- 服务端拒绝伪装格式、非规范 Base64、超限与超尺寸图片；同号同摘要重放返回原引用，同号异内容冲突；跨账号、跨事件、过期与工作区重置后的引用一律不可解析。
+- 重启重放后图片标记仍在；纯文本对话行为与改动前一致。
+- 实际出站模型请求里，同一条 user 消息同时有文字与正确的图片字节；Router 与同步里只有标记。
+- `npm run check` 全绿，Agent 侧 `pnpm check` 全绿。
