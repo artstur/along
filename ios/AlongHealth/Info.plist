@@ -21,7 +21,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
-	<string>128</string>
+	<string>154</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Along 在你点麦克风时录音，把你的话转成文字填进聊天输入框；音频只在本机处理，不会上传。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
