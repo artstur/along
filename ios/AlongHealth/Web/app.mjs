@@ -1,13 +1,13 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=159';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=159';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=159';
-import {recommendationCard} from './recommendations.mjs?v=159';
-import {dataSourceProvider} from './data-sources.mjs?v=159';
-import {taskResultBodyRelevant} from './task-results.mjs?v=159';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=159';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=159';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=159';
-import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=159';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=160';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=160';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=160';
+import {recommendationCard} from './recommendations.mjs?v=160';
+import {dataSourceProvider} from './data-sources.mjs?v=160';
+import {taskResultBodyRelevant} from './task-results.mjs?v=160';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=160';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=160';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=160';
+import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=160';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -70,7 +70,15 @@ let agentBusyOwner = null;
 let chatComposition=null;
 // 当前输入区选中的图片（ATS-216）。只保留一份：首版每条消息一张图。
 // 选图时就在本地转码并生成预览，点发送才上传；发送失败时图片与文字都留在输入区，可重试或移除。
+// 图片跟着它被选中时的草稿作用域走：换目标、换会话或换绑之后，旧图不再属于当前输入区。
 let chatImage=null;
+let chatImageToken=0;
+function discardChatImage(image=chatImage) {
+  // 作废在途的选图转码：它回来时不得再写进输入区。
+  chatImageToken++;
+  if (image?.previewUrl) URL.revokeObjectURL(image.previewUrl);
+  if (chatImage===image) chatImage=null;
+}
 let connectionBusy = false;
 let agentConfig=validConfig(readStored(AGENT_KEY,{}))??{};
 let agentConnection = {status:agentConfig.token?'checking':'unconfigured',error:''};
@@ -116,6 +124,7 @@ function eventConnection() {
 }
 function disconnectEventWorkspace() {
   clearMemoryDocument();
+  discardChatImage();
   eventWorkspace?.dispose();
   eventWorkspace=null;
   eventWorkspaceBinding=null;
@@ -1170,6 +1179,9 @@ function agentMessageBody({role,text,hasImage}) {
 }
 function eventWorkspacePage() {
   const view=eventWorkspace.view();
+  // 选中的图片只属于它被选中时的那个会话：换目标、换会话后旧图必须作废并释放，
+  // 否则它会跟着输入区飘到另一段对话（换绑时甚至飘到另一个账号）里被发出去。
+  if (chatImage&&chatImage.scope!==view.draftScope) discardChatImage();
   renderedRecommendationValidity=recommendationValidity(view);
   const goals=Object.values(view.goals).filter(goal=>goal.status==='active');
   const goal=view.goals[view.activeGoalId];
@@ -1428,10 +1440,15 @@ app.addEventListener('change', async event => {
   if (!event.target.matches?.('#agent-image-input')) return;
   const file=event.target.files?.[0];
   if (!file) return;
+  const token=++chatImageToken;
+  const workspace=eventWorkspace;
+  const scope=workspace?.view().draftScope;
   try {
     const prepared=await prepareChatImage(file);
-    if (chatImage?.previewUrl) URL.revokeObjectURL(chatImage.previewUrl);
-    chatImage={...prepared,previewUrl:URL.createObjectURL(file)};
+    // 转码期间这张图已被移除、被另一张取代，或输入区已换了会话/绑定：直接丢弃，不写进任何输入区。
+    if (!workspace||token!==chatImageToken||workspace!==eventWorkspace||scope!==eventWorkspace.view().draftScope) return;
+    discardChatImage();
+    chatImage={...prepared,previewUrl:URL.createObjectURL(file),scope};
     // 仅发图片时用发送前可见的默认文字，沿用原来的「非空文本」约定。
     const input=app.querySelector('#agent-form textarea');
     if (input&&!input.value.trim()) {input.value=DEFAULT_IMAGE_TEXT;eventWorkspace?.setDraft(DEFAULT_IMAGE_TEXT);}
@@ -1445,8 +1462,7 @@ app.addEventListener('click', async event => {
   if (!action) return;
   if (action==='agent-image-remove') {
     // 移除只清掉本地预览与已转码数据，文字留在输入区，用户可以直接改发纯文本。
-    if (chatImage?.previewUrl) URL.revokeObjectURL(chatImage.previewUrl);
-    chatImage=null;
+    discardChatImage();
     renderEventUpdate();
     return;
   }
@@ -1613,8 +1629,8 @@ app.addEventListener('submit', async event => {
   try {
     await workspace.submit(message,image);
     if (eventWorkspace!==workspace) return;
-    if (image?.previewUrl) URL.revokeObjectURL(image.previewUrl);
-    chatImage=null;
+    // 上传期间若用户又换了一张图，只释放这一张：新的那张仍留在输入区。
+    discardChatImage(image);
     formElement.reset();
     const input=app.querySelector('#agent-form textarea');
     if (input) input.value='';
