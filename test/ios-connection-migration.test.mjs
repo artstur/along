@@ -346,8 +346,8 @@ test('ordinary endpoint whitelist includes pairing, sync, profile, workspace res
     .map(m=>m[1].split(',').map(s=>s.trim().replaceAll('"','')));
   assert.equal(groups.length,3);
   assert.deepEqual(groups[0],
-    ['/pair','/connection/status','/events','/sync','/sync/ack','/profile','/memory/document','/workspace/reset','/goals/delete','/chat/images/stage'],
-    '主路径允许配对、同步、昵称、工作区重置和聊天图片上传');
+    ['/pair','/connection/status','/events','/sync','/sync/ack','/profile','/memory/document','/requests/status','/requests/resume','/results/status','/results/seen','/workspace/reset','/goals/delete','/chat/images/stage'],
+    '主路径允许配对、同步、昵称、工作区重置、执行连续性与聊天图片上传');
   assert.deepEqual(groups[1],['/notifications/device','/notifications/scheduled'],'通知端点零新增');
   assert.deepEqual(groups[2],['/sources/device','/sources/location'],'设备和位置路径都要原生请求权限');
   assert.match(condition,/privateSourceRequest && \[/);

@@ -1,5 +1,5 @@
 import { mkdir, rm, copyFile, readFile, writeFile } from 'node:fs/promises';
-const files=['index.html','style.css','app.mjs','health.mjs','workspace.mjs','goal-agent-core.mjs','adaptive-ui.mjs','agent-client.mjs','chat-image.mjs','event-envelope.mjs','event-workspace.mjs','task-results.mjs','task-result-view.mjs','data-sources.mjs','user-profile.mjs','voice-input.mjs','recommendations.mjs','contextual-planning.mjs','app-icon.png','manifest.webmanifest','sw.js'];
+const files=['index.html','style.css','app.mjs','health.mjs','workspace.mjs','goal-agent-core.mjs','adaptive-ui.mjs','agent-client.mjs','chat-image.mjs','event-envelope.mjs','event-workspace.mjs','execution-continuity.mjs','task-results.mjs','task-result-view.mjs','data-sources.mjs','user-profile.mjs','voice-input.mjs','recommendations.mjs','contextual-planning.mjs','app-icon.png','manifest.webmanifest','sw.js'];
 await rm('dist',{recursive:true,force:true});
 await mkdir('dist',{recursive:true});
 await rm('ios/AlongHealth/Web',{recursive:true,force:true});
