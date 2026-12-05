@@ -48,7 +48,7 @@
 | G-16/G-17 锚点 | `web/app.mjs:906`（「采用调整后的安排」按钮）、`:1144`（proposal-preview/accept-goal 入口）、`:1756`（accept-goal 处理器）、`:2437`（ticket `status:'proposed'`）、`:1195-1216`（applyGeneratedGoal 把 `item.proposal` 直接展开写入）→ 与清单一致，判为范围外（UI 文件约束） |
 | compose 端口映射与源 IP | `deploy/docker-compose.yml:11` `ports:["443:4176"]`：外部 IPv4 经 DNAT 源 IP 保留；**经 docker-proxy 的连接（宿主 localhost 映射、无 ip6tables 的 IPv6）源 IP 是网关地址**——本机无 Docker daemon 无法实测（`test/deploy-orchestration.test.mjs` 头注同口径），该前提列入 §6 冒烟验证项并给出缓解（§3.1-(3)） |
 | 相邻仓库备份/恢复与桥接 token | `../along-superagent/scripts/along-backup.mjs` 目前只有备份（`:11`「恢复演练（BC-09-06）在阶段 E」，无恢复代码）；本机实测 node v22.22.3 `fs.cpSync` 保留 0600 权限位（src 600 → dst 600）。恢复链路落地时须补恢复后 chmod（§6 移交注记） |
-| codex 测试现状 | `test/` 目录无 `codex-agent.test.mjs`（本轮 ls 核实）；既有 CODEX_BIN 桩在 `test/host-multi-user-isolation.test.mjs:177`（宿主进程 env 注入）——M4 验收需要新测试文件承载（§3.4） |
+| codex 测试现状 | `test/` 目录无 `codex-agent.test.mjs`（本轮 ls 核实）；既有 CODEX_BIN 桩在 `test/host-multi-user-isolation.test.mjs:177`（宿主进程 env 注入）——M4 验收需要新测试文件承载（§3.4）。**现状已变**：`/goal/event`、`host/codex-agent.mjs` 与这个 CODEX_BIN 桩已随 [ac61de3](https://github.com/artstur/along/commit/ac61de3) 退役，本行只作本轮记录（§8.1-5） |
 | codex env 依赖 | codex 的认证/代理/证书 env（如 `OPENAI_API_KEY`、`HTTPS_PROXY`、`SSL_CERT_FILE`、`CODEX_HOME`）无法穷举——env 白名单会弄坏真实 codex（`/goal/event` 是 Mac 真实功能），故 §3.4-(3) 改为**剔除 `ALONG_*`** 而非白名单（评审意见采纳） |
 
 ## 3. 机制设计（按模块）
@@ -328,7 +328,7 @@ M1–M6 六个模块按 §3 并行实施完成。测试断言按编排分工由�
   2. 限流守卫是单行路由级判定（`host/agent-host.mjs:629`）覆盖两个 start 端点，不是各处理器内各一行——语义相同（鉴权后、上游调用前）。
   3. `normalizeTaskRun` 对纯空白字符串也判失败（`!text.trim()`，`host/agent-host.mjs:500`），比字面「非空」略严。
   4. 测试未按设计名 `test/cloud-host-admission.test.mjs` 落地，而是 `test/security-host-admission.test.mjs`；双来源断言先探测可用来源、探测不到自动跳过（macOS 无 root 加不了 127.0.0.2/127.0.0.3 回环别名，本轮跳过 1 条），ECS 冒烟（§6 步骤 8）兜底。
-  5. 遗留脆弱点：`test/host-multi-user-isolation.test.mjs:178` 的 CODEX_BIN 桩仍用 `ALONG_TEST_CODEX_DELAY` 制造 800ms 并发窗口，而 M4 已剔除子进程全部 `ALONG_*` env——桩延迟实际为 0，`/goal/event` 并发 429 断言（`:302`）依赖时序（本轮全量门禁实测通过，但属稳定翻转风险）。该文件不在本轮任何模块独占清单内；后续轮次应把桩改为读非 `ALONG_*` 变量。
+  5. ~~遗留脆弱点~~（**已随旧 Host 编排退役，没有待办**）：本轮记下的 `test/host-multi-user-isolation.test.mjs:178` CODEX_BIN 桩（用 `ALONG_TEST_CODEX_DELAY` 制造 800ms 并发窗口）与 `/goal/event` 并发 429 断言（`:302`）已随 [退役旧 Host 编排的提交](https://github.com/artstur/along/commit/ac61de3) 一起删除——`POST /goal/chat`、`POST /goal/event`、`host/codex-agent.mjs`、`host/kimi-code-agent.mjs`、`deploy/agent-runner.mjs` 都在那次提交里退役（见 `docs/code-quality-goal.md` §清理记录）。当前 `test/host-multi-user-isolation.test.mjs` 共 217 行，全文没有 `CODEX_BIN` 与 `ALONG_TEST_CODEX_DELAY`，Host 也没有 `/goal/event` 路由，**不需要后续轮次再改这个桩**。
 - **§8.2 M2 runner-guard**：模型密钥读取失败文案定为「模型密钥文件无法读取：<路径>」（`deploy/agent-runner.mjs:64`，统一走 `readSecretFile` 含路径便于运维定位）；0600 校验作用于 env 指向的文件而非硬编码 `/run/secrets/*`（compose 映射被 `test/deploy-orchestration.test.mjs` 锁定）；降权平台守卫实现为 `typeof process.getuid!=='function'||process.getuid()!==0`；`test/agent-runner-contract.test.mjs` 未改动（行为先以一次性脚本验证，再由测试轮落库）。
 - **§8.3 M3 deploy-hardening**：基础镜像 digest 记录位置与设计不同——设计写「记录进 `deploy/README.md`」，实际记录在两个 Dockerfile 的头注释（digest 值、日期、再解析命令）；`deploy/README.md`（M6 独占）由 M6 在文件清单表新增 agent-dsh 行承载锁文件升级流程。其余与设计一致：apt 不锁版本（SD-H10 残差）、不加非 root USER（SD-H5）。
 - **§8.4 M4 credential-hygiene**：stderr 丢弃用 `stdio:['pipe','ignore','ignore']`（完全丢弃，无管道缓冲风险）；spawn `error`（codex 二进制缺失等）路径保持原样未包固定文案——设计只规定非零退出路径；Kimi 输出凭证扫描未实现（评审砍项，§5/SD-H13），负断言由测试轮落库；`test/kimi-code-agent.test.mjs` 未改动（既有用例全走 constructor token，全绿）。

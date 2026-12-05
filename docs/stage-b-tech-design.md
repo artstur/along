@@ -211,3 +211,43 @@ iPhone 的原话通过阶段 A 事件队列进入 Mac；Worker 读取服务端�
 ### 资源版本
 
 Web 壳资源版本 158 → 159（`web/index.html` 的 `?v=`、`web/sw.js` 的 `CACHE`、原生壳 `build=` 与全部模块说明符），`ios/AlongHealth/Info.plist` 的 `CFBundleVersion` 127 → 128。新增前端文件 `web/voice-input.mjs` 同时登记到 `tools/build.mjs` 与 `web/sw.js` 的 `FILES`。
+## 2026-12-05 对话支持上传图片（ATS-216）
+
+### 目标与范围
+
+「新目标」和已有目标聊天共用一个选图入口。首版每条消息一张图，支持图文同发或仅发图片。输入区可预览、移除或换图，历史保留图片标记。
+
+范围之外：本轮历史不提供原图回看；图片只提供给获授权的对话 Worker，任何目标或任务变更继续走现有原话证据和变更校验。
+
+### 方案
+
+图片先上传到 Along Agent，聊天事件只携带一个小型引用。三条既有边界因此全部保留：Host 普通 JSON 入口仍为 32,000 字符，Agent 回环入口仍为 128 KiB，客户端待发队列仍用 localStorage 且不含图片字节。
+
+1. **客户端选取与发送**（`web/chat-image.mjs`、`web/app.mjs`）。选图只在本地处理：等比缩到长边最多 2048 px，重画到新画布后导出为 JPEG 或 PNG（输出不含 EXIF，拍摄时间与位置不随图片走），编码后最多 1 MiB；超限时依次降 JPEG 质量，仍超限则提示换图。点发送才上传。仅发图片时把默认文字「请看这张图片。」写进输入框，发送前可见，沿用原来的非空文本约定。
+2. **配对上传**（`web/agent-client.mjs`、`host/agent-host.mjs`）。新增 `POST /chat/images/stage`，复用同一条配对桥、同一个绑定身份与同一套鉴权；只有这条路径把请求体上限放宽到 1.5 MiB（低于两份边缘 nginx 配置现有的 3 MiB），代理到 Agent 的 `/along-source/api/chat/images/stage`。原生桥的路径白名单同步加入该路径。
+3. **原子关联与同步**（`web/event-envelope.mjs`、`web/event-workspace.mjs`，Agent 侧 `src/along/envelope.ts`、`src/along/inbox.ts`、`src/along/store.ts`）。先生成候选 `event_id`，暂存按配对账号、设备、工作区版本和该事件绑定；图片暂存成功后事件才入队。事件保留 schema v1，`payload.text` 沿用 1–800 字符，新增可选 `payload.attachment_id`。Agent 在已有事务里校验图片绑定、固化关联，并一起提交 Inbox、用户消息、投递行与同步行。业务同步只带 `has_image` 标记，不带引用与字节。
+4. **交给模型**（Agent 侧 `src/along/chat-image-delivery.ts`、`src/executor/dsh.ts`、`src/app/delivery.ts`）。Router 候选卡与 Worker 输入只带文字和 `has_image` 标记；Worker 首次入队与续聊都从**已接收事件**按服务端归属取图，复用 `attachments.saveImage()` 与 `llm.resolveModelInfo()`，把 `ImageAttachmentRef` 与文字放进同一条 user 消息。图片字节只经过上传与模型附件链路。
+
+### 数据与失败处理
+
+- 暂存请求 `{event_id, workspace_version, media_type, data_base64}`，回应 `{attachment_id, expires_at}`。响应丢失时同号同摘要返回原引用，同号异内容返回 409。入队后原封原号重试，先按原事件判断 duplicate，再检查首次关联需要的暂存状态。
+- 选图取消、转码失败、超限、上传断网或服务失败时，保留当前会话的文字与可用预览并显示对应提示，可重试或移除；**上传成功前消息不入队**。配对、工作区或草稿切换后丢弃旧响应。上传回执只确认图片暂存，事件回执只确认消息受理。
+- 选中的图片只属于它被选中时的那个会话（`web/app.mjs` 按草稿作用域绑定）：换目标、新建目标或重新配对后，旧图立即作废并释放预览，不再出现在输入区，也不得被上传到新的会话或新的绑定；连选两张时，先发起的那张转码回来不得覆盖后选的那张。
+- Agent 的拒绝码按类给用户可读提示（`host/agent-host.mjs`）：`image_too_large` 与 `image_dimensions_invalid` 说「换一张或裁剪后重试」，`unsupported_media_type` 与 `image_format_mismatch` 说「换一张」，`invalid_request` 与 `invalid_base64` 说「重新选择图片」，`stage_capacity_reached`（每用户 20 张未关联暂存、30 分钟过期）说「稍后再试」。表外的码一律走通用兜底，不把 Agent 原文漏给手机；409 仍按「图片已更换或工作区已更新」口径。
+- Agent 侧准入独立于 DSH 附件服务：规范 Base64、解码大小、声明格式与实际字节是否一致、内在尺寸都在暂存时拒绝，伪装或截断的上传不落行。Worker 发请求前检查有效路由的图像能力；附件缺失、模型不支持或提供商拒收时，沿用 `delivery_failed` 同步形式给原消息回传稳定原因并结束等待态，日志只记稳定错误码与事件 ID。
+- 未关联的暂存 30 分钟过期并按账号封顶；已关联数据保留到 Worker 持久化确认，清理前覆盖崩溃重试。删除目标、重置工作区时旧引用失效。冷迁移包不携带暂存表。
+
+### 能力开关与回退
+
+就绪探测新增 `chatImages: 1`，经 `/connection/status` 透传；前端只在收到该能力时渲染选图入口。回退先撤能力（选图入口随之消失），再停止新上传，服务端对已入队的图片事件继续处理直至排空，最后回退版本。
+
+### 验收标准
+
+- 选图、预览、移除、换图、取消都不改动已有文字；仅发图片时默认文字在发送前可见。
+- 带图发送先上传后入队；事件只带引用，待发队列与同步里都没有图片字节；上传失败或回执缺引用时消息不入队。
+- 换目标、换绑之后输入区不再出现旧图，也不会发起图片上传；连选两张时只上传后选的那张。
+- Agent 拒绝上传时，手机拿到的是能照着做的提示而不是同一句通用文案；未知拒绝码走通用兜底且不泄漏原文。
+- 服务端拒绝伪装格式、非规范 Base64、超限与超尺寸图片；同号同摘要重放返回原引用，同号异内容冲突；跨账号、跨事件、过期与工作区重置后的引用一律不可解析。
+- 重启重放后图片标记仍在；纯文本对话行为与改动前一致。
+- 实际出站模型请求里，同一条 user 消息同时有文字与正确的图片字节；Router 与同步里只有标记。
+- `npm run check` 全绿，Agent 侧 `pnpm check` 全绿。

@@ -1,13 +1,14 @@
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=159';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=159';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=159';
-import {recommendationCard} from './recommendations.mjs?v=159';
-import {dataSourceProvider} from './data-sources.mjs?v=159';
-import {taskResultBodyRelevant} from './task-results.mjs?v=159';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=159';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=159';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=159';
-import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=159';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=161';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=161';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=161';
+import {recommendationCard} from './recommendations.mjs?v=161';
+import {dataSourceProvider} from './data-sources.mjs?v=161';
+import {taskResultBodyRelevant} from './task-results.mjs?v=161';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=161';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=161';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=161';
+import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=161';
+import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=161';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -68,6 +69,17 @@ let nicknameDraftScope = null;
 let agentBusy = false;
 let agentBusyOwner = null;
 let chatComposition=null;
+// 当前输入区选中的图片（ATS-216）。只保留一份：首版每条消息一张图。
+// 选图时就在本地转码并生成预览，点发送才上传；发送失败时图片与文字都留在输入区，可重试或移除。
+// 图片跟着它被选中时的草稿作用域走：换目标、换会话或换绑之后，旧图不再属于当前输入区。
+let chatImage=null;
+let chatImageToken=0;
+function discardChatImage(image=chatImage) {
+  // 作废在途的选图转码：它回来时不得再写进输入区。
+  chatImageToken++;
+  if (image?.previewUrl) URL.revokeObjectURL(image.previewUrl);
+  if (chatImage===image) chatImage=null;
+}
 // 语音输入（首版）：一次录音绑定「工作区实例 + 草稿作用域 + 录音 ID」。
 // 离开聊天、换目标、换绑、归档或重置都会让这三样对不上，那次录音立刻作废。
 let voiceSession=null;
@@ -120,6 +132,7 @@ function eventConnection() {
 }
 function disconnectEventWorkspace() {
   clearMemoryDocument();
+  discardChatImage();
   eventWorkspace?.dispose();
   eventWorkspace=null;
   eventWorkspaceBinding=null;
@@ -336,7 +349,7 @@ async function refreshAgentConnection() {
       throw Error('Along 服务尚未就绪');
     const previousWorkspace=eventWorkspace;
     connectEventWorkspace(status.userId);
-    agentConnection={status:'ready',error:'',httpStatus:null,workspaceReset:status.workspaceReset,goalDelete:status.goalDelete};
+    agentConnection={status:'ready',error:'',httpStatus:null,workspaceReset:status.workspaceReset,goalDelete:status.goalDelete,chatImages:status.chatImages};
     if (previousWorkspace===eventWorkspace && screen==='agent') renderEventUpdate();
     else render();
     void eventWorkspace.sync();
@@ -1239,8 +1252,9 @@ function visibleGoalProgress(goal,now) {
   if (progress?.validUntil&&window.AlongHealthBridge?.refresh&&nativeHealthStatus==='unlinked') return '';
   return progress&&(!progress.validUntil||Date.parse(progress.validUntil)>now)?progress.text:'';
 }
-function agentMessageBody({role,text}) {
-  return role==='assistant'?`<div class="task-result-prose">${readableResultText(text)}</div>`:`<p>${esc(text)}</p>`;
+function agentMessageBody({role,text,hasImage}) {
+  const marker=hasImage?'<p class="agent-image-tag">已发送一张图片</p>':'';
+  return role==='assistant'?`<div class="task-result-prose">${readableResultText(text)}</div>`:`${marker}<p>${esc(text)}</p>`;
 }
 // 麦克风只在原生桥存在时出现：网页演示页没有语音输入。
 const VOICE_STATE_TEXT={requesting:'正在等待麦克风与语音识别权限…',listening:'正在录音，说完点停止',transcribing:'正在转写…'};
@@ -1264,6 +1278,9 @@ function voiceComposerParts() {
 }
 function eventWorkspacePage() {
   const view=eventWorkspace.view();
+  // 选中的图片只属于它被选中时的那个会话：换目标、换会话后旧图必须作废并释放，
+  // 否则它会跟着输入区飘到另一段对话（换绑时甚至飘到另一个账号）里被发出去。
+  if (chatImage&&chatImage.scope!==view.draftScope) discardChatImage();
   renderedRecommendationValidity=recommendationValidity(view);
   const goals=Object.values(view.goals).filter(goal=>goal.status==='active');
   const goal=view.goals[view.activeGoalId];
@@ -1303,8 +1320,14 @@ function eventWorkspacePage() {
   const content=chat?`${backButton('agent-back','返回目标')}${emptyNewGoal?'<div class="new-goal-empty"><h1>说说你想做什么</h1><p>说说你的想法，Along 会和你一起理清下一步。</p></div>':conversation}`
     :goal&&screen==='task'?eventTaskDetail(goal,scopedMessages)
     :goal?`${goalCard}${taskTabs(screen)}${taskPanel}${screen==='home'?eventDataSources(goal):''}`:'';
+  // 语音输入与选图共用同一个输入区：左侧选图、右侧发送与麦克风，语音只追加文字草稿，
+  // 不碰图片的预览与移除状态。
   const voice=voiceComposerParts();
-  return `<div class="app-shell ${chat?'agent-shell':''}${newGoal?' new-goal-shell':''}${newGoal&&view.awaiting?' is-awaiting':''}">${topbar()}<main class="content ${chat?'agent-page':goal&&screen==='task'?'event-task-detail':''}"><div class="${chat?'agent-scroll':''}">${newGoal?'':goalPicker}${content}</div>${chat?`<div class="agent-composer-dock"><form id="agent-form" class="agent-composer${voice.button?' has-voice':''}"><textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" data-draft-scope="${esc(view.draftScope)}" required>${esc(eventWorkspace.draft())}</textarea>${voice.button}<button class="agent-send" aria-label="发送" ${agentBusy?'disabled':''}>↑</button></form>${voice.bar}<p class="agent-disclaimer">Along · 一起，慢慢向前</p></div>`:''}</main></div>`;}
+  // 选图入口与输入框同属一个输入区：预览、移除、换图都在这里完成，历史气泡只显示「已发送一张图片」。
+  const imagePreview=chatImage?`<div class="agent-image-preview"><img src="${esc(chatImage.previewUrl)}" alt="已选择的图片"><button type="button" class="agent-image-remove" data-action="agent-image-remove" aria-label="移除图片">×</button></div>`:'';
+  // 选图入口只在服务明确声明支持后出现：能力撤掉时旧版本 App 自动回到纯文本，图片不会被静默丢弃。
+  const imagePicker=agentConnection.chatImages===1?`<label class="agent-image-pick" aria-label="添加图片"><input type="file" id="agent-image-input" accept="image/png,image/jpeg,image/webp,image/gif,image/*" ${agentBusy?'disabled':''}>＋</label>`:'';
+  return `<div class="app-shell ${chat?'agent-shell':''}${newGoal?' new-goal-shell':''}${newGoal&&view.awaiting?' is-awaiting':''}">${topbar()}<main class="content ${chat?'agent-page':goal&&screen==='task'?'event-task-detail':''}"><div class="${chat?'agent-scroll':''}">${newGoal?'':goalPicker}${content}</div>${chat?`<div class="agent-composer-dock">${imagePreview}<form id="agent-form" class="agent-composer${imagePicker?' has-image-pick':''}${voice.button?' has-voice':''}">${imagePicker}<textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" data-draft-scope="${esc(view.draftScope)}" required>${esc(eventWorkspace.draft())}</textarea>${voice.button}<button class="agent-send" aria-label="发送" ${agentBusy?'disabled':''}>↑</button></form>${voice.bar}<p class="agent-disclaimer">Along · 一起，慢慢向前</p></div>`:''}</main></div>`;}
 function renderEventUpdate() {
   if (!eventWorkspace||screen==='memory') return;
   syncVoiceSession();
@@ -1520,10 +1543,38 @@ app.addEventListener('input', event => {
   event.target.style.height='auto';
   event.target.style.height=`${Math.min(event.target.scrollHeight,120)}px`;
 });
+// 选图只在本地处理（ATS-216）：转码、去元数据、缩放与预览都在这里完成，点发送才上传。
+// 取消选择（没有文件）什么都不改；失败时保留当前输入区的文字与已有预览，只提示原因。
+app.addEventListener('change', async event => {
+  if (!event.target.matches?.('#agent-image-input')) return;
+  const file=event.target.files?.[0];
+  if (!file) return;
+  const token=++chatImageToken;
+  const workspace=eventWorkspace;
+  const scope=workspace?.view().draftScope;
+  try {
+    const prepared=await prepareChatImage(file);
+    // 转码期间这张图已被移除、被另一张取代，或输入区已换了会话/绑定：直接丢弃，不写进任何输入区。
+    if (!workspace||token!==chatImageToken||workspace!==eventWorkspace||scope!==eventWorkspace.view().draftScope) return;
+    discardChatImage();
+    chatImage={...prepared,previewUrl:URL.createObjectURL(file),scope};
+    // 仅发图片时用发送前可见的默认文字，沿用原来的「非空文本」约定。
+    const input=app.querySelector('#agent-form textarea');
+    if (input&&!input.value.trim()) {input.value=DEFAULT_IMAGE_TEXT;eventWorkspace?.setDraft(DEFAULT_IMAGE_TEXT);}
+    renderEventUpdate();
+  } catch(error) { notice(error?.message||'这张图片无法使用，请换一张'); }
+  finally { event.target.value=''; }
+});
 app.addEventListener('click', async event => {
   const actionTarget=event.target.closest('[data-action]');
   const action = actionTarget?.dataset.action;
   if (!action) return;
+  if (action==='agent-image-remove') {
+    // 移除只清掉本地预览与已转码数据，文字留在输入区，用户可以直接改发纯文本。
+    discardChatImage();
+    renderEventUpdate();
+    return;
+  }
   if (pendingNotificationOpen&&['goal-option','memory-open','memory-back','open-settings','settings-back','new-goal','event-task-detail',
     'event-automatic-tasks','event-task-history','event-task-pending','event-task-back','event-chat','agent-back'].includes(action)) {
     const {route}=pendingNotificationOpen;
@@ -1693,14 +1744,20 @@ app.addEventListener('submit', async event => {
   });
   agentBusy=true;
   agentBusyOwner=workspace;
+  const image=chatImage;
   try {
-    await workspace.submit(message);
+    await workspace.submit(message,image);
     if (eventWorkspace!==workspace) return;
+    // 上传期间若用户又换了一张图，只释放这一张：新的那张仍留在输入区。
+    discardChatImage(image);
     formElement.reset();
     const input=app.querySelector('#agent-form textarea');
     if (input) input.value='';
     void workspace.sync();
-  } catch(error) {if (eventWorkspace===workspace) notice(error.message||'消息尚未保存，请保留原文后重试');}
+  } catch(error) {
+    // 上传或入队失败：图片与文字都留在输入区，用户可以重试或移除图片再发。
+    if (eventWorkspace===workspace) notice(error.message||'消息尚未保存，请保留原文后重试');
+  }
   finally {if (eventWorkspace===workspace&&agentBusyOwner===workspace) {agentBusy=false;agentBusyOwner=null;renderEventUpdate();}}
 });
 window.addEventListener('along-health-update',event=>{
