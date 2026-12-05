@@ -161,6 +161,27 @@ const newLinkPaths = new Set(['/sources/location', '/events', '/sync', '/sync/ac
 function requireBridgeCredential() {
   if (!bridgeToken) throw new HostError('未配置桥接凭证：设置 ALONG_BRIDGE_TOKEN_FILE 后重启 Along 服务',503);
 }
+// 聊天图片被 Along Agent 拒绝时的用户可读提示（ATS-216）。
+//
+// Agent 侧对每一类拒绝给的是**稳定码**（along-superagent `src/along/chat-image.ts` 的
+// ChatImageRefusal，注释写明「the loopback API answers them verbatim and never leaks
+// internal detail」）。每一类需要的下一步都不同：超限/超尺寸要换图或裁剪，暂存位满要等，
+// 格式与声明不符要换图。原来这里把它们连同 409 之外的任何 4xx 一起答成同一句
+// 「图片上传未完成」——用户既不知道该换图还是该重试，也拿不到「稍后再试」这种可操作口径。
+//
+// 只认这张表里的稳定码；表外的码（Agent 以后新增的）一律走通用兜底，不把原文漏给手机。
+const CHAT_IMAGE_REFUSALS={
+  invalid_request:'图片上传请求无效，请重新选择图片后再发送',
+  invalid_base64:'图片数据不完整，请重新选择图片后再发送',
+  image_too_large:'图片超过 1 MiB 上限，请换一张或裁剪后重试',
+  unsupported_media_type:'这张图片的格式暂不支持，请换一张',
+  image_format_mismatch:'图片实际格式与声明不符，请换一张',
+  image_dimensions_invalid:'图片尺寸超过 2048 px 或读不出尺寸，请换一张或裁剪后重试',
+  stage_capacity_reached:'待发送的图片已达上限，请稍后再试',
+};
+function chatImageRefusal(code) {
+  return typeof code==='string'&&Object.hasOwn(CHAT_IMAGE_REFUSALS,code)?CHAT_IMAGE_REFUSALS[code]:'图片上传未完成';
+}
 // ---- 每请求身份（docs/cloud-deploy-multi-user.md §3.2 M2）----
 // 身份一律来自请求自己的 token 在绑定表中的命中（authorized），不再有模块级单例。
 // 一致性复查 = 该绑定（user+device）仍然在表中：同一用户重新配对会整条替换绑定，
@@ -423,7 +444,7 @@ const server=createServer(proxySocket?{}:{key:tlsKey,cert:tlsCert},async(req,res
       const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/chat/images/stage',{value:input,identity:who,timeout:30_000}));
       if (!stillPaired(who)) throw new HostError('配对已变更',403);
       // 上传回执只确认图片暂存；消息是否受理仍由 /events 的事件回执决定。
-      return respond(res,status,status===200?result:{error:status===409?'图片已更换或工作区已更新，请重新发送':'图片上传未完成'});
+      return respond(res,status,status===200?result:{error:status===409?'图片已更换或工作区已更新，请重新发送':chatImageRefusal(result?.error)});
     }
     if (req.method==='POST'&&path==='/connection/status') {
       requireBridgeCredential();
