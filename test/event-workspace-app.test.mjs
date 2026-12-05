@@ -13,6 +13,8 @@ function installEventBridge(state={syncItems:[]}) {
     if(input.path==='/events')return {status:'accepted',event_id:input.body.event_id};
     if(input.path==='/sync')return {items:state.syncItems.filter(item=>item.seq>input.body.after_seq)};
     if(input.path==='/sync/ack')return {acked:input.body.seqs.length};
+    if(['/requests/status','/results/status'].includes(input.path))
+      throw Object.assign(Error('未找到接口'),{status:404});
     throw Error(`Unexpected old endpoint: ${input.path}`);
   }};
   return requests;

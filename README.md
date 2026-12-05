@@ -123,6 +123,7 @@ npm run activate
 │   ├── goal-agent-core.mjs                # Agent 回复解析与目标提案校验
 │   ├── event-envelope.mjs  agent-client.mjs  # 事件信封与前端 Agent 客户端
 │   ├── event-workspace.mjs                # 事件工作区：同步、任务与完成事实台账
+│   ├── execution-continuity.mjs           # 请求执行状态与结果发现的协议校验
 │   ├── task-results.mjs  task-result-view.mjs  # 结果相关性判定与结果正文渲染
 │   ├── recommendations.mjs  data-sources.mjs  # 联网推荐卡片与数据源目录
 │   ├── chat-image.mjs                     # 聊天图片的本地转码（上传前）

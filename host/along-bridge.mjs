@@ -75,10 +75,10 @@ export function createBridge({url,token=null}) {
       if (!status||status>=400) throw upstreamFailure(status,result);
       return result;
     },
-    // 回执透传（/events 专线）：200/400/409 原样交还调用方处置，其余状态仍按上游故障抛 502。
-    async receipt(path,{method='POST',value,identity=null,timeout=DEFAULT_TIMEOUT}={}) {
+    // 保留事件回执的 200/400/409。请求或结果状态另外允许业务资源的 404。
+    async receipt(path,{method='POST',value,identity=null,timeout=DEFAULT_TIMEOUT,allowNotFound=false}={}) {
       const {status,result}=await send(path,{method,value,identity,timeout});
-      if (status!==200&&status!==400&&status!==409) throw upstreamFailure(status,result);
+      if (status!==200&&status!==400&&status!==409&&!(allowNotFound&&status===404)) throw upstreamFailure(status,result);
       return {status,result};
     },
     /**
