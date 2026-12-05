@@ -8,14 +8,12 @@
 
 export const CHAT_IMAGE_MAX_EDGE = 2048;
 export const CHAT_IMAGE_MAX_BYTES = 1024 * 1024;
-export const CHAT_IMAGE_MEDIA_TYPES = ['image/jpeg', 'image/png'];
 /** 仅发图片时使用的默认文字：发送前在输入区可见，沿用原来的「非空文本」约定。 */
 export const DEFAULT_IMAGE_TEXT = '请看这张图片。';
 const JPEG_QUALITIES = [0.85, 0.7, 0.55];
 
 /** 用户可见的失败原因；文案只说下一步怎么做，不泄漏内部细节。 */
 export const CHAT_IMAGE_ERRORS = {
-  unsupported: '这张图片的格式暂不支持，请换一张。',
   decode: '这张图片无法读取，请换一张。',
   encode: '图片处理失败，请换一张或稍后重试。',
   tooLarge: '图片太大，请换一张或裁剪后重试。',
