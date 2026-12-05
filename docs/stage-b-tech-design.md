@@ -183,6 +183,34 @@ iPhone 的原话通过阶段 A 事件队列进入 Mac；Worker 读取服务端�
 
 验收：带格式的历史回复打开后显示为相应的 HTML 结构，用户输入的 Markdown 原样显示；多屏长对话首次进入和返回后重开均定位到末条，向上阅读期间同步仍保留原有气泡的位置。
 
+## 2026-12-05 语音输入（首版）
+
+目标：在 Along iPhone App 的「新目标」和已有目标聊天里，用语音把原话说给助手，转写结果只作为**可编辑的文字草稿**回到现有输入框，发送仍走原来的发送按钮与事件协议。首版范围止于前台单次录音、转写、编辑、发送；不做连续对话、不做音频上传、不改 Host / Along Agent / 事件协议。
+
+### 方案
+
+1. **原生采集与端侧转写**（`ios/AlongHealth/Sources/VoiceInputController.swift`，加入 Xcode target）：`AVAudioEngine` + `AVAudioSession` + `SFSpeechRecognizer`。首点时分别请求 `AVAudioApplication.requestRecordPermission` 与 `SFSpeechRecognizer.requestAuthorization`；两项通过、App 仍在前台且会话仍有效才采集。先确认识别器存在、`isAvailable` 且 `supportsOnDeviceRecognition`，再设 `requiresOnDeviceRecognition = true`。音频缓冲只在内存里流转，不落盘、不外发；日志只记状态与错误码。`ios/AlongHealth/Info.plist` 声明 `NSMicrophoneUsageDescription` 与 `NSSpeechRecognitionUsageDescription`。
+2. **WKWebView 桥**（`ios/AlongHealth/Sources/AlongShellView.swift`）：新增 `alongSpeech` 消息处理器与独立注入脚本，注入与原生处理都只认 `along://app` 主框架、且 `message.webView` 是当前 WebView。网页调用 `{action: start | stop | cancel | openSettings, sessionId}`；原生用 JSON 序列化回调 `window.__alongSpeechEvent({sessionId, state, text?, code?})`。非终态 `requesting`（等授权）、`listening`、`transcribing`；终态 `done`（唯一带 `text`）、`empty`、`error`（带 `code`）、`cancelled`。**每次录音只有一个终态**，终态发出后同一 session 的后续回调全部丢弃。
+3. **输入框与会话隔离**（`web/voice-input.mjs`、`web/app.mjs:1207`、`web/style.css`）：麦克风是 `type="button"`，只有原生桥存在时才渲染，网页演示页不出现。录音会话绑定「工作区实例 + `view().draftScope` + 录音 ID」；离开聊天、换目标、换绑、归档、重置任一发生就立刻失效并通知原生取消，切回原目标也不认旧回调。录音期间不锁输入框，用户可继续打字；成功终态把文字追加到**回调那一刻同会话的最新草稿**。中文选词（composition）期间不写入，延到候选提交后再追加。沿用 800 字上限：超限时提示先缩短草稿，草稿原文保持不变。用户先手动发送时先废弃本次录音，再走原有提交。
+4. **消息与图片**：表单提交仍走 `web/event-workspace.mjs` 的 `submit` 与 `along.user_message.payload.text`，会话归属由既有队列、回执与同步决定。语音只追加文字草稿，不碰选图、预览、移除的独立状态（图片工单 ATS-216 改同一输入框，两边合并后需复验「图片 + 转写文字」同一次发送）。
+
+### 权限、失败与回退
+
+- 拒绝任一权限：保留草稿，提示原因并提供「打开设置」。系统限制、无可用音频输入、端侧识别不可用：说明原因，可继续打字。权限对话框期间保持 `requesting`；回到前台且原会话仍有效才开始录音。
+- 单次录音上限 30 秒。到时或手动停止都立即停止采集并 `endAudio()`，最多等 5 秒终稿；无有效文本、超时或识别错误都提示重试，不写入草稿。取消、切后台、音频中断、WebView 导航与内容进程退出都终止采集、移除 tap、清计时器与识别任务并释放音频会话。失败路径保留原草稿和已选图片。
+- 停止采集后识别器常以错误收尾（例如全程静音）：此时**已经有识别出的文字就按成功终态交付这段文字**，没有文字才提示重试——把用户已经说清楚的话丢掉比提示重试更糟。全程静音、5 秒超时和采集中出错仍一律提示重试。
+- 端侧能力不足的机型继续用文字输入。回退时停止发布新版，或回退本次壳与资源改动并用更高 Build 重发；已提交文本仍按原协议同步。
+
+### 可复现验收
+
+1. **首次表达目标**：隔离配对账号的真机点「新建」，首次点麦克风并允许两项权限，说「我想养成晚饭后散步二十分钟的习惯」。停止后只出现可编辑草稿、发件队列无新增消息；把「二十」改成「十五」再发送，首个信封无 `goal_id`，只有一条编辑后的原话，收到回复并落到创建的目标。
+2. **语音追问与重投**：进入「聊聊这个目标」，先打字「补充：」，再说「下雨时就在家走十五分钟」。断网完成端侧转写并发送，原话显示待同步；重连后同一事件号、该目标的 `goal_id`、一条原话和该目标内的回复，重开聊天顺序一致。
+3. **权限、失败与迟到**：分别拒绝麦克风与语音识别再从设置恢复；静音后停止、取消、回桌面或来电中断、录音未结束切到另一目标再切回；换绑或重置后的迟到回调。每项核对原草稿未被改写、没有误发、录音指示已结束、可继续打字或重试。
+4. **现有输入**：两个入口用中文拼音保持候选，期间触发同步，再选词发送，核对焦点、选词与发件内容；网页演示页无麦克风。桥接回归覆盖无自动发送、重复终态、旧会话结果丢弃。`npm run check` 全绿，build 后源码与两份产物一致。
+
+### 资源版本
+
+Web 壳资源版本 158 → 159（`web/index.html` 的 `?v=`、`web/sw.js` 的 `CACHE`、原生壳 `build=` 与全部模块说明符），`ios/AlongHealth/Info.plist` 的 `CFBundleVersion` 127 → 128。新增前端文件 `web/voice-input.mjs` 同时登记到 `tools/build.mjs` 与 `web/sw.js` 的 `FILES`。
 ## 2026-12-05 对话支持上传图片（ATS-216）
 
 ### 目标与范围

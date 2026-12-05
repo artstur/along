@@ -136,6 +136,13 @@ var webReady = false
 var pendingNotificationOpen: [String: String]?
 func suppressKeyboardAssistant() {}
 func openNotification(_ payload: [String: String]) {}
+// 导航与内容进程退出要作废当前录音；这里只提供一个能编译的替身，
+// 语音采集本身由 ios/AlongHealth/Sources/VoiceInputController.swift 负责。
+final class VoiceInputControllerStub {
+    static let shared = VoiceInputControllerStub()
+    func cancelActive(code: String) {}
+}
+typealias VoiceInputController = VoiceInputControllerStub
 ${stateMachine.body}
 ${fileConstants}
 ${holderLine}

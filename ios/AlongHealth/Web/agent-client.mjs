@@ -1,4 +1,4 @@
-import {assembleEnvelope} from './event-envelope.mjs?v=160';
+import {assembleEnvelope} from './event-envelope.mjs?v=161';
 
 export const AGENT_KEY = 'along.agent.v1';
 // 事件待同步队列（docs/stage-a-tech-design.md §2.2.7，SD-4：队列落 web 层，协议层组件、不接任何 UI）。
