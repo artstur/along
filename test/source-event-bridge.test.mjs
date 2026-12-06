@@ -249,3 +249,18 @@ test('a wrong read receipt remains retryable and a matching reused response ackn
  assert.equal(f.state.results.length,1);assert.ok(f.state.errors.includes('invalid_read_receipt'));
  valid=true;await f.pump.pump(WHO);assert.equal(f.state.results.length,2);await f.pump.pump(WHO);assert.equal(f.state.results.length,2);
 });
+
+// ID.test 会把参数转成字符串：数字 5 与布尔 true 都匹配，不先判类型就会建出 goalId 为 number 的行。
+test('a non-string goal or user id is refused instead of being coerced',async()=>{
+  const {createSourceJournal}=await import('../host/source-event-bridge.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'along-journal-id-'));
+  try {
+    const journal=createSourceJournal({dir});
+    for(const bad of [5,true,['abc'],{id:'g_1'}]) {
+      assert.throws(()=>journal.current('u_1',bad),/Host source bridge unavailable/,'goalId='+JSON.stringify(bad));
+      assert.throws(()=>journal.current(bad,'g_1'),/Host source bridge unavailable/,'userId='+JSON.stringify(bad));
+    }
+    // 合法的字符串 id 仍然可用。
+    assert.equal(journal.current('u_1','g_1'),null);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
