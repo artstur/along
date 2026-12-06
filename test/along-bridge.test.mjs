@@ -299,3 +299,26 @@ test('新链路路由行必须 await：未 await 的异步处理函数会把设�
   assert.match(hostSource,/return await handleAlongNewLink\(req,res,path\)/);
   assert.doesNotMatch(hostSource,/return handleAlongNewLink\(req,res,path\);/);
 });
+
+// 4xx 可以没有 JSON 体（res.end()、Express 默认的 HTML 404）：状态码必须透传，
+// 不能因为解析失败改写成 502 —— receipt() 的 400/409/allowNotFound 白名单正是为这些状态准备的。
+test('a body-less 4xx keeps its status instead of becoming 502',async()=>{
+  const {createBridge}=await import('../host/along-bridge.mjs');
+  const original=globalThis.fetch;
+  const stub=(status,body)=>{globalThis.fetch=async()=>({status,ok:status>=200&&status<300,json:async()=>{if(body===undefined)throw new SyntaxError('Unexpected end of JSON input');return body;}});};
+  try {
+    const bridge=createBridge({url:'http://127.0.0.1:3082',token:'a'.repeat(64)});
+    stub(409,undefined);
+    assert.deepEqual(await bridge.receipt('/along-source/api/events',{value:{}}),{status:409,result:undefined},'409 原样透传');
+    stub(404,undefined);
+    assert.deepEqual(await bridge.receipt('/along-source/api/requests/status',{value:{},allowNotFound:true}),{status:404,result:undefined},'allowNotFound 的 404 原样透传');
+    stub(400,undefined);
+    assert.deepEqual(await bridge.receipt('/along-source/api/events',{value:{}}),{status:400,result:undefined},'400 原样透传');
+    // 2xx 的空体仍然是协议违例。
+    stub(200,undefined);
+    await assert.rejects(bridge.receipt('/along-source/api/events',{value:{}}),e=>e.status===502);
+    // 非白名单状态仍然按上游故障答复。
+    stub(500,undefined);
+    await assert.rejects(bridge.receipt('/along-source/api/events',{value:{}}),e=>e.status===502);
+  } finally { globalThis.fetch=original; }
+});
