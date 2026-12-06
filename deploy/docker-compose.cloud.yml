@@ -63,6 +63,9 @@ services:
     depends_on:
       anchor:
         condition: service_started
+        # 传播 Compose 的显式 restart。锚点被 recreate（容器 ID 变了）不在其中，
+        # 只能锚点与两个使用方一起重建，见 deploy/README.md 的「切换」一行。
+        restart: true
     environment:
       DSH_HOME: /var/lib/dsh
       TZ: Asia/Shanghai
@@ -93,8 +96,11 @@ services:
     healthcheck:
       # 两个探针：① 管理面自身可达；② 跳板 127.0.0.1:3083 可达。
       # ② 是**命名空间探针**：跳板跑在锚点的命名空间里，只有当本容器与锚点同处一个
-      # 命名空间时才够得着。锚点重启（换新 netns）会把本容器落在旧 netns 里——
-      # 实测后果是桥接断链且无任何报错；有了 ②，docker 会重启本容器把它拉回新 netns。
+      # 命名空间时才够得着。锚点被 recreate（换新容器 ID）会把本容器落在旧 netns 里——
+      # 实测后果是桥接断链且无任何报错。
+      # ② 只能**发现**这个问题，Docker 不会因为 unhealthy 重启容器（restart 只在进程退出时生效），
+      # 而 network_mode 在创建时就解析成锚点的容器 ID，重启本容器也不会绑到新锚点。
+      # 恢复只能是把锚点与两个使用方一起重建，见 deploy/README.md 的「切换」一行。
       # 走跳板回来的是 403（同源校验拒绝），那也说明链路是通的，所以只判「有没有响应」。
       test: ["CMD", "node", "-e", "const a=fetch('http://127.0.0.1:3082/orchestrator/api/state',{headers:{'x-orchestrator-request':'1'}}).then(r=>r.ok);const b=fetch('http://127.0.0.1:3083/').then(()=>true).catch(()=>false);Promise.all([a,b]).then(([x,y])=>process.exit(x&&y?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -147,9 +153,11 @@ services:
     healthcheck:
       # 两个探针：① 自己的 HTTPS 入口在监听；② 跳板 127.0.0.1:3083 可达。
       # ② 是**命名空间探针**：跳板跑在锚点的命名空间里，只有当 Host 与锚点同处一个
-      # 命名空间时才够得着。锚点重启后 Host 会落在旧 netns 里——宿主的 4176 端口映射
+      # 命名空间时才够得着。锚点被 recreate 后 Host 会落在旧 netns 里——宿主的 4176 端口映射
       # 随之失效（外部入口断），而 Host 自己的 4176 仍在旧 netns 里正常监听，
-      # 单一探针发现不了。有了 ②，docker 会重启 Host 把它拉回锚点当前的网络命名空间。
+      # 单一探针发现不了。
+      # ② 同样只能发现、不能自愈：Docker 不因 unhealthy 重启容器，network_mode 也不会重新解析。
+      # 恢复只能是把锚点与两个使用方一起重建，见 deploy/README.md 的「切换」一行。
       test: ["CMD", "node", "-e", "process.env.NODE_TLS_REJECT_UNAUTHORIZED='0';const a=fetch('https://127.0.0.1:4176/health').then(r=>r.ok);const b=fetch('http://127.0.0.1:3083/').then(()=>true).catch(()=>false);Promise.all([a,b]).then(([x,y])=>process.exit(x&&y?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 10s
