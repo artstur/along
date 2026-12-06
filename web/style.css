@@ -74,7 +74,7 @@ p { line-height: 1.5; }
 .task-section, .connection-section { margin-top: 32px; }
 .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
 .section-heading h2 { font-size: 18px; letter-spacing: -.25px; font-weight: 640; }
-.section-heading span { color: #9a9a9a; font-size: 12px; text-align: right; }
+.section-heading span { color: #6e6e6e; font-size: 12px; text-align: right; }
 .focus-task { padding: 23px 25px 20px; border: 1px solid #e8e8e7; border-radius: 21px; background: #fff; color: #202020; }
 .focus-task h3 { margin-top: 22px; font-size: 22px; line-height: 1.32; letter-spacing: -.4px; font-weight: 610; }
 .focus-task p { margin-top: 10px; max-width: 480px; color: #777; font-size: var(--text-body); }
@@ -86,7 +86,7 @@ p { line-height: 1.5; }
 .task-row > div { flex: 1; min-width: 0; }
 .task-row strong { font-size: var(--text-body); font-weight: 600; }
 .task-row p { margin-top: 4px; color: #737373; font-size: var(--text-caption); }
-.task-row-status { color: #a1a1a1; font-size: 12px; white-space: nowrap; }
+.task-row-status { color: #6e6e6e; font-size: 12px; white-space: nowrap; }
 
 
 .connection-card { display: flex; align-items: center; gap: 12px; padding: 16px; background: #fff; border: 1px solid #e8e8e7; border-radius: 17px; }
@@ -100,7 +100,7 @@ p { line-height: 1.5; }
 .connection-agent-action { flex: none; white-space: nowrap; }
 .connection-agent-action[href] { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .minor-action { border: 0; background: transparent; color: #727272; font-size: var(--text-caption); text-decoration: underline; text-underline-offset: 3px; padding: 8px 0; }
-footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
+footer { padding: 0 0 26px; color: #6e6e6e; text-align: center; font-size: 12px; }
 
 /* 顶部栏的个人入口：显示昵称（没有就显示身份标识或「设置」），点进去是设置页。 */
 .topbar-side { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -212,7 +212,7 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 #task-instruction-form { display: grid; gap: 12px; }
 #task-instruction-form textarea { padding-right: 15px; }
 .sheet-footnote { color: #999; margin-top: 10px; font-size: 12px; }
-#toast { position: fixed; bottom: calc(24px + env(safe-area-inset-bottom)); left: 50%; z-index: 10; transform: translateX(-50%); max-width: calc(100% - 36px); padding: 10px 14px; border-radius: 9px; background: #222; color: #fff; font-size: var(--text-caption); white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .2s; }
+#toast { position: fixed; bottom: calc(24px + env(safe-area-inset-bottom)); left: 50%; z-index: 10; transform: translateX(-50%); width: max-content; max-width: calc(100% - 36px); padding: 10px 14px; border-radius: 9px; background: #222; color: #fff; font-size: var(--text-caption); white-space: normal; opacity: 0; pointer-events: none; transition: opacity .2s; }
 #toast.show { opacity: 1; }
 
 .back-button { border: 0; background: none; color: #666; padding: 0; font-size: var(--text-body); }
@@ -308,7 +308,7 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .agent-image-preview img { display: block; width: 64px; height: 64px; object-fit: cover; border: 1px solid #e2e2e1; border-radius: 12px; }
 .agent-image-remove { position: absolute; top: -6px; right: -6px; display: grid; width: 22px; height: 22px; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #202020; color: #fff; font-size: 14px; line-height: 1; }
 .agent-image-tag { margin: 0 0 6px; color: #777; font-size: var(--text-caption); }
-.agent-disclaimer { margin: 7px 8px 0; color: #999; text-align: center; font-size: 12px; }
+.agent-disclaimer { margin: 7px 8px 0; color: #6e6e6e; text-align: center; font-size: 12px; }
 
 @media (max-width: 600px) {
   .along-native #app { scroll-padding-top: 58px; }
@@ -409,7 +409,7 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .task-detail-link { position:relative; appearance:none; border:0; background:transparent; color:#707070; font-size: 14px; font-weight:400; line-height:1.5; padding:4px 0; min-height:32px; cursor:pointer; text-decoration:none; }
 .task-detail-link::after { content:""; position:absolute; inset:-6px -4px; }
 .task-detail-link:hover { color:#555; text-decoration:none; }
-.task-detail-link:focus-visible { text-decoration:none; outline:2px solid #aaa; outline-offset:4px; border-radius:2px; }
+.task-detail-link:focus-visible { text-decoration:none; outline:2px solid #707070; outline-offset:4px; border-radius:2px; }
 .event-task-detail .goal-card { padding:20px; }
 .event-task-detail .goal-card h1 { font-size:20px; line-height:1.45; margin:8px 0 10px; }
 .event-task-detail .goal-card p { font-size: var(--text-body-large); line-height:1.65; margin:8px 0; }
@@ -457,8 +457,8 @@ footer { padding: 0 0 26px; color: #aaa; text-align: center; font-size: 12px; }
 .task-result-explanation, .task-result-full { margin-top:14px; border-top:1px solid #ececeb; padding-top:12px; }
 .task-result-explanation > summary, .task-result-full > summary { color:#777; font-size: var(--text-caption); line-height:1.7; cursor:pointer; padding:5px 0; }
 .task-result-explanation[open] > summary, .task-result-full[open] > summary { margin-bottom:10px; }
-.task-result-card summary:focus-visible, .task-result-table:focus-visible { outline:2px solid #aaa; outline-offset:3px; border-radius:2px; }
-.task-result-card .task-result-preview-label { margin-bottom:8px; font-size: 12px; color:#999; }
+.task-result-card summary:focus-visible, .task-result-table:focus-visible { outline:2px solid #707070; outline-offset:3px; border-radius:2px; }
+.task-result-card .task-result-preview-label { margin-bottom:8px; font-size: 12px; color:#6e6e6e; }
 .task-result-table { width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; margin:12px 0; }
 .task-result-table table { width:100%; border-collapse:collapse; text-align:left; }
 .task-result-table th, .task-result-table td { min-width:5em; padding:8px; border-bottom:1px solid #eee; vertical-align:top; }
