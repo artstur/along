@@ -42,9 +42,21 @@ export function safeResultPresentation(value) {
 }
 
 // Recognize a small inert Markdown subset after escaping. Links and HTML never become active.
-const inline=value=>value.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g).map(part=>part.startsWith('`')&&part.endsWith('`')
-  ?`<code>${esc(part.slice(1,-1))}</code>`:part.startsWith('**')&&part.endsWith('**')
-    ?`<strong>${esc(part.slice(2,-2))}</strong>`:esc(part)).join('');
+// Only the segments the pattern actually matched become code/strong; everything else is escaped
+// as written. Deciding by "starts and ends with the marker" instead would let an unmatched marker
+// pair with a later one: a stray backtick turns the next real code span inside out and the marker
+// characters themselves disappear from the reader's text.
+const INLINE_MARKUP=/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
+const inline=value=>{
+  let out='',last=0;
+  for (const match of value.matchAll(INLINE_MARKUP)) {
+    out+=esc(value.slice(last,match.index));
+    const part=match[0];
+    out+=part.startsWith('`')?`<code>${esc(part.slice(1,-1))}</code>`:`<strong>${esc(part.slice(2,-2))}</strong>`;
+    last=match.index+part.length;
+  }
+  return out+esc(value.slice(last));
+};
 const heading=line=>/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
 const bullet=line=>/^\s*([-*+] |\d{1,9}[.)] )(.+)$/.exec(line);
 const fence=line=>/^\s*(```+|~~~+)\s*[^\s]*\s*$/.exec(line);

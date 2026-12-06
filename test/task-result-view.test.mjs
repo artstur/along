@@ -44,6 +44,19 @@ test('tables and unclosed fences preserve their final values without activating 
   assert.match(readableResultText('~~~\n末尾没有结束围栏'),/末尾没有结束围栏<\/code><\/pre>/);
 });
 
+test('unmatched inline markers stay visible instead of collapsing into empty elements',()=>{
+  // 旧实现按「以标记开头且以标记结尾」判定代码/加粗，于是没配对的标记会被当成空元素吃掉：
+  // 读者看到的正文里那几个字符凭空消失。只有模式真正匹配到的片段才能变成 code/strong。
+  for (const [text,visible] of [['**','**'],['***','***'],['``','``'],['a``b','a``b'],['价格 ** 元','价格 ** 元']]) {
+    const html=readableResultText(text);
+    assert.match(html,new RegExp(`<p>${visible.replace(/[*`]/g,char=>'\\'+char)}</p>`),`${text} 里的标记被吃掉了：${html}`);
+    assert.doesNotMatch(html,/<(?:code|strong)><\/(?:code|strong)>/,`${text} 生成了空元素：${html}`);
+  }
+  // 配对完整的标记照旧生效。
+  assert.match(readableResultText('**重点** 与 `code`'),/<strong>重点<\/strong> 与 <code>code<\/code>/);
+  assert.match(readableResultText('`**这不是加粗**`'),/<code>\*\*这不是加粗\*\*<\/code>/);
+});
+
 test('long legacy bodies expose a labeled preview and keep every character available in full reading',()=>{
   const body='甲'.repeat(600)+'\n\n'+'😀'.repeat(120)+'\n\n真正的最后一行。';
   const html=taskResultCard({text:body});

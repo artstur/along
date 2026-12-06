@@ -345,6 +345,28 @@ test('描述文件：可以移除，不设置不可移除限制',t=>{
   assert.match(profile.xml,/<key>PayloadRemovalDisallowed<\/key>\s*<false\/>/);
 });
 
+test('描述文件：环境标识按 XML 转义，含 & 或 < 时仍是良构 plist 且带不出额外结构',t=>{
+  const f=fixture(t);
+  const rootDer=rootDerFromPem(readFileSync(join(f.ca.root,'ca.crt'),'utf8'));
+  const plain=buildRootProfile({rootDer,environment:'test',rootId:'abc123'});
+  const keys=(plain.xml.match(/<key>/g)||[]).length;
+  for (const environment of ['test&prod','a<b','x</string><key>PayloadType</key><string>com.apple.security.pkcs12']) {
+    const profile=buildRootProfile({rootDer,environment,rootId:'abc123'});
+    // 文本节点里不能留下裸 & 或裸 <：真实 plist 解析器（iOS、plistlib、libexpat）会直接拒绝这个描述文件，
+    // 而本仓的宽松解析器会把它读成「结构合规」——两个口径打架就给出了假结论。
+    const body=profile.xml.replace(/<\?xml[^>]*\?>|<!DOCTYPE[^>]*>/g,'');
+    assert.equal(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/.test(body),false,`环境标识 ${environment} 里的 & 没有转义`);
+    assert.equal(/<(?!\/?[A-Za-z!?])/.test(body),false,`环境标识 ${environment} 里的 < 没有转义`);
+    // 环境标识只是显示文字：不能靠它多带出任何 plist 结构。
+    assert.equal((profile.xml.match(/<key>/g)||[]).length,keys,`环境标识 ${environment} 改变了描述文件结构`);
+    assert.equal(verifyRootProfile({profileXml:profile.xml,rootDer}).rootDER,
+      createHash('sha256').update(rootDer).digest('hex'));
+  }
+  // 正常标识的产物不受影响：描述里不出现任何转义实体。
+  assert.doesNotMatch(plain.xml,/&(?:amp|lt|gt|quot|apos);/);
+  assert.match(plain.xml,/<string>Installs the Along test CA root certificate for TLS trust only\.<\/string>/);
+});
+
 
 
 test('云端加载：显式非CA根继续被严格拒绝',t=>{

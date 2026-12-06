@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {installDomStub} from './dom-stub.mjs';
 
 const HEALTH_KEY='along.health.v1';
-const TICKET_KEY='along.goal-ticket.v1';
 
 const healthkitState={
   version:1,source:'healthkit',

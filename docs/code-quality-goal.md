@@ -144,3 +144,47 @@ python3 docs/verification/pr-61/replay.py
 - 样式改动按 `AGENTS.md` 第 2 节同步资源版本：`node tools/bump-shell-version.mjs 100` 把 `web/index.html` 的 `?v=`、`web/sw.js` 的 `CACHE`、`ios/AlongHealth/Sources/AlongShellView.swift` 的 `build=` 与全部 `web/*.mjs` 的模块说明符一起推进到 **v100**，并重新生成 `dist/` 与 `ios/AlongHealth/Web/`（22 份产物与 `web/` 逐字节一致）。
 - **版本号说明**：本轮最初把版本推进到 v99，但主干随后合入 PR #80（聊天流时间分割线）并已占用 v99。合入主干时 `web/app.mjs:5` 与 `ios/AlongHealth/Web/app.mjs:5` 的同一行 import 冲突（#80 新增 `chatTimeline`、`captureChatAnchor`、`anchoredScrollTop`），按主干版本解决并保留这三个符号；资源版本随之推进到 **v100**——停在 v99 会让已缓存 v99 的客户端继续用 #80 的样式，本轮删除不生效。
 - 未验证事项：未安装真机、未部署公开环境、未替换线上 Host/Agent；这些流程本轮未执行，不得记为已验收。删除的样式没有任何标记使用，因此不改变渲染结果；但「渲染结果逐像素不变」未在真机或真实浏览器上复核。
+
+## 2026-12-06 主干审查第 1 轮（ATS-234）
+
+### 范围与基线
+
+- 只审 `artstur/along`；基线为 `origin/main` 的 `7b442da03538c35efb38bfbef7d66b100d025cb2`。本轮不涉及 `along-superagent`，跨仓接口未改动。
+- 审查范围：`web/`（19 个模块）、`host/`（17 个模块）、`tools/`、`deploy/`、`ios/AlongHealth/Sources/`（12 个 Swift 文件）与 `test/`（116 个用例文件）。逐份读过 `host/` 全部模块、`web/` 的共享协议与渲染模块、`web/app.mjs` 与 `web/event-workspace.mjs` 全文。
+- 死代码按本文档既有口径重跑：模块可达性、导入级、声明级、样式级与端点侧休眠。样式级与端点级零命中；导入级与声明级各命中 1 处（见下）。
+- 基线检查：`npm run check` **835** 项，829 passed / 0 failed / 6 skipped。6 项跳过都是环境门禁（`ALONG_AUTO_DEPLOY_INTEGRATION`、`ALONG_TIER2_INTEGRATION`、相邻 `along-superagent` 仓库、本机无法构造两个来源 IP），不是死代码。
+- 环境前置：检出目录没有 `node_modules` 时，`host-multi-user-isolation` 与 `host-multi-user-rebind` 会因 `proper-lockfile` 解析失败而挂住整轮检查。`npm ci` 之后两项各 0.8s 通过。这是环境缺依赖，不是代码缺陷。
+
+### 修复
+
+**1. `host/ca-profile.mjs`：描述文件里的环境标识没有按 XML 转义**
+
+`buildRootProfile` 把 `environment` 原样插进 `PayloadDescription`，而同一段里的 `displayName` 走的是 `xmlEscape`。`tools/ca-profile.mjs` 把命令行 `--environment` 直接传进来，所以带 `&` 或 `<` 的标识会产出一个**不是良构 XML** 的 `.mobileconfig`：
+
+- `--environment 'test&prod'`：工具打印全部核验摘要并写出文件，但 Python `plistlib` 报 `ExpatError: not well-formed (invalid token): line 30`，`xmllint` 报 `EntityRef: expecting ';'`。iOS 与任何真实 plist 解析器都会拒绝这个描述文件。
+- 本仓的宽松 `parsePlist` 却把它读成「结构合规」，于是 `verifyRootProfile` 给出假结论——正是本文件注释里已经警告过的「两个工具口径打架」。
+- `--environment 'x</string><key>PayloadType</key><string>com.apple.security.pkcs12'` 能靠标识带出真实 plist 结构（`verifyRootProfile` 的白名单与「只含一个 payload」会拦住它，但产物本身已经错了）。
+
+修法：`PayloadDescription` 改用 `xmlEscape(environment)`。回归 `test/ca-tls-material.test.mjs` 断言三件事——文本节点里不留裸 `&`/`<`、`<key>` 数量不随标识变化、正常标识的产物不含任何转义实体。只回退 `host/ca-profile.mjs` 时该用例失败。
+
+**2. `web/task-result-view.mjs`：未配对的行内标记被吃成空元素**
+
+`inline()` 按「以标记开头且以标记结尾」判定代码/加粗，而不是按模式是否真的匹配到。于是没配对的标记会被当成空元素吃掉：`**` 渲染成 `<strong></strong>`、`***` 渲染成 `<strong>*</strong>`、`` `` `` 渲染成 `<code></code>`——读者看到的正文里那几个字符凭空消失。
+
+修法：只把模式真正匹配到的片段转成 `code`/`strong`，其余一律转义。回归 `test/task-result-view.test.mjs` 覆盖 `**`、`***`、`` `` ``、`a``b`、`价格 ** 元` 五种输入，并钉住配对完整的标记照旧生效。只回退 `web/task-result-view.mjs` 时该用例失败。
+
+未纳入本轮：未配对反引号与**后续**真实代码片段的配对错位（`` ` `a` `` 会渲染成 `<code> </code>a\``）。那是 `` `[^`\n]+` `` 从左到右配对的固有语义，CommonMark 同样如此；改成「最短匹配优先」会改变已配对内容的边界，属于行为变更，留待单独评估。
+
+### 清理
+
+- `test/host-multi-user-rebind.test.mjs`：删除未使用的 `import vm from 'node:vm'`。
+- `test/app-clear-health.test.mjs`：删除未使用的 `const TICKET_KEY`。
+
+两处都在 `test/`，生产代码零命中，符合本文档「死代码集中在导入层与样式层」的既有结论。
+
+### 验证
+
+- `npm run check`：**837** 项，**831 passed / 0 failed / 6 skipped**（基线 835/829/0/6，新增 2 项回归）。
+- 资源版本按 `AGENTS.md` 第 2 节推进到 **v163**（`?v=`、`along-shell-v163`、`build=` 与全部 `web/*.mjs` 模块说明符），`npm run build` 后 22 份产物与 `web/` 逐字节一致。`CFBundleVersion` 仍为 154：本轮没有重新安装 App。
+- 独立解析器核对：`--environment 'test&prod'` 的产物在修复前被 `plistlib`/`xmllint` 判为不良构，修复后通过。
+- 未验证事项：未安装真机、未部署公开环境、未替换线上 Host/Agent、未在真实 iPhone 上安装描述文件；这些流程本轮未执行，不得记为已验收。
