@@ -96,8 +96,12 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
   let state=null,busy=false,inFlight=null,afterFailure=0;
   function save(updated) {
     const temp=file+'.tmp';
-    writeFileSync(temp,JSON.stringify(updated),{mode:0o600});
-    renameSync(temp,file);
+    // 落盘失败（磁盘满、权限被改）是服务端故障：答 503 并给用户可读文案，不能答 400（客户端不会重试），
+    // 也不能把服务器绝对路径回给手机。
+    try {
+      writeFileSync(temp,JSON.stringify(updated),{mode:0o600});
+      renameSync(temp,file);
+    } catch { throw new HostError('通知登记暂不可用，请稍后重试',503); }
     state=updated;
   }
   function restore() {

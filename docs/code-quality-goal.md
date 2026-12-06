@@ -254,3 +254,82 @@ RangeError: Invalid time value
 - `npm run check`：**840** 项，**834 passed / 0 failed / 6 skipped**（基线 838/832/0/6，新增 2 项回归）。
 - `swiftc -parse ios/AlongHealth/Sources/VoiceInputController.swift` 通过。
 - 未验证事项：未安装真机、未部署公开环境、未替换线上 Host/Agent；iOS 语音输入的超时分支没有真机复现（该分支要求识别器在 `endAudio()` 后 5 秒内既不给终稿也不给错误），不得记为已验收。
+
+## 2026-12-06 图片上传与状态容错第 4 轮（隔离工作树，未合并）
+
+### 范围与基线
+
+- 基线 `npm run check` **840** 项，834 passed / 0 failed / 6 skipped（HEAD `09fd577`）。现有测试没有失败，候选全部来自巡检。
+- 范围：`web/` 事件工作区与聊天图片、`web/health.mjs` 读数口径、`host/` 配对与通知登记、iOS 选图面板本地化与相机权限。
+- 改动只留在隔离工作树 `.worktrees/feat-auto-20261206-0a95722f`，未 push、未合并回主目录。
+
+### 修复
+
+**1. `web/event-workspace.mjs`：图片上传回执缺引用时静默成功，用户的原话和图片无声消失**
+
+选图发送后输入框被清空、预览被丢，消息没有发出去，也没有任何提示。`submit()` 在 `stageChatImage` 返回成功但体里没有 `attachment_id` 时静默 `return eventId`，而 `web/app.mjs` 只在 resolve 之后才清输入区、丢预览；host 把上游 200 原样透传，所以这种回执可达。修法：只有「工作区已换掉 / 已销毁」两种情况继续静默返回，缺引用时 `throw Error('图片上传未完成，请重试或移除图片')`，调用方 catch 后保留输入区并提示。回归 `test/chat-image-submit.test.mjs`（`assert.rejects`）与 `test/app-chat-image-scope.test.mjs`（app 层：失败后预览与原话都留在输入区、事件不入队）。回退 throw 后两条用例变红：`Missing expected rejection`、`失败后用户原话必须留在输入框`（actual `''` / expected 原文）。
+
+**2. `ios/AlongHealth/Info.plist`：缺相机权限说明，点「拍照」会崩**
+
+`web/app.mjs` 的选图入口是 `<input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/*">`，WKWebView 的选图面板带「拍照」；App 没有声明 `NSCameraUsageDescription` 时系统直接终止进程。已补中文说明。回归 `test/ios-chat-image-locale.test.mjs` 断言该键存在且为中文，删掉该键即变红。真机上「点拍照不再崩」未验证。
+
+**3. `web/app.mjs`：建议里的非法时区让整页 render 抛 RangeError**
+
+`cleanSuggestions` 只校验 timezone 长度，脏 IANA 名原样进本地缓存；渲染时 `eventTaskStamp` 把它交给 `Intl.DateTimeFormat` → `RangeError: Invalid time zone specified`，整页卡死，冷启动因为坏数据还在缓存里照样崩。修法：渲染层对非法时区降级为本地时区显示，尾部「（北京时间）」也只对合法时区显示。回归 `test/app-suggestion-render.test.mjs`，回退后报 `RangeError: Invalid time zone specified: Asia/Shangha`。取舍：脏建议仍留在缓存里，没有改 `cleanSuggestions` 用同文件已有的 `validTimezone` 在入库时丢弃——那会改变「建议被丢掉」的既有契约，记为遗留。
+
+**4. `web/health.mjs`：睡眠摘要算不算「读到了数据」，网页与原生口径不一致**
+
+只选睡眠、最近一夜没记录但一周有记录时，原生显示「5/7 天有记录」并允许导入；比较历史没下发（`comparisonHistoryAllowed` 为假）时网页手里只有这份摘要，设置页会说「已选 N 项，但本机读不到数值」。可达面有限：两个开关当前总是成对写入，只有在比较历史开关引入之前导入过健康数据、之后没重新导入的用户会停在这种状态。`summaryHasData` 只看标量与 `recentHistory`，没算 `sleepSummary`，而原生 `hasReadableValue`（`ios/AlongHealth/Sources/HealthModels.swift`）把它算作有数据。修法：`summaryHasData` 计入 `snapshot.sleepSummary`。两点口径说明：`workoutSummary` 不计入，因为原生门禁不含它，且 `HealthKitReader.recentWorkouts` 没有训练记录时返回 nil、有记录时 `workoutMinutes` 必非空；`setSnapshot` 里「空读数不覆盖」分支在真实 iOS 链路上不会因摘要触发（原生只在 `contextReviewAllowed` 为真时下发摘要，该分支要求新旧快照都没允许评估）。这是设备读数口径，不是 Agent 输出校验，发往 Agent 的健康数据没有变化。回归 `test/health-snapshot.test.mjs`，回退后 `睡眠摘要就是读到的数据` actual false / expected true。
+
+**5. `host/pairing.mjs`：`/pair` 的状态文件损坏答 400，并把内部文件名和解析器原文回给手机**
+
+云端 `pairing-codes.json` 被截断或写坏后所有用户都配不上，手机收到 `400` 加 `Expected property name or '}' in JSON at position 2` 或 `pairing-codes.json 格式无效`。`consumeUserCode` 直接调 `readCodeState`，普通 `Error` 被 `statusForError` 映射成 400，`host/agent-host.mjs` 又把 `error.message` 原样回给手机。修法：包成 `HostError('配对状态未就绪，请稍后重试',503)`，与同函数里用户表坏掉的口径一致；只包 `/pair` 路径，CLI 的 `issuePairingCode` / `revokePairing` 仍把真实原因抛给管理员。真实起 host 复现：修复前 `400 {"error":"Expected property name or '}' in JSON at position 2 (line 1 column 3)"}`，修复后 `503 {"error":"配对状态未就绪，请稍后重试"}`。回归 `test/host-multi-user-pairing.test.mjs`，回退即变红。
+
+**6. `host/task-notifications.mjs`：通知登记落盘失败答 400，并把服务器绝对路径回给手机**
+
+落盘失败（权限、磁盘满）时 fs 错误原样上抛，手机收到 `400` 和 `EACCES: permission denied, open '/…/notification-device.u_x.json.tmp'`。修法：`save()` 包成 `HostError('通知登记暂不可用，请稍后重试',503)`。回归 `test/host-task-notifications.test.mjs` 用只读目录夹具，root 下 `t.skip`（不再静默通过），回退即变红。
+
+### 上传图片流程的中文化
+
+现状：Web 层（`web/chat-image.mjs` 的错误文案、`web/app.mjs` 的 `aria-label="添加图片"` / `alt="已选择的图片"` / `aria-label="移除图片"` / 「已发送一张图片」）、host 返回给 app 的提示（`CHAT_IMAGE_REFUSALS` 七条与兜底、409 文案）本来就是中文；Swift 侧没有图片相关的错误文案（只有 `AlongShellView.swift` 的路径白名单），图片链路的提示都来自 Web 与 host。链路里没有 OCR、没有 `file.name` 展示。唯一的英文来源是 iOS 系统选图面板（拍照 / 照片图库 / 选择文件），它按 App 声明的本地化取语言，而工程只有 `developmentRegion = en`、没有任何 `.lproj`。
+
+改动：`ios/AlongHealth.xcodeproj/project.pbxproj` 的 `developmentRegion` 改为 `zh-Hans`、`knownRegions` 增加 `zh-Hans`、把 `zh-Hans.lproj` 以文件夹引用登记进 Resources；新增 `ios/AlongHealth/zh-Hans.lproj/Localizable.strings`（只有注释，用来向系统声明 App 支持简体中文）；`Info.plist` 加中文 `NSCameraUsageDescription`。
+
+验证：`test/ios-chat-image-locale.test.mjs` 四条（Web 文案中文、host 提示中文、iOS 声明简体中文且登记进 Resources、相机权限说明中文）；`plutil -lint` 通过；`xcodebuild -target AlongHealth -sdk iphonesimulator` `** BUILD SUCCEEDED **`，产物 `ios/build/Debug-iphonesimulator/AlongHealth.app` 内含 `zh-Hans.lproj/Localizable.strings`，`CFBundleDevelopmentRegion` 为 `zh-Hans`，`NSCameraUsageDescription` 为中文。
+
+未验证与行为变化：系统面板在真机/模拟器上的实际语言没有看（只验证了 bundle 声明与目录存在）；App 现在只声明简体中文，英文设备的系统权限弹层与选图面板也会是中文——App 界面本来就硬编码中文，这是自洽的，但属于未记录过的行为变化。
+
+### 独立核实
+
+只读核实代理结论 **PARTIAL**：七处改动方向正确、无代码类红线违反，六组「回退单条修复再跑测试」证明新测试都能钉住。它报出的每一处缺陷下落：
+
+- 健康口径注释两处与事实不符（原生门禁不含 `workoutSummary`；「把新快照丢掉」在真实 iOS 链路上不可达）→ 已改：只计 `sleepSummary`，注释与原生一致，测试里原生不会产生的组合已删。
+- `test/host-task-notifications.test.mjs` 在 root 下 `return` 导致回归静默通过 → 改为 `t.skip`。
+- 失败后「用户原话留在输入框」缺断言 → 已补，并把它提到最前单独回退验证（actual `''` / expected 原文）。
+- 第 2 条「系统面板变中文」缺效果证据 → 补了完整 `xcodebuild` 取证（产物含 `zh-Hans.lproj`）；真机仍待验。
+- 三条不钉本轮修复的断言（`/events` 不得被调用、页面不含 `Asia/Shangha`、Web/host 文案是中文）→ 保留：它们钉的是相邻不变量，回归由同用例的其它断言承担。
+- CLI 路径 `revokePairing` / `issuePairingCode` 仍抛含内部文件名的错误 → 记为遗留（面向管理员，保留真实原因更有用）。
+- `docs/` 零记录 → 本节。
+
+### 验证
+
+- `npm run check`：**849** 项，**843 passed / 0 failed / 6 skipped**（基线 840/834/0/6，新增 9 条）。
+- Web 壳资源版本按 `AGENTS.md` 第 2 节推进到 **v166**，`npm run build` 后 22 份产物与 `web/` 逐字节一致（`diff -rq web ios/AlongHealth/Web` 无差异）。`CFBundleVersion` 154→155。
+- 未验证事项：未安装真机、未部署公开环境、未替换线上 Host/Agent；系统选图面板语言与「拍照不崩」需真机复核，不得记为已验收。
+
+### 遗留（巡检发现但本轮没修）
+
+1. 期次非法时区（`web/event-workspace.mjs`）抛裸 RangeError：一页里一个坏目标让整页同步失败、账号所有目标读不到且无提示；修它要改「一页坏 = 整页坏」的既有契约。
+2. host `/sync` 的 `tasks_page.cursor` / `goal_id` 无长度上限：超长游标把 30KB URL 发给上游，431 被翻译成 502；游标是 Agent 侧 `JSON.stringify([at,id])`，不能套严格 ID 正则，需先定长度上限。
+3. 健康域目标数值不支持千分位（`web/goal-agent-core.mjs`）：「目标改成 1,200 分钟」读不出数字，用户指定数值守卫失效；修它要按 `docs/bugfix-goal-prompt.md` 第 7 节做上一版与新版差分，并与上游 `changeset.ts` 同步。
+4. 任务 ID 长度两套口径（事件契约 96 vs `web/adaptive-ui.mjs` 的 64）：65–96 字符的合法任务 ID 会让整个目标快照被丢；放宽会踩「校验只能加严」。
+5. 提案 `target` 数字字符串两套口径（`validateGoalReply` 拒 `"150"`，`adaptive-ui` 接受并归一）：上游已归一，属潜伏。
+6. 语音错误码走原型链（`web/voice-input.mjs`）：`code="constructor"` 时 toast 显示 `function Object() { [native code] }` 并误判为权限被拒；一行 `Object.hasOwn` 可修，因本轮数量上限未纳入。
+7. `loadState` 只验容器不验元素（`web/health.mjs`）：缓存 `goals:[null]` 会让 `workspace.mjs` 抛 TypeError、整个工作台渲染失败。
+8. 读体上限按字符判、注释与 nginx 按字节说：中文正文可塞约 6.9 MB（声明 2.2 MB 的 3 倍）；改量纲会收紧现有中文长对话可用长度，第 7 节明确警告。
+9. 本地单用户形态 `/pair` 写绑定未走跨进程锁，与注释不符；未构造出并发丢失更新的复现。
+10. `source-events/journal.json` 损坏时 `SourceBridgeError` 无 status → 落 400（与本轮已修两处同根因），端到端未跑通。
+11. Swift 侧仍有英文界面文案：`ios/AlongHealth/Sources/OkxConnection.swift` 的 "Secret Key" / "Passphrase"（OKX 连接页，不属图片上传链路，按范围未动）。
+12. `cleanSuggestions` 没有在入库时用 `validTimezone` 丢掉脏时区建议（本轮只在渲染层容错）。
+
+交付注意：`ios/AlongHealth/zh-Hans.lproj/` 与 `test/ios-chat-image-locale.test.mjs` 目前是未跟踪文件，而 `project.pbxproj` 已经引用 `zh-Hans.lproj`——提交时必须显式 `git add` 这两项，用 `git commit -a` 会漏掉它们并让 Xcode 构建失败。

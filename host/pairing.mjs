@@ -225,7 +225,12 @@ export function consumeUserCode(dir,code,limit,now,source) {
     catch {throw new HostError('配对用户表未就绪，请稍后重试',503);}
     if (!allowedUsers) throw new HostError('配对用户表未就绪，请稍后重试',503);
     const at=now??Date.now();
-    const state=pruneCodeState(readCodeState(dir),at);
+    // 服务端自己的状态文件坏了是服务端故障：答 503（可重试），不能答 400（客户端请求不合法），
+    // 也不能把内部文件名或 JSON 解析器原文回给手机——同函数里用户表坏掉时已经是这个口径。
+    let state;
+    try { state=readCodeState(dir); }
+    catch { throw new HostError('配对状态未就绪，请稍后重试',503); }
+    state=pruneCodeState(state,at);
     if ((state.failures[sourceKey]?.length??0)>=limit) return {ok:false,reason:'window_full'};
     const index=typeof code==='string'?state.codes.findIndex(item=>item[0]===code):-1;
     if (index<0) {

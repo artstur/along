@@ -40,6 +40,34 @@ function syncItems() {
     tasks:[task],suggestions:[suggestion]}}}];
 }
 
+// 主机给的时区只被校验了长度（web/event-workspace.mjs 的 cleanSuggestions）：拼错的时区会原样进缓存，
+// 渲染层把它交给 Intl 就抛 RangeError，整页停在旧内容上，而且冷启动照样崩。
+function syncItemsWithBadTimezone() {
+  const userId='u_suggestion',goalId='g_suggestion',taskId='t_suggestion';
+  const task={id:taskId,goalId,status:'open',content:'傍晚散步二十分钟',currentRevision:1,
+    scheduledAt:'2026-12-06T10:00:00.000Z',
+    trigger:{version:1,actor:'user',capability:'reminder',kind:'time',state:'scheduled',label:'按计划时间执行',conditions:[],notifyBefore:true}};
+  const suggestion={id:'s_timezone',version:1,sourceTaskId:taskId,expiresAt:'2026-12-31T00:00:00.000Z',
+    title:'改到明早',detail:'明早时间更合适',scheduledAt:'2026-12-06T10:00:00.000Z',timezone:'Asia/Shangha',
+    options:[{id:'opt_morning',title:'接受'}]};
+  return [{seq:1,userId,goalId,kind:'goal_updated',payload:{snapshot:{
+    goal:{id:goalId,domain:'custom',status:'active',currentRevision:1},
+    revision:{goalId,revision:1,status:'active',title:'改善活动习惯'},
+    tasks:[task],suggestions:[suggestion]}}}];
+}
+
+test('a suggestion with an invalid timezone degrades to local time instead of freezing the page',async()=>{
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
+  document.visibilityState='visible';
+  installEventBridge(syncItemsWithBadTimezone());
+  await import('../web/app.mjs?suggestion-invalid-timezone');
+  await settle();
+  const html=dom.app.innerHTML;
+  assert.match(html,/改善活动习惯/,'整页要画出来：render() 抛错时目标卡片不会出现');
+  assert.match(html,/改到明早/,'建议标题要画出来');
+  assert.doesNotMatch(html,/Asia\/Shangha/,'非法时区不得出现在界面上');
+});
+
 test('a suggestion without a scheduled time still renders instead of freezing the page',async()=>{
   const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
   document.visibilityState='visible';
