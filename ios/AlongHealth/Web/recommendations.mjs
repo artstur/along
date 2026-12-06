@@ -68,10 +68,7 @@ const date=value=>new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shangha
 export function recommendationCard(value,{eventId='',feedback=true,now=Date.now()}={}) {
   const r=safeRecommendation(value);if (!r) return '';
   const expiredIds=new Set(r.sources.filter(s=>Date.parse(s.expiresAt)<=now).map(s=>s.id));
-  // 只有「只被天气 check 引用」的来源才按「天气待更新」降级。同一来源若还被用作路线依据、
-  // 事实或开放 check，就按硬过期处理：否则路线依据已过期却只提示「天气待更新」。
-  const nonWeatherIds=new Set(r.options.flatMap(o=>[...o.sourceIds,...o.facts.flatMap(f=>f.sourceIds),...o.checks.filter(c=>c.kind!=='weather').flatMap(c=>c.sourceIds)]));
-  const weatherIds=new Set(r.options.flatMap(o=>o.checks.filter(c=>c.kind==='weather').flatMap(c=>c.sourceIds)).filter(id=>!nonWeatherIds.has(id)));
+  const weatherIds=new Set(r.options.flatMap(o=>o.checks.filter(c=>c.kind==='weather').flatMap(c=>c.sourceIds)));
   const accessIds=new Set(r.options.flatMap(o=>o.checks.filter(c=>c.kind==='access').flatMap(c=>c.sourceIds)));
   const optionSources=o=>[...o.sourceIds,...o.facts.flatMap(f=>f.sourceIds),...o.checks.flatMap(c=>c.sourceIds)];
   const referencedIds=new Set(r.options.flatMap(optionSources));
