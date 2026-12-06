@@ -359,7 +359,7 @@ async function handleAlongNewLink(req,res,path) {
     return respond(res,200,notificationService(who.userId).decorate(who,result,input));
   }
   if (path==='/sync/ack') {
-    if (!Array.isArray(input?.seqs)||input.seqs.length===0||!input.seqs.every(seq=>Number.isInteger(seq)&&seq>=1)) throw Error('同步确认序号无效');
+    if (!Array.isArray(input?.seqs)||input.seqs.length===0||!input.seqs.every(seq=>Number.isInteger(seq)&&seq>=1)) throw new HostError('同步确认序号无效',400);
     const result=await upstream(()=>bridge.call('/along-source/api/sync/ack',{value:{seqs:input.seqs},identity:who}));
     return respond(res,200,result);
   }
@@ -468,7 +468,11 @@ const server=createServer(proxySocket?{}:{key:tlsKey,cert:tlsCert},async(req,res
     }
     if (req.method==='POST'&&newLinkPaths.has(path)) return await handleAlongNewLink(req,res,path);
     return respond(res,404,{error:'未找到接口'});
-  } catch(error) { respond(res,statusForError(error),{error:error.message}); }
+  } catch(error) {
+    // 只有 HostError 的文案是给用户看的；其它异常（EACCES、TypeError 等宿主自身故障）
+    // 的 message 会带内部路径与解析器原文，不能回给手机。
+    respond(res,statusForError(error),{error:error instanceof HostError?error.message:'请求无法处理，请稍后重试'});
+  }
 });
 // 连接级防护（G-3）：两种形态一致生效（2 用户 + 容器健康检查 + 管理员 curl 的合法并发远低于上限）。
 // headersTimeout/requestTimeout 只限制接收请求的时间，60s 覆盖 /sources/device 的 2.2MB 上传。证书算法不变（rsa:3072，SD-H8）——

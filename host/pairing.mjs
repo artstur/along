@@ -1,7 +1,7 @@
 import {createHash, randomBytes, randomInt, randomUUID, timingSafeEqual} from 'node:crypto';
-import {readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
+import {closeSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {lock} from 'proper-lockfile';
 import {HostError} from './host-error.mjs';
 
@@ -169,11 +169,24 @@ function writeCodeState(dir,state) {
 
 function writeJsonAtomically(file,value) {
   const temporary=file+'.'+randomUUID();
-  writeFileSync(temporary,JSON.stringify(value),{mode:0o600,flag:'wx'});
-  try {renameSync(temporary,file);}
-  catch (error) {
+  // 写完要 fsync 文件、rename 之后要 fsync 目录：只 rename 不落盘，掉电后目标文件可能是
+  // 0 字节或半截。pairings.json 走 fail-closed 可自愈，pairing-codes.json 的 readCodeState
+  // 只放行 ENOENT，损坏后多用户形态的 /pair 与发码会永久不可用，必须人工删文件。
+  let fd,dirFd;
+  try {
+    fd=openSync(temporary,'wx',0o600);
+    writeFileSync(fd,JSON.stringify(value));
+    fsyncSync(fd);
+    closeSync(fd);fd=undefined;
+    renameSync(temporary,file);
+    dirFd=openSync(dirname(file),'r');
+    fsyncSync(dirFd);
+  } catch (error) {
     try { unlinkSync(temporary); } catch { /* Keep the write error. */ }
     throw error;
+  } finally {
+    if (fd!==undefined) try { closeSync(fd); } catch { /* Keep the write error. */ }
+    if (dirFd!==undefined) try { closeSync(dirFd); } catch { /* Keep the write error. */ }
   }
 }
 
