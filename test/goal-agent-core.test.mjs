@@ -190,3 +190,18 @@ test('the phrase corpus keeps every expected target',()=>{
     assert.equal(requestedTargetFromMessage(message,domain),expected,message);
   }
 });
+
+// 数字字符串就是那个数字：与 adaptive-ui 的指标目标共用 numberLikeTarget。
+test('a numeric-string proposal target is normalized, not rejected',()=>{
+  const base={reply:'好的',proposal:{title:'本周运动',task:'每天散步',reason:'你指定的'}};
+  for(const [target,expected] of [['120',120],['10,000',10000],[120,120]]) {
+    assert.equal(validateGoalReply({...base,proposal:{...base.proposal,target}},'health').proposal.target,expected);
+  }
+  // 范围与非数字仍然拒绝。
+  for(const target of ['10081',10081,0,-5,1.5,'abc',true,null]) {
+    assert.throws(()=>validateGoalReply({...base,proposal:{...base.proposal,target}},'health'),/目标提案不完整/);
+  }
+  // 用户在消息里指定了数值时，提案必须与之一致（归一后比较）。
+  assert.throws(()=>validateGoalReply({...base,proposal:{...base.proposal,target:'150'}},'health','把目标改成 180 分钟'),/不一致/);
+  assert.equal(validateGoalReply({...base,proposal:{...base.proposal,target:'180'}},'health','把目标改成 180 分钟').proposal.target,180);
+});

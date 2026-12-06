@@ -102,12 +102,14 @@ export function validateGoalReply(answer, domain, message) {
   if (answer.proposal != null) {
     const p = answer.proposal;
     const limit = domain === 'health' ? 10080 : 10000000;
-    const targetValid=domain==='custom' ? p.target==null : Number.isInteger(p.target) && p.target>=1 && p.target<=limit;
+    // 数字字符串就是那个数字：与 adaptive-ui 的指标目标共用 numberLikeTarget，不能各写一套。
+    const target = domain === 'custom' ? null : numberLikeTarget(p.target);
+    const targetValid=domain==='custom' ? p.target==null : Number.isInteger(target) && target>=1 && target<=limit;
     if (!targetValid ||
         typeof p.title !== 'string' || !p.title.trim() || p.title.length > 80 ||
         typeof p.task !== 'string' || !p.task.trim() || p.task.length > 120 ||
         typeof p.reason !== 'string' || !p.reason.trim() || p.reason.length > 300) throw Error('Agent 目标提案不完整');
-    proposal = {title:p.title.trim(), target:domain==='custom'?null:p.target, task:p.task.trim(), reason:p.reason.trim()};
+    proposal = {title:p.title.trim(), target, task:p.task.trim(), reason:p.reason.trim()};
   }
   const requested=requestedTargetFromMessage(message,domain);
   if (requested!=null && proposal && proposal.target!==requested) throw Error(`Along 目标数值与用户指定的 ${requested} 不一致`);

@@ -1,12 +1,12 @@
-import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=168';
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=168';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=168';
-import {validateGoalReply} from './goal-agent-core.mjs?v=168';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=168';
-import {safeRecommendation} from './recommendations.mjs?v=168';
-import {safeDataSources} from './data-sources.mjs?v=168';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=168';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=168';
+import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=169';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=169';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=169';
+import {validateGoalReply} from './goal-agent-core.mjs?v=169';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=169';
+import {safeRecommendation} from './recommendations.mjs?v=169';
+import {safeDataSources} from './data-sources.mjs?v=169';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=169';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=169';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);

@@ -38,7 +38,14 @@ export function createBridge({url,token=null}) {
         ...(value===undefined?{}:{body:JSON.stringify(value)}),signal:AbortSignal.timeout(timeout)});
     } catch(error) { throw new HostError(`Along 服务暂不可用：${error.message}`,502); }
     let result;
-    try { result=await response.json(); } catch { throw new HostError(`Along 返回了无效响应（${response.status}）`,502); }
+    try { result=await response.json(); }
+    catch {
+      // 4xx 可以没有 JSON 体（res.end()、Express 默认的 HTML 404）：状态码仍然要透传，
+      // 不能因为解析失败把它改写成 502 —— receipt() 的 400/409/allowNotFound 白名单正是为这些状态准备的。
+      // 只有 2xx 的空体才是协议违例。
+      if (response.ok) throw new HostError(`Along 返回了无效响应（${response.status}）`,502);
+      return {status:response.status,result:undefined};
+    }
     return {status:response.status,result};
   }
   const upstreamFailure=(status,result)=>new HostError(
