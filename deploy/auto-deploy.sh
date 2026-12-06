@@ -371,11 +371,16 @@ verify_paths() {
     log "WARN 没有 python3，跳过卷与配置的路径核对"
     return 0
   }
-  local cfg cfg_file
-  cfg="$(docker compose -f "$compose_file" config --format json 2>&1)" || {
-    log "ERROR docker compose config 失败：$cfg"
+  local cfg cfg_file err_file
+  # stderr 只用于失败时记录：并进 cfg 会让 compose 的任何一行警告成为 JSON 的一部分，
+  # json.load 抛错后整轮在「路径核对」这一步中止，报错还与真实原因无关。
+  err_file="$(mktemp)"
+  cfg="$(docker compose -f "$compose_file" config --format json 2>"$err_file")" || {
+    log "ERROR docker compose config 失败：$(cat "$err_file")"
+    rm -f "$err_file"
     return 1
   }
+  rm -f "$err_file"
   cfg_file="$(mktemp)"
   printf '%s' "$cfg" > "$cfg_file"
   python3 - "$cfg_file" "$release" "$WORKSPACE" \
