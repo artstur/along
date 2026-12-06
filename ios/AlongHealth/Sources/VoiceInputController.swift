@@ -163,8 +163,12 @@ final class VoiceInputController {
         }
 
         self.recognizer = recognizer
+        // 回调必须认自己创建时的会话：被新一次 start 顶掉的旧任务，cancel() 之后仍会回调，
+        // 那时 sessionId 已经是新会话、settled 也被重置为 false，不比对就会把旧任务的错误
+        // 当成新会话的终态，或者把旧录音的终稿交给新会话。
+        let owner = sessionId
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            Task { @MainActor in self?.handle(result: result, error: error) }
+            Task { @MainActor in self?.handle(sessionId: owner, result: result, error: error) }
         }
         send(.listening)
         maxDurationTimer = Timer.scheduledTimer(withTimeInterval: Self.maxDuration, repeats: false) { [weak self] _ in
@@ -175,8 +179,8 @@ final class VoiceInputController {
         }
     }
 
-    private func handle(result: SFSpeechRecognitionResult?, error: Error?) {
-        guard let sessionId, !settled else { return }
+    private func handle(sessionId owner: String, result: SFSpeechRecognitionResult?, error: Error?) {
+        guard let sessionId, sessionId == owner, !settled else { return }
         if let result {
             let text = result.bestTranscription.formattedString
             if !text.isEmpty { bestText = text }
