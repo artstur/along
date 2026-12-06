@@ -55,7 +55,7 @@ function relevant(route,detail) {
   if (route.kind==='reminder_due' && route.occurrenceId) {
     const item=snapshotOccurrence(task,route.occurrenceId);
     if (item?.weekly) return task.status==='open'&&item.result==='pending'&&item.revision===route.revision&&
-      Date.parse(item.arrangement.remind_at)===Date.parse(route.scheduledAt);
+      Date.parse(item.arrangement?.remind_at)===Date.parse(route.scheduledAt);
   }
   if (route.kind==='reminder_due') return task?.status==='open'&&task.occurrence?.id===route.occurrenceId&&
     (!task.occurrence||task.occurrence.result==='pending')&&
@@ -123,7 +123,10 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     checkBinding(who,input);
     const previous=ownsState(who)&&input.notificationScope===state.notificationScope?state:start(who,input.notificationScope);
     if (input.enabled===false) {
-      if (previous.token||previous.queue.length) save({...previous,token:null,queue:[],scheduled:[]});
+      // 关闭请求要退役这个绑定上已有的登记，即使作用域变了：作用域变化时 previous 是空壳，
+      // 只判断 previous 就不落盘，旧 token 继续收推送，而响应还报 remoteNotifications:true。
+      const current=ownsState(who)?state:previous;
+      if (current.token||current.queue.length) save({...current,token:null,queue:[],scheduled:[]});
     } else {
       if (typeof input.token!=='string'||input.token.length<2||input.token.length>1024||
           !/^(?:[0-9a-f]{2})+$/i.test(input.token)||!['development','production'].includes(input.environment))

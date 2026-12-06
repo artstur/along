@@ -498,3 +498,39 @@ test('a device receipt for another occurrence at the same time cannot suppress t
   await service.dispatch();
   assert.equal(f.sent[0]?.occurrenceId,'occ_today');
 });
+
+// 关闭请求必须退役这个绑定上已有的登记，即使作用域变了：否则旧 token 继续收推送，
+// 而响应还报 remoteNotifications:true。
+test('disabling with a changed notification scope retires the existing registration',async t=>{
+  const f=fixture(t);
+  const service=taskNotifications(f.options);
+  assert.equal(service.register(f.who,f.input).remoteNotifications,true);
+  const off=service.register(f.who,{expectedUserId:f.who.userId,notificationScope:'cd'.repeat(32),enabled:false});
+  assert.equal(off.remoteNotifications,false,'关闭后不能再报已开启');
+  const state=JSON.parse(readFileSync(join(f.dir,'notification-device.u_test.json'),'utf8'));
+  assert.equal(state.token,null,'旧 token 已退役');
+  f.pages.push(f.item(1));
+  await service.dispatch();
+  assert.equal(f.sent.length,0,'关闭后不再向旧 token 推送');
+});
+
+// 一条缺 arrangement 的 weekly occurrence 不能毒死整页：ingest 抛错会让 cursor 永不前进，
+// 该用户的远程推送永久停摆。
+test('a weekly occurrence without an arrangement is not relevant and does not stall the cursor',async t=>{
+  const f=fixture(t);
+  const service=taskNotifications(f.options);
+  service.register(f.who,f.input);
+  const malformed=f.item(1,'reminder_due');
+  malformed.payload.notification.occurrence_id='o_test';
+  malformed.payload.notification.scheduled_at=new Date(Date.UTC(2026,9,11,1,5)).toISOString();
+  malformed.payload.snapshot.tasks[0].occurrence={id:'o_test',weekly:true,result:'pending',revision:2};
+  f.pages.push(malformed);
+  await service.dispatch();
+  const state=JSON.parse(readFileSync(join(f.dir,'notification-device.u_test.json'),'utf8'));
+  assert.equal(state.cursor,1,'游标必须前进，不能被畸形快照卡住');
+  assert.deepEqual(state.queue,[],'缺 arrangement 的期次不排推送');
+  // 同一页后面的正常项仍要能送达。
+  f.pages.push(f.item(2));
+  await service.dispatch();
+  assert.deepEqual(f.sent.map(route=>route.eventId),['event:2']);
+});

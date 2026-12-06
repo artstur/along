@@ -1,12 +1,12 @@
-import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=166';
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=166';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=166';
-import {validateGoalReply} from './goal-agent-core.mjs?v=166';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=166';
-import {safeRecommendation} from './recommendations.mjs?v=166';
-import {safeDataSources} from './data-sources.mjs?v=166';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=166';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=166';
+import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=167';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=167';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=167';
+import {validateGoalReply} from './goal-agent-core.mjs?v=167';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=167';
+import {safeRecommendation} from './recommendations.mjs?v=167';
+import {safeDataSources} from './data-sources.mjs?v=167';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=167';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=167';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -1868,7 +1868,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
             ...(t.reminderPlan.repeat==='weekly'?{weekday:t.reminderPlan.weekday}:{})}:{})})));
       for (const goal of active) for (const task of scheduledTasks(goal.tasks)) {
         const o=task.occurrence;
-        if (o?.weekly&&canRemind(task,goal)&&Date.parse(o.arrangement.remind_at)>Date.now()) {
+        if (o?.weekly&&canRemind(task,goal)&&Date.parse(o.arrangement?.remind_at)>Date.now()) {
           reminders.push({goalId:goal.id,taskId:task.id,revision:o.revision,occurrenceId:o.id,body:o.arrangement.title,scheduledAt:o.arrangement.remind_at});
         }
       }
