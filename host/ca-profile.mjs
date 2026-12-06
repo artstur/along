@@ -247,7 +247,8 @@ export function verifyRootProfile({profileXml,rootDer}) {
   if(typeof profile.PayloadIdentifier!=='string'||!profile.PayloadIdentifier.trim()) throw Error('描述文件缺少 PayloadIdentifier');
   if(typeof profile.PayloadDisplayName!=='string'||!profile.PayloadDisplayName.trim()) throw Error('描述文件缺少 PayloadDisplayName');
   // 允许用户移除：设成不可移除会让 §4.3 的卸载流程失效。
-  if(profile.PayloadRemovalDisallowed===true) throw Error('描述文件不允许设置 PayloadRemovalDisallowed=true');
+  // 只认布尔 false：<string>true</string>、<integer>1</integer> 这类非布尔真值同样可能被 iOS 当作不可移除。
+  if(Object.hasOwn(profile,'PayloadRemovalDisallowed')&&profile.PayloadRemovalDisallowed!==false) throw Error('描述文件不允许设置 PayloadRemovalDisallowed=true');
   const embedded=rootPayload.PayloadContent;
   if(!Buffer.isBuffer(embedded)||!embedded.length) throw Error('描述文件缺少 PayloadContent 数据');
   if(!Buffer.isBuffer(rootDer)||!rootDer.length) throw Error('缺少用于比对的根证书');

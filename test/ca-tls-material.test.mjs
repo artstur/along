@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,symlinkSync,chmodSync,chownSync,rmSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHash,X509Certificate} from 'node:crypto';
+import {createHash,createPrivateKey,X509Certificate} from 'node:crypto';
 import {loadCloudTlsMaterial,certificateCoversHost,publicDigest,spkiDigest} from '../host/tls-material.mjs';
 import {buildRootProfile,verifyRootProfile,profileDigest,rootDerFromPem} from '../host/ca-profile.mjs';
 import {makeTestCa as makeCloudTestCa} from './cloud-ca-fixture.mjs';
@@ -380,4 +380,31 @@ test('云端加载：显式非CA根继续被严格拒绝',t=>{
   assert.equal(new X509Certificate(invalid).ca,false);
   writeFileSync(join(version,'root.crt'),invalid);
   assert.throws(()=>loadCloudTlsMaterial({stateDir:f.stateDir,host:'along.test.local'}),/根证书不是 CA/);
+});
+
+// 加密 PKCS#8 根私钥没有口令解不开，公钥比不了；但它同样不该出现在 releases/ 树里。
+test('云端加载：加密形态的根私钥同样被拒绝',t=>{
+  const f=fixture(t);
+  const version=stageRelease(f.stateDir,f.ca);
+  const encrypted=createPrivateKey(readFileSync(join(f.ca.root,'ca.key')))
+    .export({type:'pkcs8',format:'pem',cipher:'aes-256-cbc',passphrase:'test'});
+  assert.match(encrypted,/-----BEGIN ENCRYPTED PRIVATE KEY-----/);
+  writeFileSync(join(version,'ca-encrypted.key'),encrypted);
+  assert.throws(()=>loadCloudTlsMaterial({stateDir:f.stateDir,host:'along.test.local'}),/根私钥/,
+    '加密根私钥必须被识别为根私钥上服务器');
+});
+
+test('描述文件：非布尔真值的 PayloadRemovalDisallowed 同样被拒绝',t=>{
+  const f=fixture(t);
+  const rootDer=rootDerFromPem(readFileSync(join(f.ca.root,'ca.crt'),'utf8'));
+  const profile=buildRootProfile({rootDer,environment:'test',rootId:'abc123'});
+  for(const to of ['<key>PayloadRemovalDisallowed</key>\n  <string>true</string>',
+    '<key>PayloadRemovalDisallowed</key>\n  <integer>1</integer>']) {
+    const tampered=profile.xml.replace('<key>PayloadRemovalDisallowed</key>\n  <false/>',to);
+    assert.notEqual(tampered,profile.xml,'夹具前提不成立');
+    assert.throws(()=>verifyRootProfile({profileXml:tampered,rootDer}),/不允许设置 PayloadRemovalDisallowed/);
+  }
+  // 缺这个键仍然合规（iOS 默认允许移除）。
+  const without=profile.xml.replace('<key>PayloadRemovalDisallowed</key>\n  <false/>','');
+  assert.doesNotThrow(()=>verifyRootProfile({profileXml:without,rootDer}));
 });
