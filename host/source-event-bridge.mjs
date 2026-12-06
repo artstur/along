@@ -38,8 +38,14 @@ export function createSourceJournal({dir,now=Date.now}={}){
   }catch(e){if(e?.code==='ENOENT')return{version:1,sources:{},deliveries:{}};if(e instanceof SourceBridgeError)throw e;fail('journal_unavailable');}
   finally{if(fd!==undefined)closeSync(fd);}
  }
- function write(value){let fd,path;try{directory();path=join(root,'journal.'+randomBytes(8).toString('hex')+'.tmp');fd=openSync(path,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600);writeFileSync(fd,JSON.stringify(value));fsyncSync(fd);closeSync(fd);fd=undefined;renameSync(path,file);path=undefined;}catch{fail('journal_unavailable');}finally{if(fd!==undefined)closeSync(fd);if(path)try{unlinkSync(path);}catch{}}}
- function binding(userId,goalId,provider='okx'){if(!ID.test(userId??'')||!ID.test(goalId??'')||!/^[a-z][a-z0-9-]{0,40}$/.test(provider))fail('invalid_identity');return key(userId,goalId,provider);}
+ function write(value){let fd,path,dir;try{directory();path=join(root,'journal.'+randomBytes(8).toString('hex')+'.tmp');fd=openSync(path,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600);writeFileSync(fd,JSON.stringify(value));fsyncSync(fd);closeSync(fd);fd=undefined;renameSync(path,file);path=undefined;
+  // rename 之后必须 fsync 目录：否则掉电丢掉这个目录项时 read() 会把 ENOENT 当成全新 journal，
+  // retired / producerVersions / deliveries 一起消失，已吊销的连接可以重新被接受并再次产出事件。
+  dir=openSync(root,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);fsyncSync(dir);closeSync(dir);dir=undefined;}catch{fail('journal_unavailable');}finally{if(fd!==undefined)closeSync(fd);if(dir!==undefined)try{closeSync(dir);}catch{}if(path)try{unlinkSync(path);}catch{}}}
+ // ID.test 会把参数转成字符串：数字 5 与布尔 true 都匹配。必须先判类型，
+ // 否则上游返回 {id:5} 时会建出 goalId 为 number 的行并照常投递 source-event。
+ const validId=x=>typeof x==='string'&&ID.test(x);
+ function binding(userId,goalId,provider='okx'){if(!validId(userId)||!validId(goalId)||typeof provider!=='string'||!/^[a-z][a-z0-9-]{0,40}$/.test(provider))fail('invalid_identity');return key(userId,goalId,provider);}
  function getRow(db,userId,goalId,provider='okx'){const k=binding(userId,goalId,provider);return db.sources[k]??(db.sources[k]={userId,goalId,provider,generation:0,revision:0,current:null,pending:null,outbox:[],producerVersions:{},retired:[]});}
  function publish(row,state){row.current=state;row.pending=null;row.generation=Math.max(row.generation,state.generation);row.revision=Math.max(row.revision,state.revision);
   const fact=event(row,state);row.outbox=[{event:fact}];return clone(fact);

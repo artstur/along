@@ -1,4 +1,4 @@
-import {readableResultText,resultPreview} from './task-result-view.mjs?v=170';
+import {readableResultText,resultPreview} from './task-result-view.mjs?v=171';
 // A bounded optional extension to the existing message protocol. No model HTML reaches the DOM.
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const text=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
@@ -68,7 +68,10 @@ const date=value=>new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shangha
 export function recommendationCard(value,{eventId='',feedback=true,now=Date.now()}={}) {
   const r=safeRecommendation(value);if (!r) return '';
   const expiredIds=new Set(r.sources.filter(s=>Date.parse(s.expiresAt)<=now).map(s=>s.id));
-  const weatherIds=new Set(r.options.flatMap(o=>o.checks.filter(c=>c.kind==='weather').flatMap(c=>c.sourceIds)));
+  // 只有「只被天气 check 引用」的来源才按「天气待更新」降级。同一来源若还被用作路线依据、
+  // 事实或开放 check，就按硬过期处理：否则路线依据已过期却只提示「天气待更新」。
+  const nonWeatherIds=new Set(r.options.flatMap(o=>[...o.sourceIds,...o.facts.flatMap(f=>f.sourceIds),...o.checks.filter(c=>c.kind!=='weather').flatMap(c=>c.sourceIds)]));
+  const weatherIds=new Set(r.options.flatMap(o=>o.checks.filter(c=>c.kind==='weather').flatMap(c=>c.sourceIds)).filter(id=>!nonWeatherIds.has(id)));
   const accessIds=new Set(r.options.flatMap(o=>o.checks.filter(c=>c.kind==='access').flatMap(c=>c.sourceIds)));
   const optionSources=o=>[...o.sourceIds,...o.facts.flatMap(f=>f.sourceIds),...o.checks.flatMap(c=>c.sourceIds)];
   const referencedIds=new Set(r.options.flatMap(optionSources));
@@ -91,7 +94,7 @@ export function recommendationCard(value,{eventId='',feedback=true,now=Date.now(
   const sourceMap=new Map(r.sources.map((s,i)=>[s.id,{...s,n:i+1}]));
   const citations=ids=>ids.map(id=>{const s=sourceMap.get(id);return `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" aria-label="查看来源 ${s.n}：${esc(s.title)}">[${s.n}]</a>`;}).join(' ');
   const list=(title,items)=>items.length?`<p class="recommendation-label">${title}</p><ul>${items.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'';
-  const options=r.options.map(o=>`<details class="recommendation-option" data-result-disclosure="option-${esc(o.id)}"><summary><strong>${esc(o.title)}</strong><span>${optionLabel(o)}</span></summary><p>${esc(o.reason)}</p>${o.facts.length?`<dl>${o.facts.map(f=>`<div><dt>${esc(f.label)}</dt><dd>${f.sourceIds.some(id=>expiredIds.has(id))?'上次资料（待更新）：':''}${esc(f.value)} ${citations(f.sourceIds)}</dd></div>`).join('')}</dl>`:''}${o.checks.map(c=>`<p class="recommendation-check ${c.status==='risk'?'risk':''}"><strong>${c.kind==='access'?'开放与预约':'天气与警报'}</strong> · ${checkExpired(c)?(c.kind==='weather'?'天气待更新':'需重新核实')+' · 上次核对：':''}${esc(c.summary)} ${citations(c.sourceIds)}</p>`).join('')}${list('出行条件',o.conditions)}${list('尚待确认',o.unknowns)}${o.sourceIds.length?`<p class="recommendation-links">路线依据 ${citations(o.sourceIds)}</p>`:''}</details>`).join('');
+  const options=r.options.map(o=>`<details class="recommendation-option" data-result-disclosure="option-${esc(o.id)}"><summary><strong>${esc(o.title)}</strong><span>${optionLabel(o)}</span></summary><p>${esc(o.reason)}</p>${o.facts.length?`<dl>${o.facts.map(f=>`<div><dt>${esc(f.label)}</dt><dd>${f.sourceIds.some(id=>expiredIds.has(id))?'上次资料（待更新）：':''}${esc(f.value)} ${citations(f.sourceIds)}</dd></div>`).join('')}</dl>`:''}${o.checks.map(c=>`<p class="recommendation-check ${c.status==='risk'?'risk':''}"><strong>${c.kind==='access'?'开放与预约':'天气与警报'}</strong> · ${checkExpired(c)?(c.kind==='weather'?'天气待更新':'需重新核实')+' · 上次核对：':''}${esc(c.summary)} ${citations(c.sourceIds)}</p>`).join('')}${list('出行条件',o.conditions)}${list('尚待确认',o.unknowns)}${o.sourceIds.length?`<p class="recommendation-links">${o.sourceIds.some(id=>expiredIds.has(id))?'上次路线依据（待更新）：':''}路线依据 ${citations(o.sourceIds)}</p>`:''}</details>`).join('');
   const lastRetrieval=r.sources.length?new Date(Math.max(...r.sources.map(s=>Date.parse(s.retrievedAt)))).toISOString():r.retrievedAt;
   const sources=r.sources.length?`<details class="recommendation-sources" data-result-disclosure="sources"><summary>依据来源 · ${esc(date(lastRetrieval))} 检索</summary><ol>${r.sources.map(s=>`<li><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a><span>检索于 ${esc(date(s.retrievedAt))}</span>${s.publishedAt?`<span>日期线索（待核实） ${esc(date(s.publishedAt))}</span>`:''}</li>`).join('')}</ol></details>`:`<p class="goal-note">${esc(date(r.retrievedAt))} 整理 · 暂无可验证来源</p>`;
   const summary=Array.from(r.summary).length>360
