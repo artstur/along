@@ -11,7 +11,7 @@ export function requireOkxGoal(detail,who,goalId) {
   if(goal?.id!==goalId||goal.userId!==who.userId||goal.status!=='active'||
     revision?.goalId!==goalId||revision.userId!==who.userId||revision.status!=='active'||
     revision.revision!==goal.currentRevision||
-    !detail?.dataSources?.some(source=>source.provider==='okx'&&source.status==='recommended')) {
+    !detail?.dataSources?.some(source=>source?.provider==='okx'&&source.status==='recommended')) {
     throw new HostError('这个目标当前无法连接 OKX，请同步目标后重试',403);
   }
 }
@@ -21,9 +21,9 @@ export async function reconcileOkxSources(page,who,{status,readGoal,disconnect,i
   const candidates=new Set();
   for(const item of page?.items??[]) {
     const snapshot=item?.payload?.snapshot,goal=snapshot?.goal;
-    if(item.kind!=='goal_updated'||goal?.id!==item.goalId||goal.userId!==who.userId||
+    if(item?.kind!=='goal_updated'||goal?.id!==item.goalId||goal.userId!==who.userId||
       !Array.isArray(snapshot.dataSources))continue;
-    if(goal.status!=='active'||!snapshot.dataSources.some(s=>s.provider==='okx'&&s.status==='recommended'))candidates.add(goal.id);
+    if(goal.status!=='active'||!snapshot.dataSources.some(s=>s?.provider==='okx'&&s.status==='recommended'))candidates.add(goal.id);
   }
   for(const goalId of candidates) {
     if(!isCurrent())return;
@@ -33,7 +33,10 @@ export async function reconcileOkxSources(page,who,{status,readGoal,disconnect,i
     if(isCurrent())await disconnect(goalId,async()=>{
       const detail=await readGoal(goalId);
       requireOwnedSourceGoal(detail,who,goalId);
-      try {requireOkxGoal(detail,who,goalId);return false;}catch{return isCurrent();}
+      // Only the intended 403 refusal means the goal no longer needs OKX. Any other failure is an
+      // unreadable answer, and an unreadable answer must never revoke a live connection.
+      try {requireOkxGoal(detail,who,goalId);return false;}
+      catch(error) {return error instanceof HostError&&error.status===403?isCurrent():false;}
     });
   }
 }
