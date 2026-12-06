@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f6f5">
+  <meta name="description" content="Along 删除目标入口的位置与窄屏布局 Demo。">
+  <title>Along · 删除目标入口 Demo</title>
+  <link rel="icon" type="image/png" href="/web/app-icon.png">
+  <link rel="stylesheet" href="/web/style.css">
+  <link rel="stylesheet" href="/docs/delete-goal-demo/demo.css">
+</head>
+<body>
+  <div id="demo-app" class="app-shell agent-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand"><img class="brand-symbol" src="/web/app-icon.png" alt=""><span>Along</span></div>
+        <div class="topbar-side"><span class="topbar-caption">删除入口 Demo</span></div>
+      </div>
+    </header>
+    <main class="content agent-page">
+      <div class="agent-scroll">
+        <div id="goal-switch" class="goal-switch">
+          <label for="demo-goal-select">当前目标</label>
+          <div class="goal-switch-actions">
+            <div class="goal-menu" data-goal-menu>
+              <button type="button" class="goal-menu-trigger" id="demo-goal-select" aria-label="切换目标：每周运动 120 分钟" aria-haspopup="menu" aria-expanded="false" aria-controls="demo-goal-options"><span>每周运动 120 分钟</span></button>
+              <div class="goal-menu-options" id="demo-goal-options" role="menu" aria-label="目标选项" hidden>
+                <button type="button" class="goal-option" data-goal="health" role="menuitemradio" aria-checked="true" tabindex="-1"><span>每周运动 120 分钟</span></button>
+                <button type="button" class="goal-option" data-goal="finance" role="menuitemradio" aria-checked="false" tabindex="-1"><span>三个月存下 ¥10,000 应急金</span></button>
+                <button type="button" class="goal-option" data-goal="long" role="menuitemradio" aria-checked="false" tabindex="-1"><span>一个用于验证窄屏布局的特别长目标名称</span></button>
+              </div>
+            </div>
+            <button id="new-goal" class="goal-add-button" type="button">新建</button>
+          </div>
+        </div>
+
+        <button id="back" class="back-button icon-only" type="button" aria-label="返回目标" title="返回目标">
+          <svg viewBox="0 0 12 24" aria-hidden="true"><path d="M9 18l-6-6 6-6"/></svg>
+        </button>
+
+        <div id="goal-conversation">
+          <div class="agent-title">
+            <h1 id="goal-title">每周运动 120 分钟</h1>
+            <button id="delete-goal" class="goal-delete-entry" type="button">删除目标</button>
+          </div>
+          <div class="agent-messages" role="log" aria-live="polite">
+            <div class="agent-message user"><p>这周工作日晚上比较空，周末想休息。</p></div>
+            <div class="agent-message assistant"><p>可以把运动安排在工作日晚上，每次 30 分钟。周末不安排任务，保留休息时间。</p></div>
+            <div class="agent-message user"><p>可以，就按这个节奏来。</p></div>
+          </div>
+        </div>
+
+        <div id="new-goal-empty" class="new-goal-empty" hidden>
+          <h1>说说你想做什么</h1>
+          <p>说说你的想法，Along 会和你一起理清下一步。</p>
+        </div>
+      </div>
+
+      <div class="agent-composer-dock">
+        <form id="demo-form" class="agent-composer">
+          <textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" aria-label="消息" required></textarea>
+          <button class="agent-send" type="submit" aria-label="发送" disabled>↑</button>
+        </form>
+        <p class="agent-disclaimer">Along · 一起，慢慢向前</p>
+      </div>
+    </main>
+  </div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <dialog id="sheet" aria-labelledby="delete-goal-sheet-title">
+    <div class="sheet-head"><h2 id="delete-goal-sheet-title">删除目标？</h2></div>
+    <p class="sheet-copy">确认删除「<span id="delete-goal-name"></span>」吗？此操作无法撤销。</p>
+    <div class="sheet-actions">
+      <button id="delete-cancel" class="button secondary" type="button" autofocus>取消</button>
+      <button id="delete-confirm" class="button secondary destructive" type="button">确认删除</button>
+    </div>
+  </dialog>
+  <script type="module" src="/docs/delete-goal-demo/demo.mjs"></script>
+</body>
+</html>

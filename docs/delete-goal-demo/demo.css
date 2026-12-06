@@ -1,0 +1,44 @@
+/* 仅 Demo 使用：正式开发时把标题行规则并入 web/style.css。 */
+.agent-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.agent-title h1 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.goal-delete-entry {
+  flex: none;
+  min-height: 44px;
+  margin: 8px 0 0;
+  padding: 0 0 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #727272;
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: 20px;
+  white-space: nowrap;
+  transition: color .16s ease, background-color .16s ease;
+}
+.goal-delete-entry:active {
+  background: #fae9e6;
+  color: #9d4e43;
+}
+.goal-delete-entry:focus-visible {
+  outline: 2px solid #555;
+  outline-offset: 0;
+}
+@media (hover: hover) {
+  .goal-delete-entry:hover { color: #9d4e43; }
+}
+#toast {
+  white-space: normal;
+  text-align: center;
+}
+[hidden] { display: none !important; }
