@@ -188,3 +188,37 @@ python3 docs/verification/pr-61/replay.py
 - 资源版本按 `AGENTS.md` 第 2 节推进到 **v163**（`?v=`、`along-shell-v163`、`build=` 与全部 `web/*.mjs` 模块说明符），`npm run build` 后 22 份产物与 `web/` 逐字节一致。`CFBundleVersion` 仍为 154：本轮没有重新安装 App。
 - 独立解析器核对：`--environment 'test&prod'` 的产物在修复前被 `plistlib`/`xmllint` 判为不良构，修复后通过。
 - 未验证事项：未安装真机、未部署公开环境、未替换线上 Host/Agent、未在真实 iPhone 上安装描述文件；这些流程本轮未执行，不得记为已验收。
+
+## 2026-12-06 主干审查第 2 轮（ATS-234）
+
+### 范围与基线
+
+- 基线为第 1 轮合并后的 `origin/main` `83723adadfc2690aa899533d804ef45aa12e4c98`。范围仍是 `artstur/along`，不涉及 `along-superagent`。
+- 本轮补齐第 1 轮没覆盖的部分：`web/event-workspace.mjs` 后半（同步、通知清单、完成事实台账、历史翻页）、`deploy/` 的 `audit-window.mjs`、`netns-proxy.mjs`、`superagent-preset-lockdown.mjs`、全部 `deploy/*.sh` 的语法检查，以及 `ios/AlongHealth/Sources/` 的 12 个 Swift 文件。
+- 死代码按既有口径重跑：模块可达性、导入级、声明级、样式级、端点侧休眠与**未使用参数**。前五项零命中；未使用参数逐个核对后也零命中（`new Promise((_,reject)=>…)` 的 `_` 是有意占位），沿用 2026-11-27 的结论。`bash -n` 对 5 个 shell 脚本全部通过。
+- 基线检查：`npm run check` **837** 项，831 passed / 0 failed / 6 skipped。
+
+### 修复
+
+**`web/app.mjs`：没有时间的期次内建议让整页 render() 抛 RangeError**
+
+`eventTaskStamp` 先用 `Intl.DateTimeFormat.format` 算「年份要不要带出来」，再把结果交给 `formatStamp`。`formatStamp` 的契约是「无效时间显示 `—`」（它上面的注释写明：Intl 格式化无效日期会抛 RangeError，整个 render() 挂掉，界面停在旧页面上再也动不了），但 `eventTaskStamp` 在委托之前就先踩了这条红线——`undefined` 会变成 `new Date(undefined)`，直接抛错。
+
+可达路径：目标内的建议在带 `occurrenceId` 时**不要求** `scheduledAt`（`web/event-workspace.mjs` 的 `cleanSuggestions` 只在 `occurrenceId` 缺省时才校验时间与时区），而 `suggestionChoices` 只要建议有 `title` 就会渲染 `eventTaskStamp(s.scheduledAt, s.timezone)`。实测调用链：
+
+```
+eventTaskStamp → suggestionChoices → occurrenceCard → eventTaskCard → eventWorkspacePage → render
+RangeError: Invalid time value
+```
+
+后果是整页不重画：`app.innerHTML` 停在旧内容上，期次卡片与建议都不出现，用户看到的是上一个画面。
+
+修法：`eventTaskStamp` 只在日期有效时才算年份，`formatStamp` 返回 `—` 时直接返回（不再拼时区后缀）。回归 `test/app-suggestion-render.test.mjs` 用 DOM 桩拉起真实 `web/app.mjs`，喂一条「有标题、无 `scheduledAt`」的期次内建议，断言期次卡片与建议区块都画出来；只回退 `web/app.mjs` 时该用例以 `RangeError: Invalid time value` 失败。
+
+同一形状下 `s.timezone` 缺失不会有问题（`zone` 退化为空对象）；`esc(s.detail)` 对 `undefined` 返回空串，也不会漏出字面量 `undefined`。
+
+### 验证
+
+- `npm run check`：**838** 项，**832 passed / 0 failed / 6 skipped**（基线 837/831/0/6，新增 1 项回归）。
+- 资源版本按 `AGENTS.md` 第 2 节推进到 **v164**，`npm run build` 后 22 份产物与 `web/` 逐字节一致。`CFBundleVersion` 仍为 154：本轮没有重新安装 App。
+- 未验证事项：未安装真机、未部署公开环境、未替换线上 Host/Agent；这些流程本轮未执行，不得记为已验收。
