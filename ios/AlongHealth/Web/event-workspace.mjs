@@ -1,12 +1,12 @@
-import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=169';
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=169';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=169';
-import {validateGoalReply} from './goal-agent-core.mjs?v=169';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=169';
-import {safeRecommendation} from './recommendations.mjs?v=169';
-import {safeDataSources} from './data-sources.mjs?v=169';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=169';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=169';
+import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=170';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=170';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=170';
+import {validateGoalReply} from './goal-agent-core.mjs?v=170';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=170';
+import {safeRecommendation} from './recommendations.mjs?v=170';
+import {safeDataSources} from './data-sources.mjs?v=170';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=170';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=170';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -1439,6 +1439,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     const next=recoverPending();
     const generation=workspaceVersion();
     const composingScope=draftScope(next);
+    const beforeGoal=next.activeGoalId, beforeDraft=next.drafts[composingScope]??'';
     if (!next.activeGoalId) next.composing=true;
     const hasImage=Boolean(image);
     const eventId=hasImage?newEventId():undefined;
@@ -1479,6 +1480,9 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       ...(hasImage?{hasImage:true}:{}),
       ...(absoluteTime(assembled.envelope.occurred_at)?{sentAt:assembled.envelope.occurred_at}:{})};
     // The queue is already durable even if this display cache cannot be written.
+    // next 是上传**之前**的整份快照：上传期间用户换目标或改草稿时，写回 next 会把这些改动回滚。
+    // 队列已落盘，这次不写显示缓存，下一次同步会补上这条消息。
+    if (state.activeGoalId!==beforeGoal||(state.drafts[composingScope]??'')!==beforeDraft) { onChange(); return receipt.event_id; }
     try { save(next); } catch { state=next; }
     onChange();
     return receipt.event_id;
