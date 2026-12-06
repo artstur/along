@@ -222,3 +222,35 @@ RangeError: Invalid time value
 - `npm run check`：**838** 项，**832 passed / 0 failed / 6 skipped**（基线 837/831/0/6，新增 1 项回归）。
 - 资源版本按 `AGENTS.md` 第 2 节推进到 **v164**，`npm run build` 后 22 份产物与 `web/` 逐字节一致。`CFBundleVersion` 仍为 154：本轮没有重新安装 App。
 - 未验证事项：未安装真机、未部署公开环境、未替换线上 Host/Agent；这些流程本轮未执行，不得记为已验收。
+
+## 2026-12-06 主干审查第 3 轮（ATS-234）
+
+### 范围与基线
+
+- 基线为第 2 轮合并后的 `origin/main` `b1faefaa42a115612d5953ebc6a3a37beac9209a`。范围仍是 `artstur/along`。
+- 本轮补齐前两轮没覆盖的部分：`ios/AlongHealth/Sources/` 的 12 个 Swift 文件（4919 行）、`deploy/public-ip-certificate.py`、`deploy/superagent-seed.mjs`、`deploy/superagent-start.sh` 与 `deploy/superagent-profile.patch.yml`。
+- 死代码按既有口径重跑：模块可达性、导入级、声明级、样式级、端点侧休眠与未使用参数，全部零命中。`bash -n` 对 5 个 shell 脚本通过；`swiftc -parse` 对改动的 Swift 文件通过。
+- 基线检查：`npm run check` **838** 项，832 passed / 0 failed / 6 skipped。
+- 本轮没有改动 `web/`，因此不推进 Web 壳资源版本（仍为 v164），也不重新生成 `dist/` 与 `ios/AlongHealth/Web/`。
+
+### 修复
+
+**1. `ios/AlongHealth/Sources/VoiceInputController.swift`：超时把已识别的原话丢掉**
+
+`handle(result:error:)` 写明口径：「已经识别出文字就按成功交付，没有文字才让网页提示重试——把用户已经说清楚的话丢掉比提示重试更糟。」但 `stop()` 装的超时定时器直接 `fail(code: "timeout")`，不看 `bestText`：停止采集后 5 秒内既没有终稿也没有错误时，用户已经说清楚的话被丢弃，网页只看到「语音识别没有完成，请重试」。
+
+修法：超时走新的 `finishAfterStop()`，与识别器以错误收尾同一口径——有已识别文字就 `settle`，没有才 `fail(code: "timeout")`。回归 `test/ios-voice-input.test.mjs` 断言 `stop()` 不再无条件 `fail`，且 `finishAfterStop()` 先看 `bestText`；只回退 Swift 文件时该用例失败。Swift 侧按本仓既有做法只做静态核对（`swiftc -parse` 校验语法），真机行为由真机验收覆盖。
+
+**2. `host/source-event-bridge.mjs`：`reconcile` 的目标 id 校验放过了非字符串**
+
+`found.some(g=>!ID.test(g))` 里的 `ID` 是 `/^[A-Za-z0-9][A-Za-z0-9_-]{0,100}$/`，而 `ID.test(undefined)` 与 `ID.test(null)` 都为真——`RegExp.test` 会把参数转成字符串，`"undefined"` / `"null"` 恰好是合法形状。于是这一层「挡掉畸形 id」的检查对非字符串完全无效，`undefined` 会进 `goals`，随后按它去查授权与快照（`encodeURIComponent(undefined)` → 请求 `/along-source/api/goals/undefined`）。
+
+同一文件里其余同类检查都用 `??''`（`requestValid`、`validSourceStamp`、`binding`），宿主自己的 `listGoals` 也是 `g?.id??''`。修法：改成 `ID.test(g??'')`，与全文件口径一致。回归 `test/source-event-bridge.test.mjs` 用一个 `listGoals` 返回 `[undefined]` 的适配器，断言 `pump` 上报 `invalid_source_goals` 且不拿它去查授权；只回退 `host/source-event-bridge.mjs` 时该用例失败。
+
+现状影响：生产路径的 `listGoals`（`createHostSourceEventBridge`）已经严格校验，所以这是纵深防御失效而非线上可达的越权；本轮按「校验口径必须一致」修掉。
+
+### 验证
+
+- `npm run check`：**840** 项，**834 passed / 0 failed / 6 skipped**（基线 838/832/0/6，新增 2 项回归）。
+- `swiftc -parse ios/AlongHealth/Sources/VoiceInputController.swift` 通过。
+- 未验证事项：未安装真机、未部署公开环境、未替换线上 Host/Agent；iOS 语音输入的超时分支没有真机复现（该分支要求识别器在 `endAudio()` 后 5 秒内既不给终稿也不给错误），不得记为已验收。

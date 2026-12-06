@@ -51,6 +51,24 @@ test('权限、后台与中断都会终止本次录音',()=>{
   assert.match(controller,/interruptionNotification/,'音频中断要作废');
 });
 
+test('停止采集后没等到终稿：有已识别文字就交付，不丢用户的原话',()=>{
+  // 与识别器以错误收尾同一口径：把用户已经说清楚的话丢掉比提示重试更糟。
+  // 超时只是没等到终稿，不是用户没说——所以超时分支必须先看 bestText。
+  const stop=controller.match(/func stop\(sessionId: String\) \{[\s\S]*?\n    \}/)?.[0]??'';
+  assert.ok(stop,'要有 stop 入口');
+  assert.match(stop,/self\?\.finishAfterStop\(\)/,'超时不能直接 fail：要先按已识别文字决定交付还是重试');
+  assert.doesNotMatch(stop,/self\?\.fail\(code: "timeout"\)/,'超时不能无条件丢弃已识别文字');
+  const finish=controller.match(/private func finishAfterStop\(\) \{[\s\S]*?\n    \}/)?.[0]??'';
+  assert.ok(finish,'要有超时收口');
+  assert.match(finish,/guard let sessionId, !settled else \{ return \}/,'终态之后不再处理');
+  assert.match(finish,/if stopping, !bestText\.trimmingCharacters\(in: \.whitespacesAndNewlines\)\.isEmpty \{\s*settle\(sessionId: sessionId, text: bestText\)/,
+    '有已识别文字就按成功交付');
+  assert.match(finish,/\} else \{\s*fail\(code: "timeout"\)/,'没有文字才让网页提示重试');
+  // 日志仍然只记状态与错误码。
+  const logs=[...controller.matchAll(/print\("Along voice:([^"]*)"/g)].map(match=>match[1]);
+  for(const line of logs) assert.doesNotMatch(line,/text|bestText/,'日志不能带上识别文本');
+});
+
 test('语音桥只在 along://app 主框架生效，且只认当前 WebView',()=>{
   assert.match(shell,/controller\.add\(context\.coordinator, name: "alongSpeech"\)/,'要注册专用消息处理器');
   const script=shell.match(/static let speechBridgeScript = """([\s\S]*?)"""/)?.[1]??'';
