@@ -100,3 +100,17 @@ test('仅发图片时的默认文字在发送前可见，沿用非空文本约�
   assert.ok(DEFAULT_IMAGE_TEXT.length <= 800);
   assert.equal(validateEnvelope({...base, payload: {event_type: 'along.user_message', text: DEFAULT_IMAGE_TEXT, attachment_id: 'img_a'}}), null);
 });
+
+// 编码失败不是「图片太大」：把用户引向裁剪/换图，而真实原因是画布或编码器出错。
+test('an encoder that throws or yields no bytes reports a processing failure, not an oversize image',async()=>{
+  const {prepareChatImage,CHAT_IMAGE_ERRORS}=await import(new URL('../web/chat-image.mjs',import.meta.url));
+  const io=(encode)=>({
+    decode:async()=>({width:100,height:80,source:{},release(){}}),
+    canvas:()=>({getContext:()=>({drawImage(){}})}),
+    encode,
+  });
+  await assert.rejects(prepareChatImage({type:'image/jpeg'},io(async()=>{throw Error('canvas too large')})),new RegExp(CHAT_IMAGE_ERRORS.encode));
+  await assert.rejects(prepareChatImage({type:'image/jpeg'},io(async()=>new Uint8Array(0))),new RegExp(CHAT_IMAGE_ERRORS.encode));
+  // 对照：确实产出了字节但每一档都超限，仍然说图片太大。
+  await assert.rejects(prepareChatImage({type:'image/jpeg'},io(async()=>new Uint8Array(2*1024*1024))),new RegExp(CHAT_IMAGE_ERRORS.tooLarge));
+});
