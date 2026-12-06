@@ -77,7 +77,19 @@ final class VoiceInputController {
         stopCapture()
         send(.transcribing)
         finalTimer = Timer.scheduledTimer(withTimeInterval: Self.finalResultTimeout, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.fail(code: "timeout") }
+            Task { @MainActor in self?.finishAfterStop() }
+        }
+    }
+
+    /// 停止采集后没等到终稿：与识别器以错误收尾同一口径——已经识别出文字就按成功交付，
+    /// 没有文字才让网页提示重试。把用户已经说清楚的话丢掉比提示重试更糟，
+    /// 超时只是没等到终稿，不是用户没说。
+    private func finishAfterStop() {
+        guard let sessionId, !settled else { return }
+        if stopping, !bestText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            settle(sessionId: sessionId, text: bestText)
+        } else {
+            fail(code: "timeout")
         }
     }
 

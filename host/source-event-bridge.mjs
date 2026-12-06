@@ -125,7 +125,10 @@ export function createSourceEventBridge({journal,connection,bridge,endpoint,stil
  async function reconcile(who){
   for(const [provider,adapter] of Object.entries(providers)){
    const goals=new Set(journal.sources(who.userId).filter(s=>s.provider===provider).map(s=>s.goalId));
-   const found=await adapter.listGoals(who);if(!Array.isArray(found)||found.some(g=>!ID.test(g)))fail('invalid_source_goals');
+   // 非字符串的 id 必须在这里挡住：ID.test(undefined) 会把 "undefined" 当成合法 id 放过去，
+   // 于是 goals 里多出一个 undefined，后面按它去查授权与快照。宿主自己的 listGoals 用的是
+   // g?.id??''（见 createHostSourceEventBridge），这一层与它同口径。
+   const found=await adapter.listGoals(who);if(!Array.isArray(found)||found.some(g=>!ID.test(g??'')))fail('invalid_source_goals');
    for(const goalId of found)goals.add(goalId);
    for(const goalId of goals){
     if(!active(who))return;

@@ -13,6 +13,22 @@ const WHO={userId:'u_00112233',deviceId:'d_00112233'},GOAL='g_source_goal',OTHER
 const CREDENTIALS={apiKey:'synthetic-source-key',secretKey:'synthetic-source-secret',passphrase:'synthetic-source-pass'};
 const NOW=Date.parse('2026-11-18T01:00:00Z');
 function temp(t){const dir=mkdtempSync(join(tmpdir(),'along-source-bridge-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));return dir;}
+test('非字符串的目标 id 在 reconcile 入口就被挡住，不会拿它去查授权',async t=>{
+ // ID.test(undefined) 为真（"undefined" 是合法形状），所以旧写法 found.some(g=>!ID.test(g))
+ // 放过了非字符串 id；goals 里多出 undefined 后会按它去查授权与快照。
+ const journal=createSourceJournal({dir:temp(t)});
+ const errors=[],authorized=[];
+ const pump=createSourceEventBridge({journal,endpoint:'http://127.0.0.1',stillBound:()=>true,
+  bridge:{call:async()=>({requests:[]})},
+  onError:code=>errors.push(code),
+  adapters:{okx:{authorized:async(_who,goalId)=>{authorized.push(goalId);return false;},
+   lookup:async()=>null,hasSaved:async()=>false,
+   listGoals:async()=>[undefined]}}});
+ try{await pump.pump(WHO);}finally{pump.close();}
+ assert.deepEqual(errors,['invalid_source_goals'],'非字符串 id 要按 invalid_source_goals 上报');
+ assert.deepEqual(authorized,[],'不能拿非字符串 id 去查授权');
+});
+
 test('a slow source scan leaves another user free to pump without duplicating the first scan',async t=>{
  const other={userId:'u_44556677',deviceId:'d_44556677'};
  const journal=createSourceJournal({dir:temp(t)});
