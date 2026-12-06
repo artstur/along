@@ -28,3 +28,26 @@ test('an empty read on a device without data still leaves the snapshot empty',()
   assert.equal(summaryHasData(empty.snapshot),false);
   assert.equal(empty.snapshot.workoutMinutes,null);
 });
+
+// 撤销授权时旧快照正是带着 contextReviewAllowed 的：拿它当「空读有意义」的代理，
+// 恰好在最常见的撤销场景下把保护关掉。
+test('a revoked read does not wipe a summary that was collected with context review allowed',()=>{
+  const state=setSnapshot(initialState(),{steps:6000,workoutMinutes:75,contextReviewAllowed:true},'healthkit');
+  assert.equal(summaryHasData(state.snapshot),true);
+  const revoked=setSnapshot(state,{steps:null,workoutMinutes:null,selectedTypes:[],contextReviewAllowed:false},'healthkit');
+  assert.equal(revoked.snapshot.steps,6000,'撤销授权后的空读数不该清掉已有摘要');
+  assert.equal(revoked.snapshot.workoutMinutes,75);
+});
+
+// Number('') 与 Number(' ') 都是 0：会把「没读到」显示成「0 步」，并让空读保护失效。
+test('a blank or non-numeric reading is missing, not zero',()=>{
+  const blank=setSnapshot(initialState(),{steps:'',weightKg:' ',workoutMinutes:true},'healthkit');
+  assert.equal(blank.snapshot.steps,null);
+  assert.equal(blank.snapshot.weightKg,null);
+  assert.equal(blank.snapshot.workoutMinutes,null);
+  assert.equal(summaryHasData(blank.snapshot),false);
+  // 真实数字与数字字符串仍然照收。
+  const real=setSnapshot(initialState(),{steps:6000,workoutMinutes:'75'},'healthkit');
+  assert.equal(real.snapshot.steps,6000);
+  assert.equal(real.snapshot.workoutMinutes,75);
+});

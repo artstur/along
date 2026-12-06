@@ -1,4 +1,4 @@
-import {cleanHealthContext} from './contextual-planning.mjs?v=168';
+import {cleanHealthContext} from './contextual-planning.mjs?v=169';
 export const KEY = 'along.health.v1';
 export const initialState = () => ({version: 1, source: null, snapshot: null, goals: []});
 export function loadState(raw) {
@@ -17,7 +17,9 @@ export function summaryHasData(snapshot) {
 }
 export function setSnapshot(state, input, source) {
   if (!['demo', 'healthkit'].includes(source)) throw Error('未知数据来源');
-  const optionalNumber = value => value == null ? null : Number(value);
+  // 只收 number 与非空字符串：Number('') 与 Number(' ') 都是 0，会把「没读到」显示成「0 步」，
+  // 也会让下面的空读保护失效（0 != null 算有数据）。布尔、数组、对象一律按缺失处理。
+  const optionalNumber = value => value == null ? null : (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) ? Number(value) : null;
   const data = {steps: optionalNumber(input?.steps), workoutMinutes: optionalNumber(input?.workoutMinutes), workoutCount: optionalNumber(input?.workoutCount), weightKg: optionalNumber(input?.weightKg), sleepMinutes: optionalNumber(input?.sleepMinutes), activeEnergyKcal: optionalNumber(input?.activeEnergyKcal), restingHeartRate: optionalNumber(input?.restingHeartRate), wristTemperatureC: optionalNumber(input?.wristTemperatureC)};
   if (Object.values(data).some(value => value !== null && (!Number.isFinite(value) || value < 0))) throw Error('健康数据格式不正确');
   if ((data.restingHeartRate != null && data.restingHeartRate > 250) || (data.wristTemperatureC != null && data.wristTemperatureC > 45) || (data.activeEnergyKcal != null && data.activeEnergyKcal > 20000)) throw Error('健康数据超出合理范围');
@@ -30,7 +32,8 @@ export function setSnapshot(state, input, source) {
     comparisonHistoryAllowed:source==='healthkit'&&input?.contextReviewAllowed===true&&context.comparisonHistoryAllowed,
     ...(source==='healthkit'&&input?.contextReviewAllowed===true&&context.recentHistory?{recentHistory:context.recentHistory}:{}),updatedAt:new Date().toISOString()};
   // 空读数（撤销授权、读取失败）不等于「用户没有数据」，不能拿它覆盖已经有的摘要。
-  if (!summaryHasData(snapshot) && summaryHasData(state.snapshot) &&
-    state.snapshot.contextReviewAllowed!==true && !snapshot.contextReviewAllowed) return state;
+  // 不看 contextReviewAllowed：撤销授权时旧快照正是带着这个授权的，用它当「空读有意义」的
+  // 代理，恰好在最常见的撤销场景下把保护关掉。
+  if (!summaryHasData(snapshot) && summaryHasData(state.snapshot)) return state;
   return {...state, source, snapshot};
 }
