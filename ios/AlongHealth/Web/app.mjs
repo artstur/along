@@ -1,15 +1,15 @@
-import {requestCopy} from './execution-continuity.mjs?v=163';
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=163';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=163';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=163';
-import {recommendationCard} from './recommendations.mjs?v=163';
-import {dataSourceProvider} from './data-sources.mjs?v=163';
-import {taskResultBodyRelevant} from './task-results.mjs?v=163';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=163';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=163';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=163';
-import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=163';
-import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=163';
+import {requestCopy} from './execution-continuity.mjs?v=164';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=164';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=164';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=164';
+import {recommendationCard} from './recommendations.mjs?v=164';
+import {dataSourceProvider} from './data-sources.mjs?v=164';
+import {taskResultBodyRelevant} from './task-results.mjs?v=164';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=164';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=164';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=164';
+import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=164';
+import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=164';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -932,8 +932,14 @@ function eventTaskStamp(value,timezone) {
   const zone=timezone?{timeZone:timezone}:{};
   const year=new Intl.DateTimeFormat('en-US',{year:'numeric',...zone});
   const date=new Date(value);
-  const stamp=formatStamp(value,{...(year.format(date)!==year.format(new Date())?{year:'numeric'}:{}),
+  // formatStamp 的口径是「无效时间显示 —」。年份要不要带出来必须先算，但不能让无效日期进
+  // Intl.format：那会抛 RangeError，整个 render() 挂掉，界面停在旧页面上再也动不了
+  // （与 formatStamp 上方注释同一条红线）。主机可以给出没有时间的记录：目标内的建议在
+  // 带 occurrenceId 时不要求 scheduledAt（event-workspace.mjs 的 cleanSuggestions）。
+  const crossYear=Number.isFinite(date.getTime())&&year.format(date)!==year.format(new Date());
+  const stamp=formatStamp(value,{...(crossYear?{year:'numeric'}:{}),
     month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',...zone});
+  if (stamp==='—') return stamp;
   const localZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
   return timezone&&timezone!==localZone?`${stamp}（${timezone==='Asia/Shanghai'?'北京时间':timezone}）`:stamp;
 }
