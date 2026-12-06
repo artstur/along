@@ -111,7 +111,9 @@ echo "=== 1) 按手册安装（安装器生成 /etc/along-auto-deploy.env）"
 echo "  配置里的服务账号: $(grep '^ALONG_DEPLOY_STATE_USER=' /etc/along-auto-deploy.env)"
 echo "  配置里的工作区:   $(grep '^ALONG_DEPLOY_WORKSPACE=' /etc/along-auto-deploy.env)"
 echo "  unit 里的账号:    $(grep '^User=' /etc/systemd/system/along-auto-deploy.service)"
-echo "  机器上的定时器:  $(systemctl list-timers along-auto-deploy.timer --all --no-pager 2>/dev/null | grep -c along-auto-deploy.timer || echo 0) 条（应为 0：调度归 Multica）"
+# grep -c 命中 0 条时仍打印一个 0 并以 1 退出，再叠 `|| echo 0` 就会输出两行 0；先吞掉退出码。
+timer_count="$(systemctl list-timers along-auto-deploy.timer --all --no-pager 2>/dev/null | grep -c along-auto-deploy.timer || true)"
+echo "  机器上的定时器:  ${timer_count:-0} 条（应为 0：调度归 Multica）"
 
 # 隔离栈的编排/镜像/容器/探活地址：写进同一个配置（这就是配置面）
 cat >> /etc/along-auto-deploy.env <<ENV
