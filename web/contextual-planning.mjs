@@ -1,7 +1,9 @@
 // Facts and transport only. Whether a change matters, and what to do about it,
 // are decisions made by the Super Agent, not thresholds in this module.
 const TYPES=['workout','steps','weight','sleep','activeEnergy','restingHeartRate','wristTemperature'];
-const METRICS={workoutMinutes:['workout',10080],workoutCount:['workout',1000],sleepMinutes:['sleep',1440],
+// 每个指标的上限：[所属类型, 最大值]。导出给 health.mjs 的快照校验用同一份，
+// 否则快照能存下 1e15 步而 context 里是 null，前端展示与 Agent 看到的口径不一致。
+export const METRICS={workoutMinutes:['workout',10080],workoutCount:['workout',1000],sleepMinutes:['sleep',1440],
   steps:['steps',200000],weightKg:['weight',1000],activeEnergyKcal:['activeEnergy',20000],
   restingHeartRate:['restingHeartRate',250],wristTemperatureC:['wristTemperature',45]};
 const number=(v,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=max?v:null;

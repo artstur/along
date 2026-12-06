@@ -1,4 +1,4 @@
-import {cleanHealthContext} from './contextual-planning.mjs?v=169';
+import {cleanHealthContext, METRICS} from './contextual-planning.mjs?v=170';
 export const KEY = 'along.health.v1';
 export const initialState = () => ({version: 1, source: null, snapshot: null, goals: []});
 export function loadState(raw) {
@@ -22,7 +22,9 @@ export function setSnapshot(state, input, source) {
   const optionalNumber = value => value == null ? null : (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) ? Number(value) : null;
   const data = {steps: optionalNumber(input?.steps), workoutMinutes: optionalNumber(input?.workoutMinutes), workoutCount: optionalNumber(input?.workoutCount), weightKg: optionalNumber(input?.weightKg), sleepMinutes: optionalNumber(input?.sleepMinutes), activeEnergyKcal: optionalNumber(input?.activeEnergyKcal), restingHeartRate: optionalNumber(input?.restingHeartRate), wristTemperatureC: optionalNumber(input?.wristTemperatureC)};
   if (Object.values(data).some(value => value !== null && (!Number.isFinite(value) || value < 0))) throw Error('健康数据格式不正确');
-  if ((data.restingHeartRate != null && data.restingHeartRate > 250) || (data.wristTemperatureC != null && data.wristTemperatureC > 45) || (data.activeEnergyKcal != null && data.activeEnergyKcal > 20000)) throw Error('健康数据超出合理范围');
+  // 上限用 contextual-planning 的同一份 METRICS：原来只挡 3 个字段，steps / workoutMinutes /
+  // workoutCount / weightKg / sleepMinutes 能存下 1e15，而 context 里同一指标是 null。
+  if (Object.entries(data).some(([key,value]) => value !== null && value > METRICS[key][1])) throw Error('健康数据超出合理范围');
   const selectedTypes=source==='healthkit' && Array.isArray(input?.selectedTypes) ? input.selectedTypes.filter(type=>['steps','workout','activeEnergy','weight','restingHeartRate','wristTemperature','sleep'].includes(type)) : null;
   const context=cleanHealthContext({...input,selectedTypes});
   const background=source==='healthkit'&&input?.contextReviewAllowed===true&&input?.backgroundReviewAllowed===true&&

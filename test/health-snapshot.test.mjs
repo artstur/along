@@ -51,3 +51,14 @@ test('a blank or non-numeric reading is missing, not zero',()=>{
   assert.equal(real.snapshot.steps,6000);
   assert.equal(real.snapshot.workoutMinutes,75);
 });
+
+// 快照与 context 用同一份上限：原来只挡 3 个字段，其余 5 个能存下 1e15 而 context 里是 null。
+test('every summary field shares the context bounds',()=>{
+  for(const [key,value] of [['steps',1e15],['workoutMinutes',1e9],['workoutCount',1e9],['weightKg',1e9],['sleepMinutes',1e9]])
+    assert.throws(()=>setSnapshot(initialState(),{[key]:value},'healthkit'),/超出合理范围/,`${key}=${value} 应被拒绝`);
+  // 边界值仍然照收。
+  const ok=setSnapshot(initialState(),{steps:200000,workoutMinutes:10080,workoutCount:1000,weightKg:1000,sleepMinutes:1440},'healthkit');
+  assert.equal(ok.snapshot.steps,200000);
+  assert.equal(ok.snapshot.workoutMinutes,10080);
+  assert.equal(ok.snapshot.sleepMinutes,1440);
+});
