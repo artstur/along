@@ -32,6 +32,8 @@
 - [OKX 只读连接](okx-readonly-connection.md)：现行规则已迁到[设备数据来源](device-data-sources.md)，本文只保留 Mac 采集与凭证保存的历史兼容契约。
 - [Along Agent 决策](https://github.com/artstur/along-superagent/blob/main/docs/along/000-decisions.md)、[目标架构](https://github.com/artstur/along-superagent/blob/main/docs/along/001-architecture.md)及[实施范围](https://github.com/artstur/along-superagent/blob/main/docs/along/003-implementation.md)：已定边界、设计目标与已实现范围分开查阅。
 
+- [删除目标入口设计与实现](delete-goal-design.md)：已有目标对话页的删除入口、二次确认与删除链路；入口位置与窄屏布局的独立 Demo 在 `docs/delete-goal-demo/`。
+
 ## 兼容与历史参考
 
 - [云端部署设计](cloud-deploy-multi-user.md)与[公网安全加固记录](cloud-security-hardening.md) · 保留早期编排和安全决策，现行部署见[部署手册](../deploy/README.md)。
