@@ -4,7 +4,6 @@ import {spawn, spawnSync} from 'node:child_process';
 import {request as tlsRequest} from 'node:https';
 import {createServer} from 'node:http';
 import net from 'node:net';
-import vm from 'node:vm';
 import {createHash, generateKeyPairSync} from 'node:crypto';
 import {mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';

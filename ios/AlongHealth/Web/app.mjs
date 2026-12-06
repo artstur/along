@@ -1,15 +1,15 @@
-import {requestCopy} from './execution-continuity.mjs?v=162';
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=162';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=162';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=162';
-import {recommendationCard} from './recommendations.mjs?v=162';
-import {dataSourceProvider} from './data-sources.mjs?v=162';
-import {taskResultBodyRelevant} from './task-results.mjs?v=162';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=162';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=162';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=162';
-import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=162';
-import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=162';
+import {requestCopy} from './execution-continuity.mjs?v=163';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=163';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=163';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=163';
+import {recommendationCard} from './recommendations.mjs?v=163';
+import {dataSourceProvider} from './data-sources.mjs?v=163';
+import {taskResultBodyRelevant} from './task-results.mjs?v=163';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=163';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=163';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=163';
+import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=163';
+import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=163';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');

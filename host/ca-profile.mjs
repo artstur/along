@@ -155,7 +155,7 @@ export function buildRootProfile({rootDer,environment,rootId}) {
 ${base64Lines(rootDer)}
       </data>
       <key>PayloadDescription</key>
-      <string>Installs the Along ${environment} CA root certificate for TLS trust only.</string>
+      <string>Installs the Along ${xmlEscape(environment)} CA root certificate for TLS trust only.</string>
       <key>PayloadDisplayName</key>
       <string>${xmlEscape(displayName)}</string>
       <key>PayloadIdentifier</key>
