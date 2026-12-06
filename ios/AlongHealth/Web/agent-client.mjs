@@ -1,4 +1,4 @@
-import {assembleEnvelope} from './event-envelope.mjs?v=166';
+import {assembleEnvelope} from './event-envelope.mjs?v=167';
 
 export const AGENT_KEY = 'along.agent.v1';
 // 事件待同步队列（docs/stage-a-tech-design.md §2.2.7，SD-4：队列落 web 层，协议层组件、不接任何 UI）。
@@ -115,7 +115,10 @@ async function sendQueuedEvent(config, item, onRejected, onTerminal) {
   if(eventAuthorities.has(config.userId)&&eventAuthorities.get(config.userId)!==authority(config)||
     !pendingEvents(config).some(row=>row.event_id===item.event_id&&JSON.stringify(row.envelope)===envelope))
     return {event_id:item.event_id,status:'retry',error:'投递归属或事件已更新'};
-  if(receipt?.event_id!==item.event_id)return {event_id:item.event_id,status:'retry',error:'回执事件不匹配'};
+  // 终态回执可以不带事件号：Host 把 Along Agent 的归属拒绝原样透传（{status:'rejected',reason:'not_found'}，
+  // 见 test/pairing-host-verify.test.mjs）。只有事件号存在且不符才不采信；缺号若也按 retry 处理，
+  // 这一项会永远留在队列里、flushEventQueue 每次都在它上面 break，整条队列被堵死且失败台账无记录。
+  if(receipt?.event_id!==undefined&&receipt.event_id!==item.event_id)return {event_id:item.event_id,status:'retry',error:'回执事件不匹配'};
   const taskId=item.envelope?.kind==='task.completed'&&!item.envelope.payload?.occurrence_id&&typeof item.envelope.task_id==='string'?item.envelope.task_id:undefined;
   if (receipt?.status === 'accepted' || receipt?.status === 'duplicate') {
     onTerminal?.(item.envelope,receipt);

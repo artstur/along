@@ -161,7 +161,8 @@ function payloadReason(envelope) {
   const extra = Object.keys(payload).filter(key => key !== 'event_type');
   if (envelope.event_type === 'along.user_message') {
     // ATS-216：图片字节先经有界入口上传，事件只带服务端给的小引用；其余字段一律不收（strict 口径不变）。
-    if (extra.length > 2 || extra[0] !== 'text' || (extra.length === 2 && extra[1] !== 'attachment_id')) return 'user_message 载荷字段不符';
+    // 字段集合校验不依赖键插入顺序：服务端 zod object 与顺序无关，本地更严会让合法信封被误拒。
+    if (extra.length > 2 || !extra.includes('text') || (extra.length === 2 && !extra.includes('attachment_id'))) return 'user_message 载荷字段不符';
     if (!textBetween(payload.text, 1, 800) || payload.text.trim() === '') return 'user_message 原话为空或超长';
     if (payload.attachment_id !== undefined && !isId(payload.attachment_id)) return 'attachment_id 无效';
     return null;

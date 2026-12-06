@@ -267,3 +267,45 @@ test('本次操作与 Agent 使用同一组有效及无效信封',async()=>{
   const cases=JSON.parse(await readFile(new URL('./fixtures/occurrence-actions.json',import.meta.url),'utf8'));
   for (const {event,valid} of cases) assert.equal(assembleEnvelope(event).ok,valid);
 });
+
+// 终态回执可以不带事件号：Host 把 Along Agent 的归属拒绝原样透传为 {status:'rejected',reason:'not_found'}
+// （test/pairing-host-verify.test.mjs 钉住这个形状）。缺号若也按 retry 处理，这一项永远留在队列里，
+// flushEventQueue 每次都在它上面 break —— 整条队列被堵死，失败台账也没有记录。
+test('BC-08-02：不带事件号的终态回执按终态终结，不堵死队列', async () => {
+  storage.clear();
+  bridge(() => {
+    const error = Error('rejected');
+    error.receipt = {status: 'rejected', reason: 'not_found'};
+    throw error;
+  });
+  const outcome = await queueEvent(CONFIG, {...USER_MESSAGE(), event_id: 'evt-noid'});
+  assert.deepEqual(outcome, {ok: true, event_id: 'evt-noid', queued: true, status: 'rejected', reason: 'not_found'});
+  assert.deepEqual(pending(), [], '被拒事件不再重试');
+  assert.deepEqual(readEventFailures().map(f => ({event_id: f.event_id, status: f.status, reason: f.reason})),
+    [{event_id: 'evt-noid', status: 'rejected', reason: 'not_found'}]);
+  // 队列里排在它后面的项必须还能送达。
+  bridge(() => ({status: 'accepted', event_id: 'evt-next'}));
+  await queueEvent(CONFIG, {...USER_MESSAGE(), event_id: 'evt-next'}, {send: false});
+  const after = await flushEventQueue(CONFIG);
+  assert.equal(after.pending, 0, '后续项不被前面的终态回执堵住');
+});
+
+test('BC-08-02：事件号存在但不符仍然不采信', async () => {
+  storage.clear();
+  bridge(() => {
+    const error = Error('rejected');
+    error.receipt = {status: 'rejected', event_id: 'evt-other', reason: 'invalid_envelope'};
+    throw error;
+  });
+  const outcome = await queueEvent(CONFIG, {...USER_MESSAGE(), event_id: 'evt-mine'});
+  assert.equal(outcome.status, 'retry');
+  assert.equal(pending().length, 1, '回执不是这一项的，保留待同步');
+});
+
+test('user_message 载荷字段集合校验不依赖键插入顺序', () => {
+  const assembled = assembleEnvelope({...USER_MESSAGE(),
+    payload: {event_type: 'along.user_message', attachment_id: 'img_1', text: '看图'}});
+  assert.equal(assembled.ok, true, 'attachment_id 在 text 之前也合法');
+  assert.equal(assembleEnvelope({...USER_MESSAGE(),
+    payload: {event_type: 'along.user_message', text: '看图', note: '多余'}}).ok, false, '多余字段仍然拒绝');
+});
