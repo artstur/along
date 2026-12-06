@@ -21,7 +21,9 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
-	<string>154</string>
+	<string>155</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Along 在你选择「拍照」时打开相机，拍下的照片只在你点发送后随这条消息上传。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Along 在你点麦克风时录音，把你的话转成文字填进聊天输入框；音频只在本机处理，不会上传。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

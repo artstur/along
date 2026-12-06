@@ -52,6 +52,22 @@ test('loadUsers：缺失返回 null（本地形态），格式无效抛错不静
   } finally {cleanup();}
 });
 
+test('consumeUserCode：状态文件损坏是服务端故障（503），不回显内部文件名或解析器原文',async()=>{
+  const {dir,cleanup}=tempDir('along-codes-corrupt-');
+  try {
+    writeUsers(dir,[{userId:USER_A,label:'A'}]);
+    for (const broken of ['{ this is not json',JSON.stringify({failures:{},codes:'nope'})]) {
+      writeFileSync(join(dir,'pairing-codes.json'),broken,{mode:0o600});
+      await assert.rejects(consumeUserCode(dir,'12345678',10,undefined,'127.0.0.1'),error=>{
+        assert.equal(error.status,503,'服务端状态坏了要答 503，不能答 400（客户端会当成自己发错了，不再重试）');
+        assert.match(error.message,/稍后重试/,'要给用户可读的提示');
+        assert.doesNotMatch(error.message,/pairing-codes|JSON|position/,'不能把内部文件名或解析器原文回给手机');
+        return true;
+      });
+    }
+  } finally {cleanup();}
+});
+
 test('readPairings：文件即绑定的唯一事实来源（G-5/SD-H15）——缺失/损坏按空表 fail-closed，纯读不回写',()=>{
   const {dir,cleanup}=tempDir('along-read-pairings-');
   try {

@@ -8,7 +8,7 @@ test('the paired Host registers notification devices and dispatches without a ph
   assert.match(source,/setInterval\(.*dispatchNotifications/);
 });
 
-import {mkdtempSync,statSync,rmSync} from 'node:fs';
+import {mkdtempSync,statSync,rmSync,chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {taskNotifications} from '../host/task-notifications.mjs';
@@ -29,6 +29,22 @@ function fixture(t) {
       goal:{id:'g_test',status:'active',currentRevision:2},tasks:[{id:'t_test',goalId:'g_test',status:'open',currentRevision:2,content:'private task'}]}}});
   return {options,dir,input,who,pages,sent,item,tick:ms=>{clock+=ms;}};
 }
+test('a state directory that cannot be written answers 503 without leaking the server path',async t=>{
+  if (process.getuid?.()===0) return t.skip('root 不受目录权限限制，这条在 root 下无法成立');
+  const f=fixture(t);
+  chmodSync(f.dir,0o500);
+  // 夹具自己的清理可能先跑，目录已删时这次恢复要能容忍。
+  t.after(()=>{try{chmodSync(f.dir,0o700);}catch{}});
+  const service=taskNotifications(f.options);
+  assert.throws(()=>service.register(f.who,f.input),error=>{
+    assert.equal(error.status,503,'落盘失败是服务端故障：不能答 400（客户端不会重试）');
+    assert.match(error.message,/稍后重试/);
+    assert.doesNotMatch(error.message,/\/|notification-device/,'不能把服务器路径回给手机');
+    return true;
+  });
+  chmodSync(f.dir,0o700);
+});
+
 test('offline retry, duplicate event, process restart and repeated phone sync preserve one routing receipt',async t=>{
   const f=fixture(t);
   const one=taskNotifications(f.options);

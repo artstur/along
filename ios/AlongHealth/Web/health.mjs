@@ -1,4 +1,4 @@
-import {cleanHealthContext} from './contextual-planning.mjs?v=164';
+import {cleanHealthContext} from './contextual-planning.mjs?v=166';
 export const KEY = 'along.health.v1';
 export const initialState = () => ({version: 1, source: null, snapshot: null, goals: []});
 export function loadState(raw) {
@@ -7,7 +7,12 @@ export function loadState(raw) {
 }
 const SUMMARY_KEYS=['steps','workoutMinutes','workoutCount','weightKg','sleepMinutes','activeEnergyKcal','restingHeartRate','wristTemperatureC'];
 export function summaryHasData(snapshot) {
+  // 口径与原生 hasReadableValue（ios/AlongHealth/Sources/HealthModels.swift）一致：睡眠摘要也算读到的数据。
+  // 只选睡眠、最近一夜没记录但一周有记录时，原生允许导入；比较历史没下发（comparisonHistoryAllowed 为假）
+  // 时网页手里只有这份摘要，会说「本机读不到数值」。
+  // workoutSummary 不计入：原生门禁不含它，且它非空时 workoutMinutes 必然非空（HealthKitReader.recentWorkouts）。
   return !!snapshot && (SUMMARY_KEYS.some(key=>snapshot[key]!=null)||
+    snapshot.sleepSummary!=null||
     Object.values(snapshot.recentHistory||{}).some(pair=>pair?.recent?.value!=null||pair?.previous?.value!=null));
 }
 export function setSnapshot(state, input, source) {
