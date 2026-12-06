@@ -66,8 +66,9 @@ function commandVerify(args) {
 }
 
 const [command,...rest]=process.argv.slice(2);
-const args=parseArgs(rest);
 try {
+  // parseArgs 也要在 try 里：参数写错时给可读信息，而不是抛未捕获异常打堆栈。
+  const args=parseArgs(rest);
   if(command==='profile') commandProfile(args);
   else if(command==='verify') commandVerify(args);
   else throw Error('用法：node tools/ca-profile.mjs <profile|verify> [--root root.crt] [--environment env] [--out file]');
