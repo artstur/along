@@ -57,7 +57,22 @@ const inline=value=>{
   }
   return out+esc(value.slice(last));
 };
-const heading=line=>/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+// 标题行：前缀用正则、尾部闭合标记手工回退。原来 `(.+?)\s*#*\s*$` 在「# 开头 + 长空格串 +
+// 末尾非空格非 #」的行上灾难性回溯（实测 3000 空格 3.9 s，16000 字符上限外推数分钟），
+// 上游结果正文即可冻结页面主线程。
+const HEADING_PREFIX=/^\s{0,3}#{1,6}\s+/;
+const heading=line=>{
+  const prefix=HEADING_PREFIX.exec(line);
+  if(!prefix)return null;
+  const rest=line.slice(prefix[0].length);
+  let end=rest.length;
+  while(end>0&&/\s/.test(rest[end-1]))end--;
+  const beforeHashes=end;
+  while(end>0&&rest[end-1]==='#')end--;
+  if(end<beforeHashes)while(end>0&&/\s/.test(rest[end-1]))end--;
+  const text=rest.slice(0,end)||rest;
+  return text?{1:text}:null;
+};
 const bullet=line=>/^\s*([-*+] |\d{1,9}[.)] )(.+)$/.exec(line);
 const fence=line=>/^\s*(```+|~~~+)\s*[^\s]*\s*$/.exec(line);
 const tableCells=line=>line.trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(cell=>cell.trim());
