@@ -47,3 +47,16 @@ test('the Agent Host reads the body with the shared reader',()=>{
   assert.match(agentHostSource,/readJsonBody\(req,32_000\)/,'Agent 宿主要用共享的读体实现');
   assert.doesNotMatch(agentHostSource,/text\+=chunk/,'不能再逐块 toString');
 });
+
+// 畸形 JSON 不能把 V8 解析器原文（含请求体片段）回给手机。
+test('a malformed JSON body answers a fixed message instead of the parser text',async()=>{
+  const {readJsonBody}=await import('../host/request-body.mjs');
+  const body=async text=>{const req=(async function*(){yield Buffer.from(text,'utf8');})();return readJsonBody(req,1000);};
+  for(const text of ['{"a":}','']) {
+    const error=await body(text).then(()=>null,error=>error);
+    assert.equal(error?.status,400,`${JSON.stringify(text)} 应答 400`);
+    assert.equal(error?.message,'请求体不是有效的 JSON');
+    assert.doesNotMatch(error?.message??'',/Unexpected token|is not valid JSON/,'不能带解析器原文');
+  }
+  assert.deepEqual(await body('{"a":1}'),{a:1});
+});
