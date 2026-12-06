@@ -1,12 +1,12 @@
-import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=164';
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=164';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=164';
-import {validateGoalReply} from './goal-agent-core.mjs?v=164';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=164';
-import {safeRecommendation} from './recommendations.mjs?v=164';
-import {safeDataSources} from './data-sources.mjs?v=164';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=164';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=164';
+import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=166';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=166';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=166';
+import {validateGoalReply} from './goal-agent-core.mjs?v=166';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=166';
+import {safeRecommendation} from './recommendations.mjs?v=166';
+import {safeDataSources} from './data-sources.mjs?v=166';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=166';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=166';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -1452,7 +1452,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
         if (disposed||generation!==workspaceVersion()) return eventId;
         throw Error(error?.message||'图片上传失败，请重试或移除图片');
       }
-      if (disposed||generation!==workspaceVersion()||!id(staged?.attachment_id)) return eventId;
+      if (disposed||generation!==workspaceVersion()) return eventId;
+      // 服务端收了图却没给引用：这条消息发不出去。必须抛出来——调用方收到成功会清空输入区、
+      // 丢掉预览，用户的原话和图片就无声消失了（工作区换掉的那两种情况才静默返回）。
+      if (!id(staged?.attachment_id)) throw Error('图片上传未完成，请重试或移除图片');
       image={...image,attachmentId:staged.attachment_id};
     }
     const assembled=assembleEnvelope({...(eventId?{event_id:eventId}:{}),event_type:'along.user_message',occurred_at:new Date().toISOString(),

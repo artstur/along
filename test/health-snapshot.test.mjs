@@ -12,6 +12,17 @@ test('an empty HealthKit read does not wipe the summary already on the device',(
   assert.equal(real.source,'healthkit');
 });
 
+test('a sleep summary counts as data: the web must agree with the native import gate',()=>{
+  // 只选睡眠、最近一夜没有记录但一周有记录：原生 hasReadableValue 允许导入（sleepSummary != nil）。
+  // 比较历史没下发时网页手里只有这份摘要，也必须认它，否则设置页会说「本机读不到数值」，
+  // 和原生显示的「5/7 天有记录」矛盾。
+  const sleepOnly={selectedTypes:['sleep'],capturedAt:'2026-12-06T09:00:00Z',contextReviewAllowed:true,
+    sleepSummary:{windowDays:7,daysWithData:5,averageMinutes:470,averageThroughAt:'2026-12-06T09:00:00Z',
+      latestWindowOpen:true,latestNightMinutes:null,previousNightMinutes:430}};
+  const adopted=setSnapshot(initialState(),sleepOnly,'healthkit');
+  assert.equal(summaryHasData(adopted.snapshot),true,'睡眠摘要就是读到的数据');
+});
+
 test('an empty read on a device without data still leaves the snapshot empty',()=>{
   const empty=setSnapshot(initialState(),{steps:null,workoutMinutes:null},'healthkit');
   assert.equal(summaryHasData(empty.snapshot),false);

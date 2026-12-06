@@ -51,14 +51,16 @@ test('上传失败时消息不入队，并给出可读提示',async()=>{
   assert.equal(calls.some(call=>call.path==='/events'),false,'上传失败不得继续入队事件');
 });
 
-test('上传回执缺引用时同样不入队',async()=>{
-  const {workspace}=setup(input=>{
+test('上传回执缺引用时同样不入队，并且要让调用方知道这次没发出去',async()=>{
+  const {calls,workspace}=setup(input=>{
     if (input.path==='/chat/images/stage') return {expires_at:'2026-12-05T09:00:00Z'};
     if (input.path==='/events') return {status:'accepted',event_id:input.body.event_id};
     return syncPage;
   });
-  await workspace.submit('看看这张图',image);
+  // 静默返回会让调用方当作发送成功：输入区被清空、图片被丢弃，用户的话和图一起没了。
+  await assert.rejects(workspace.submit('看看这张图',image),/图片上传未完成/);
   assert.equal(pendingEvents(config).length,0);
+  assert.equal(calls.some(call=>call.path==='/events'),false,'没有图片引用就不得入队事件');
 });
 
 test('纯文本发送不上传图片，行为与改动前一致',async()=>{
