@@ -1,4 +1,4 @@
-import {readFileSync,renameSync,writeFileSync} from 'node:fs';
+import {closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {HostError} from './host-error.mjs';
 import {taskResultRelevant,resultEvidence} from '../web/task-results.mjs';
@@ -98,10 +98,23 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     const temp=file+'.tmp';
     // 落盘失败（磁盘满、权限被改）是服务端故障：答 503 并给用户可读文案，不能答 400（客户端不会重试），
     // 也不能把服务器绝对路径回给手机。
+    // 写完 fsync 文件、rename 后 fsync 目录：只 rename 不落盘，掉电后 restore() 会读到 0 字节或半截
+    // JSON（SyntaxError 没有 .code，走「重新建立」分支），下一次 register() 用空壳覆盖磁盘，
+    // token / cursor / queue / seen / scheduled / deletedGoals 全部静默丢失。
+    let fd,dirFd;
     try {
-      writeFileSync(temp,JSON.stringify(updated),{mode:0o600});
+      fd=openSync(temp,'w',0o600);
+      writeFileSync(fd,JSON.stringify(updated));
+      fsyncSync(fd);
+      closeSync(fd);fd=undefined;
       renameSync(temp,file);
+      dirFd=openSync(dir,'r');
+      fsyncSync(dirFd);
     } catch { throw new HostError('通知登记暂不可用，请稍后重试',503); }
+    finally {
+      if (fd!==undefined) try { closeSync(fd); } catch { /* keep the 503 */ }
+      if (dirFd!==undefined) try { closeSync(dirFd); } catch { /* keep the 503 */ }
+    }
     state=updated;
   }
   function restore() {
