@@ -1,15 +1,15 @@
-import {requestCopy} from './execution-continuity.mjs?v=169';
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=169';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=169';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=169';
-import {recommendationCard} from './recommendations.mjs?v=169';
-import {dataSourceProvider} from './data-sources.mjs?v=169';
-import {taskResultBodyRelevant} from './task-results.mjs?v=169';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=169';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=169';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=169';
-import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=169';
-import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=169';
+import {requestCopy} from './execution-continuity.mjs?v=170';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=170';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=170';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=170';
+import {recommendationCard} from './recommendations.mjs?v=170';
+import {dataSourceProvider} from './data-sources.mjs?v=170';
+import {taskResultBodyRelevant} from './task-results.mjs?v=170';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=170';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=170';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=170';
+import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=170';
+import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=170';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -137,6 +137,9 @@ function disconnectEventWorkspace() {
   eventWorkspace?.dispose();
   eventWorkspace=null;
   eventWorkspaceBinding=null;
+  // 提交在途时工作区被换掉或断开：提交自己的 finally 只在 eventWorkspace===workspace 时复位，
+  // 不在这里清掉，agentBusy 会永远为 true，发送键与选图入口恒为 disabled。
+  agentBusy=false;agentBusyOwner=null;
   okxStates.clear();okxPending.clear();okxStale.clear();
   focusedEventRecommendation=null;selectedEventTaskId=null;pendingNotificationOpen=null;settledNotificationId=null;taskListEntry=null;
   waitingForSavedGoal=false;
