@@ -545,7 +545,9 @@ enum ReaderError: LocalizedError {
         while let event = (state["pending"] as? [[String: Any]])?.first {
             guard types == selected, !types.isEmpty, try connection().0 == c else { return }
             if !HealthEventOutbox.permitted(event, types: types) {
-                var held = state["held"] as? [[String: Any]] ?? []; held.append(event); state["held"] = held
+                // 与 DeviceEventQueue.advance 同口径：held 必须有上限，否则每次终态回执都把完整事件体
+                // 追加进去且永不裁剪，单事件开销也随之变成 O(held 体积)。
+                var held = state["held"] as? [[String: Any]] ?? []; held.append(event); state["held"] = Array(held.suffix(100))
                 var pending = state["pending"] as? [[String: Any]] ?? []; pending.removeFirst(); state["pending"] = pending
                 try save(state); continue
             }
@@ -565,7 +567,7 @@ enum ReaderError: LocalizedError {
                   try JSONSerialization.data(withJSONObject: first, options: [.sortedKeys]) == JSONSerialization.data(withJSONObject: event, options: [.sortedKeys])
             else { return }
             if HealthEventOutbox.terminal(event, receipt: receipt) {
-                var held = state["held"] as? [[String: Any]] ?? []; held.append(["event": event, "receipt": receipt]); state["held"] = held
+                var held = state["held"] as? [[String: Any]] ?? []; held.append(["event": event, "receipt": receipt]); state["held"] = Array(held.suffix(100))
             } else if !HealthEventOutbox.acknowledged(event, by: receipt) { throw AgentBridgeError.invalidConfiguration }
             var pending = state["pending"] as? [[String: Any]] ?? []; pending.removeFirst(); state["pending"] = pending
             try save(state) // A failed save causes a safe same-id duplicate next time.
