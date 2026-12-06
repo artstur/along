@@ -98,7 +98,12 @@ function assertNoRootKey(dir,root) {
     for(const pem of text.match(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g)||[]) {
       let key;
       try { key=createPrivateKey(pem); }
-      catch { continue; } // 不是本机支持的私钥格式：不是根私钥，也不是我们的叶私钥。
+      catch {
+        // 加密私钥没有口令解不开，公钥比不了；但 releases/ 树里本来只该有可解析的叶私钥，
+        // 加密形态的私钥无法证明不是根私钥，按根私钥上服务器处理。
+        if(/-----BEGIN ENCRYPTED PRIVATE KEY-----/.test(pem)) suspicious.push(entry);
+        continue;
+      }
       let publicKey;
       try { publicKey=createPublicKey(key).export({type:'spki',format:'der'}); }
       catch { continue; }

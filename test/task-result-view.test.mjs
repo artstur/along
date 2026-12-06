@@ -88,3 +88,21 @@ test('a sync redraw preserves expanded sections, keyboard focus and scroll only 
   assert.equal(restoreResultReading(root,reading),false);assert.equal(after[1].open,false);assert.equal(after[1].summary.focused,false);
   assert.equal(captureResultReading({querySelector:()=>null}),null);
 });
+
+// 上游结果正文可冻结页面主线程：原来的标题正则 `(.+?)\s*#*\s*$` 在这种行上灾难性回溯。
+test('a heading-shaped line with a long space run stays linear',()=>{
+  const line='# a'+' '.repeat(8000)+'b';
+  const started=process.hrtime.bigint();
+  const html=readableResultText(line);
+  const ms=Number(process.hrtime.bigint()-started)/1e6;
+  assert.ok(ms<1000,`标题行解析耗时 ${ms.toFixed(1)} ms，超过 1 s 说明仍在回溯`);
+  assert.equal(html,`<h3>a${' '.repeat(8000)}b</h3>`,'整行是标题正文，闭合标记只在行尾生效');
+});
+
+test('closing hashes and surrounding spaces are trimmed from a heading',()=>{
+  assert.equal(readableResultText('## Title ##'),'<h3>Title</h3>');
+  assert.equal(readableResultText('### 标题  ###  '),'<h3>标题</h3>');
+  assert.equal(readableResultText('## a # b ##'),'<h3>a # b</h3>');
+  assert.equal(readableResultText('####### 七级不是标题'),'<p>####### 七级不是标题</p>');
+  assert.equal(readableResultText('    #### 缩进四格不是'),'<p>    #### 缩进四格不是</p>');
+});

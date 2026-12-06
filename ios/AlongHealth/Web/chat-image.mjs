@@ -81,14 +81,18 @@ export async function prepareChatImage(file, io = browserImageIo()) {
     const attempts = preferred === 'image/png'
       ? [['image/png', undefined], ...JPEG_QUALITIES.map(quality => ['image/jpeg', quality])]
       : JPEG_QUALITIES.map(quality => ['image/jpeg', quality]);
+    // 编码抛错或产出 0 字节都不是「超限」：只有确实产出了字节且每一档都超限，才说图片太大。
+    let produced=false;
     for (const [mediaType, quality] of attempts) {
       let bytes;
       try { bytes = await io.encode(canvas, mediaType, quality); }
       catch { continue; }
-      if (bytes.length > 0 && bytes.length <= CHAT_IMAGE_MAX_BYTES) {
+      if (bytes.length === 0) continue;
+      produced=true;
+      if (bytes.length <= CHAT_IMAGE_MAX_BYTES) {
         return { mediaType, bytes: bytes.length, width: size.width, height: size.height, dataBase64: encodeBase64(bytes) };
       }
     }
-    throw Error(CHAT_IMAGE_ERRORS.tooLarge);
+    throw Error(produced ? CHAT_IMAGE_ERRORS.tooLarge : CHAT_IMAGE_ERRORS.encode);
   } finally { decoded.release?.(); }
 }
