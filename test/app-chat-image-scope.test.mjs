@@ -41,7 +41,7 @@ function installImageStubs(decodeGate=async()=>{}) {
   };
 }
 
-async function app({decodeGate}={}) {
+async function app({decodeGate,stage}={}) {
   const dom=installDomStub({storage:{
     [AGENT_KEY]:JSON.stringify({baseURL:HOST,token:'b'.repeat(64),trustPolicy:'system-pki-v1',bindingScopeId:'scope-1'}),
     [EVENT_KEY]:JSON.stringify({bindingScopeId:'scope-1',userId:UID,bindingOrigin:ORIGIN}),
@@ -59,7 +59,7 @@ async function app({decodeGate}={}) {
       if (input.path==='/sync') return {workspace:{version:0,afterSeq:0},
         items:input.body.after_seq<1?[goalItem(1,GOAL_A,'目标一'),goalItem(2,GOAL_B,'目标二')]:[]};
       if (input.path==='/sync/ack') return {acked:input.body.seqs.length};
-      if (input.path==='/chat/images/stage') return {attachment_id:'img_1',expires_at:'2026-12-05T09:00:00Z'};
+      if (input.path==='/chat/images/stage') return stage?stage():{attachment_id:'img_1',expires_at:'2026-12-05T09:00:00Z'};
       if (input.path==='/events') return {status:'accepted',event_id:input.body.event_id};
       if (input.path==='/profile') return {nickname:null,revision:0};
       return {};
@@ -77,7 +77,9 @@ async function app({decodeGate}={}) {
     file.marker=marker;
     return dom.app.dispatch('change',{target:{matches:selector=>selector==='#agent-image-input',files:[file],value:''}});
   };
-  return {...dom,calls,pick};
+  // 提交时消息取自输入框本身：成功路径会清空它，失败路径必须原样留着。
+  const send=()=>dom.app.dispatch('submit',{target:{id:'agent-form',fields:{message:textarea.value},querySelector:()=>null,reset(){},setAttribute(){}},preventDefault(){}});
+  return {...dom,calls,pick,textarea,send};
 }
 
 test('换目标后旧图不再出现在输入区，也不会被上传到新目标',async()=>{
@@ -103,6 +105,19 @@ test('重新配对后旧图作废，不会被上传到新绑定的账号',async(
   await dom.click({action:'event-chat'});
   assert.doesNotMatch(dom.app.innerHTML,/agent-image-preview/,'换绑后旧图不得留在输入区');
   assert.equal(dom.calls.filter(call=>call.path==='/chat/images/stage').length,0,'换绑后不得把旧图上传到新绑定');
+});
+
+test('上传回执缺引用时，文字与预览都留在输入区，事件不入队',async()=>{
+  const dom=await app({stage:()=>({expires_at:'2026-12-05T09:00:00Z'})});
+  await dom.click({action:'event-chat'});
+  await dom.pick(5);
+  assert.match(dom.app.innerHTML,/agent-image-preview/,'选图后要有预览');
+  dom.textarea.value='这句话不能丢';
+  await dom.send();
+  await settle();
+  assert.equal(dom.textarea.value,'这句话不能丢','失败后用户原话必须留在输入框');
+  assert.equal(dom.calls.some(call=>call.path==='/events'),false,'没有图片引用就不得入队事件');
+  assert.match(dom.app.innerHTML,/agent-image-preview/,'失败后预览必须留在输入区，用户可以重试或移除');
 });
 
 test('连选两张时，先发起的那张转码回来不得覆盖后选的那张',async()=>{

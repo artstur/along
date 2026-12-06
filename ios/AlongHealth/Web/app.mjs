@@ -1,15 +1,15 @@
-import {requestCopy} from './execution-continuity.mjs?v=164';
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=164';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=164';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=164';
-import {recommendationCard} from './recommendations.mjs?v=164';
-import {dataSourceProvider} from './data-sources.mjs?v=164';
-import {taskResultBodyRelevant} from './task-results.mjs?v=164';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=164';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=164';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=164';
-import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=164';
-import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=164';
+import {requestCopy} from './execution-continuity.mjs?v=166';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=166';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=166';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=166';
+import {recommendationCard} from './recommendations.mjs?v=166';
+import {dataSourceProvider} from './data-sources.mjs?v=166';
+import {taskResultBodyRelevant} from './task-results.mjs?v=166';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=166';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=166';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=166';
+import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=166';
+import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=166';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -929,7 +929,14 @@ function taskReminderLine(task,goalTasks) {
   return `<p>${plan.source==='agent'?'Agent 安排':'你指定的提醒'} · ${timing}</p><p>${esc(plan.explanation)}</p>`;
 }
 function eventTaskStamp(value,timezone) {
-  const zone=timezone?{timeZone:timezone}:{};
+  // 主机给的时区不保证是合法 IANA 时区（建议里的 timezone 只校验了长度）：非法值会让 Intl 抛
+  // RangeError，整个 render() 挂掉——而且这条坏数据已经写进本地缓存，冷启动照样崩。脏时区只降级
+  // 成本地时区显示，不崩页（与 formatStamp 上方注释同一条红线）。
+  let zone={},named='';
+  if (timezone) {
+    try { new Intl.DateTimeFormat('en-US',{timeZone:timezone}); zone={timeZone:timezone}; named=timezone; }
+    catch { /* 非法时区：按本地时区显示 */ }
+  }
   const year=new Intl.DateTimeFormat('en-US',{year:'numeric',...zone});
   const date=new Date(value);
   // formatStamp 的口径是「无效时间显示 —」。年份要不要带出来必须先算，但不能让无效日期进
@@ -941,7 +948,7 @@ function eventTaskStamp(value,timezone) {
     month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',...zone});
   if (stamp==='—') return stamp;
   const localZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return timezone&&timezone!==localZone?`${stamp}（${timezone==='Asia/Shanghai'?'北京时间':timezone}）`:stamp;
+  return named&&named!==localZone?`${stamp}（${named==='Asia/Shanghai'?'北京时间':named}）`:stamp;
 }
 function eventTaskTime(task) {
   if(task.status==='done'&&task.execution?.records?.[0]?.executedAt)return eventTaskStamp(task.execution.records[0].executedAt,task.reminderPlan?.timezone);
