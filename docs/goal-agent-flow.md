@@ -12,7 +12,24 @@ Worker 通过 `along_conversation_read` 读取库内原话，无目标的连续�
 
 目标聊天展示用户原话和 Agent 的直接答复。后台生成的推荐在对应任务详情展示，用户可从详情发起反馈。宿主按消息来源标注 `audience`，客户端前台同步时按页补齐旧记录的分类。参与开发和验收时使用隔离身份，正式维护走内部 ChangeSet、健康或到期事件。[聊天与后台执行边界](bugfix-goal-prompt.md#8-目标对话与后台执行边界2026-11-17)
 
-等待当前会话的答复时，聊天气泡显示三个动态点，读屏播报「Agent 正在回复…」。本会话回复出现后，等待气泡消失。[等待态实现与验收](stage-b-tech-design.md#2026-11-26-聊天等待态)
+客户端根据当前会话的执行状态显示排队、处理、需要输入或恢复入口。等待答复且尚无具体执行状态时，可以显示三个动态点，读屏播报「Agent 正在回复…」。[等待态实现与验收](stage-b-tech-design.md#2026-11-26-聊天等待态)
+
+语音转写进入同会话的可编辑草稿。带图消息先通过 `POST /chat/images/stage` 获得附件引用，再进入事件队列。选图入口由 `/connection/status` 的 `chatImages: 1` 控制。[语音输入](stage-b-tech-design.md#2026-12-05-语音输入首版) · [图片上传契约](stage-b-tech-design.md#2026-12-05-对话支持上传图片ats-216)
+
+## 原请求恢复与结果已读
+
+以下 Host 路由均为 `POST`。Host 按配对身份转发到 Along Agent 的 `/along-source/api`，每个请求均带 `workspace_version`。
+
+| Host 路由 | 其余请求字段 | 客户端用途 |
+| --- | --- | --- |
+| `/requests/status` | `event_ids` | 按原消息查询服务器执行状态 |
+| `/requests/resume` | `event_id`、`revision` | 用当前修订继续处理原请求 |
+| `/results/status` | `task_ids` | 发现持久发布的任务结果及该结果的已读状态 |
+| `/results/seen` | `task_id`、`result_id`、`result_revision` | 确认实际展示的结果修订，离线时按原绑定补传 |
+
+页面可见且成功展示结果正文后，客户端用 `publication_seq` 匹配正文对应的同步项，再确认该修订已读。同一结果重新发布正文后，旧页面上缓存的正文无法确认新修订。通知送达、预取和缓存恢复本身都不产生已读。旧版服务缺少这些路由时沿用原有页面和同步链路。服务端状态与错误处理见[任务生命周期契约](https://github.com/artstur/along-superagent/blob/main/docs/along/026-task-lifecycle.md#原请求连续执行与结果发现2026-12-04)。
+
+上游的 400、409 和允许兼容的 404 在缺少 JSON 响应体时仍保留状态码。需要 JSON 回执的成功响应无法解析时，Host 返回 502。
 
 ## 目标重要进展
 

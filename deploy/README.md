@@ -29,7 +29,7 @@
 | `superagent-preset-lockdown.mjs` | Tier 2 读取面收紧：推导出去掉文件/shell/终端/文档/子代理能力后的 preset 覆盖行（读上游自己的 patch 推导，不抄一份）；推导结果为空即拒绝启动 |
 | `env.example` | environment 段非敏感参考值（必改项：`ALONG_TLS_CN` 换真实域名） |
 | `Dockerfile.host.cloud` | 云端 Host 镜像（Linux 实测形态）：node:24 基础镜像、**不装 openssl**（云端证书是预签发材料，由 `node:crypto` 加载校验）；整目录 COPY `web/` |
-| `docker-compose.cloud.yml` | 云端栈编排（Linux 实测形态）：`anchor` + `superagent` + `host` 三服务。命名空间由**第三方锚点容器**持有，host 与 superagent 都加入它（桥接只接受回环端点；命名空间若由任一方持有，对方一重启就被静默落下）；两个服务的健康检查探锚点跳板，落下即自愈 |
+| `docker-compose.cloud.yml` | 云端栈编排（Linux 实测形态）。`anchor` 持有网络命名空间，`superagent` 与 `host` 加入其中并通过回环桥接。健康检查探测锚点跳板。锚点被替换后，恢复需要同时重建三个容器。 |
 | `netns-proxy.mjs` | 锚点里的裸 TCP 跳板：`0.0.0.0:3083 → 127.0.0.1:3082`，让宿主够得到绑回环的 DSH 管理面 |
 | `nginx/along-10531.conf` | 云端对外入口：TLS 在宿主 nginx 用 Let's Encrypt IP 证书终结，反代到 Host（对内是私 CA 自签叶证书——`host/tls-material.mjs` 要求根直接签叶，LE 链不满足） |
 | `superagent-profile.patch.yml` | 独立 Linux 栈的 profile 配置，容器启动时复制进 profile 目录。含 Hy-Memory、记忆维护调度与模型路由 |
@@ -83,7 +83,7 @@ Host 通过私有回环探测 `/along-source/api/goals/along-status-probe`，带
 重启时已到期的待投递行仍会被终结为 `filtered / source_not_installed`。
 本地对着未推送的提交调试时用 `ALONG_SUPERAGENT_SOURCE` 指向相邻 checkout。
 
-基础 Compose 的默认 Agent pin 早于地理位置和个人记忆文档接口。用基础编排验收这些功能时，显式指定包含两条接口及位置初始化修复的 Agent 提交。源码核对使用的 Agent main 基线为 `4702238e71afe5edd9d96b03682d396bec6915a5`。独立 Linux 栈随部署器记录实际使用的两个提交，可用 `status` 核对。
+基础 Compose 的默认 Agent 提交早于地理位置、个人记忆文档、原请求恢复、结果已读与聊天图片，取值见 [`docker-compose.yml`](docker-compose.yml) 的 `additional_contexts`。用基础编排验收这些能力时，以 `ALONG_SUPERAGENT_SOURCE` 指定包含对应契约的 Agent 提交。验收聊天图片还需分别确认 `/connection/status` 返回 `chatImages: 1`，以及实际 Worker 模型支持图像输入。独立 Linux 栈的实际 Along 和 Agent 提交通过 `status` 核对。
 
 ### 服务端运行时区
 
@@ -101,7 +101,7 @@ Along 服务端的运行时区统一为 `Asia/Shanghai`（UTC+8）。宿主机�
 
 Tier 2 只启用 Along Worker 和 Router。启动脚本生成 preset 覆盖并校验最终 DSH 配置，失败即退出。应用继续按用户与任务约束 Along 业务工具。
 
-preset 注册表的**默认**与**已选**两项都必须在允许集合里：`default` 与 `selectedDefault` 都会决定会话落在哪套 preset 上，指向被整行关掉的 standard / ptc / minimal / cordis 就是收紧的一个漏口。`superagent-preset-lockdown.mjs` 的覆盖行同时给出这两项，校验也按同一口径核对（`selectedDefault` 只在出现时核对）。`superagent-profile.patch.yml` 因此**不声明** `agent-preset-registry`——它原先写的 `default: standard` / `selectedDefault: cordis` 要靠启动脚本后面追加的同 id 覆盖行才被纠正，一份自称唯一真相的文件不该依赖这个顺序。
+`superagent-preset-lockdown.mjs` 生成 `agent-preset-registry` 覆盖行，并校验默认 `default` 及存在时的 `selectedDefault` 都在允许集合里。调整 preset 注册表时更新生成逻辑。模型路由由 [profile patch](superagent-profile.patch.yml) 配置。
 
 ### 命名空间锚点
 
@@ -306,7 +306,7 @@ Multica 那一轮把摘要回报到工单——**工单上的评论就是运行�
 | 取提交 | fetch 两个仓库到**部署专用引用** `refs/along-auto-deploy/<分支>`，从那里取本轮固定的那对提交 | 上游中途再推不影响本轮；两个 SHA 都进构建。**不用 `FETCH_HEAD`**：它是 checkout 里的全局可变文件，同一个 checkout 上任何一次别的 fetch（哪怕拉的是另一个分支）都会把它覆盖，本轮就会部署那个分支的提交。专用引用只有部署器自己会写 |
 | 展开 | `git archive` 把两个提交展开成干净源码树，放在 `release/<两个 SHA 前 12 位>/` | 现场 checkout 可能有本地改动，构建不该被它们影响。**先展开到暂存目录，完整展开成功后才发布**——半成品目录不能被下一轮复用 |
 | 隔离 mtime | 展开后把每个文件的 mtime 设成**该文件内容派生**的时间戳 | `git archive` 给的 mtime 是提交时间：同秒提交、同样字节长度的改动，路径+大小+mtime 三项都不变，构建的本地源同步会认为"什么都没变"，直接复用上一次的**内容**——镜像里留下旧代码，台账却记了新提交。`--no-cache` 救不了：旧的是源同步那一层，不是构建缓存层 |
-| 核对 | `docker compose config` 解析出的卷、凭证、构建输入逐条比对预期路径 | 相对路径配错是静默降级（卷挂空目录、数据看着"配好了"其实没生效） |
+| 核对 | 从 `docker compose config --format json` 的标准输出解析配置，逐条比对卷、凭证和构建输入路径。失败时记录诊断信息。 | 防止相对路径指向空目录。Compose 的警告单独收集，JSON 解析只读取标准输出。 |
 | 构建 | `docker compose build`，产物打版本化标签（标签里带两个 SHA） | 运行中的镜像 ID 可反查到当轮固定的提交 |
 | 核对产物 | 逐文件比对镜像里的产物与本轮钉住的源码 | 挡住"镜像里跑的是旧内容、台账记的却是新提交"。**在切换前做**——内容不对的镜像根本不该上线 |
 | **核对台账** | **切换前**真写一个探针文件，检查状态目录与版本台账目录在**当前账号**下写得进去 | 台账写不进去时，容器已经切过去了、台账却还指着旧版本：线上跑的是新版本、台账说旧版本，下一轮的"变没变"判断全错。宁可在切换前就失败 |
@@ -440,6 +440,10 @@ sudo systemctl daemon-reload
 每一行都带阶段前缀（`LOCK` / `FETCH` / `SHA` / `CHANGE` / `RELEASE` / `PATH-CHECK` /
 `BUILD` / `VERIFY` / `SWITCH` / `HEALTH` / `RECORD` / `CLEANUP` / `ROLLBACK`），日志只记
 版本、阶段和结果，不记凭证与请求内容。
+
+Host 返回「配对状态未就绪」503 时，检查多用户状态目录中的 `pairing-codes.json` 能否读取和解析。「通知登记暂不可用」503 对应通知状态写入失败，检查状态卷剩余空间及 Host 运行身份的写入权限。客户端收到可重试提示，运维从对应状态卷定位问题。
+
+独立 Linux 栈的锚点被替换且探活失败时，按已部署版本的 Compose 编排一起重建 `anchor`、`superagent`、`host`，再运行部署器的 `verify`。两个提交均未变化时，定时部署会跳过构建和切换。[锚点恢复步骤](../docs/host-cloud-deploy.md#23-命名空间必须由第三方容器持有这条最隐蔽)
 
 #### 跨日志的 24 小时巡检
 
