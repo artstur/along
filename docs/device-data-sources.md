@@ -16,6 +16,8 @@ Apple Health 保留现有 HealthKit 权限、七类摘要和 wire 协议；提�
 
 OKX 仅经原生设备来源接口 `/sources/device` 接入。设备建立授权后，Host 按目标作用域清理旧 Mac vault 文件。iPhone 在传输已排队摘要前通过服务状态核对当前事件协议与用户。采集事实的 provenance 为 iOS 原生设备报告，不能称 Host 独立向 OKX 验证。
 
+Host 对账时重新读取同一账号的目标和 OKX 推荐。确认该目标已不符合授权条件时，才撤回已有连接。目标详情读取失败或响应畸形时保留现有授权，等待后续对账。
+
 ## 云端接收 OKX 明细（Bug#12）
 
 私用云端支持成交、账单复盘。iPhone 继续核验 OKX 只读权限，沿用现有配对及目标授权发送账户摘要和规范化历史。云端将通过校验的历史与摘要一起保存到本人的目标记录，经 `trading_history` 向该目标的 Agent 任务提供复盘报告。iPhone 继续持有 OKX 凭证。
@@ -51,6 +53,8 @@ Host 的 opens 按实际插入顺序保留最近 2048 项；每次新 grant 清�
 ## 健康事件保留已授权上下文汇总
 
 健康数据在前台由原生重新采集，事件通道按实际内容变化去重。HealthSummary已有的睡眠时段、近7天参考和运动活动/时段汇总，过去只进入网页快照，事件协议仅传7个标量。这会使Agent知道睡眠总时长却缺少判断用户“2点前入睡”的观测依据。
+
+健康队列把授权范围外的待发项和匹配终态回执的事件移到本机 `held`，只保留最后 100 项。其余待发项继续按原事件号投递。
 
 本修复在既有schema_version 1的每条health summary增加可选context，旧value/unit/statistic/window不变。仅选中的sleep/workout且已授权contextReview时从原生现成summary提取白名单。sleep保留windowDays、daysWithData、averageThroughAt、latestWindowOpen、averageMinutes、latestNightMinutes、previousNightMinutes、latestSleepStartAt和latestWakeAt；缺值省略。workout保留windowDays、weekStartAt、todayMinutes、todayCount、yesterdayMinutes、latestWorkoutAt和最多40项patterns，每项只有activity、weekday、hour、count、recentCount、averageMinutes、lastObservedAt。原始HK样本、样本ID和任意字典不进入事件。
 

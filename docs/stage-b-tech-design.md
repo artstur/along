@@ -1,6 +1,6 @@
 # 阶段 B：聊天到自动维护的最小闭环
 
-> 2026-11-15。开发前方案。本轮建立新目标与聊天纠正闭环，验收结果在文末追加；不代表完整 B–E 已完成。
+> 2026-11-15 的阶段 B 方案及后续聊天输入实现。现行路由与同步规则见[目标与事件协议](goal-agent-flow.md)，各段测试记录对应当时的版本。
 
 ## 目标与范围
 
@@ -191,14 +191,14 @@ iPhone 的原话通过阶段 A 事件队列进入 Mac；Worker 读取服务端�
 
 1. **原生采集与端侧转写**（`ios/AlongHealth/Sources/VoiceInputController.swift`，加入 Xcode target）：`AVAudioEngine` + `AVAudioSession` + `SFSpeechRecognizer`。首点时分别请求 `AVAudioApplication.requestRecordPermission` 与 `SFSpeechRecognizer.requestAuthorization`；两项通过、App 仍在前台且会话仍有效才采集。先确认识别器存在、`isAvailable` 且 `supportsOnDeviceRecognition`，再设 `requiresOnDeviceRecognition = true`。音频缓冲只在内存里流转，不落盘、不外发；日志只记状态与错误码。`ios/AlongHealth/Info.plist` 声明 `NSMicrophoneUsageDescription` 与 `NSSpeechRecognitionUsageDescription`。
 2. **WKWebView 桥**（`ios/AlongHealth/Sources/AlongShellView.swift`）：新增 `alongSpeech` 消息处理器与独立注入脚本，注入与原生处理都只认 `along://app` 主框架、且 `message.webView` 是当前 WebView。网页调用 `{action: start | stop | cancel | openSettings, sessionId}`；原生用 JSON 序列化回调 `window.__alongSpeechEvent({sessionId, state, text?, code?})`。非终态 `requesting`（等授权）、`listening`、`transcribing`；终态 `done`（唯一带 `text`）、`empty`、`error`（带 `code`）、`cancelled`。**每次录音只有一个终态**，终态发出后同一 session 的后续回调全部丢弃。
-3. **输入框与会话隔离**（`web/voice-input.mjs`、`web/app.mjs:1207`、`web/style.css`）：麦克风是 `type="button"`，只有原生桥存在时才渲染，网页演示页不出现。录音会话绑定「工作区实例 + `view().draftScope` + 录音 ID」；离开聊天、换目标、换绑、归档、重置任一发生就立刻失效并通知原生取消，切回原目标也不认旧回调。录音期间不锁输入框，用户可继续打字；成功终态把文字追加到**回调那一刻同会话的最新草稿**。中文选词（composition）期间不写入，延到候选提交后再追加。沿用 800 字上限：超限时提示先缩短草稿，草稿原文保持不变。用户先手动发送时先废弃本次录音，再走原有提交。
+3. **输入框与会话隔离**（`web/voice-input.mjs`、`web/app.mjs`、`web/style.css`）：麦克风是 `type="button"`，只有原生桥存在时才渲染，网页演示页不出现。录音会话绑定「工作区实例 + `view().draftScope` + 录音 ID」；离开聊天、换目标、换绑、归档、重置任一发生就立刻失效并通知原生取消，切回原目标也不认旧回调。录音期间不锁输入框，用户可继续打字；成功终态把文字追加到**回调那一刻同会话的最新草稿**。中文选词（composition）期间不写入，延到候选提交后再追加。沿用 800 字上限：超限时提示先缩短草稿，草稿原文保持不变。用户先手动发送时先废弃本次录音，再走原有提交。
 4. **消息与图片**：表单提交仍走 `web/event-workspace.mjs` 的 `submit` 与 `along.user_message.payload.text`，会话归属由既有队列、回执与同步决定。语音只追加文字草稿，不碰选图、预览、移除的独立状态（图片工单 ATS-216 改同一输入框，两边合并后需复验「图片 + 转写文字」同一次发送）。
 
 ### 权限、失败与回退
 
 - 拒绝任一权限：保留草稿，提示原因并提供「打开设置」。系统限制、无可用音频输入、端侧识别不可用：说明原因，可继续打字。权限对话框期间保持 `requesting`；回到前台且原会话仍有效才开始录音。
-- 单次录音上限 30 秒。到时或手动停止都立即停止采集并 `endAudio()`，最多等 5 秒终稿；无有效文本、超时或识别错误都提示重试，不写入草稿。取消、切后台、音频中断、WebView 导航与内容进程退出都终止采集、移除 tap、清计时器与识别任务并释放音频会话。失败路径保留原草稿和已选图片。
-- 停止采集后识别器常以错误收尾（例如全程静音）：此时**已经有识别出的文字就按成功终态交付这段文字**，没有文字才提示重试——把用户已经说清楚的话丢掉比提示重试更糟。全程静音、5 秒超时和采集中出错仍一律提示重试。
+- 单次录音上限 30 秒。到时或手动停止后立即停止采集并调用 `endAudio()`，最多等 5 秒终稿。停止后若识别器报错或等终稿超时，已有的有效转写仍会加入草稿，只有无有效文字时提示重试。
+- 采集中出错、主动取消、切后台、音频中断、WebView 导航或内容进程退出都会终止本次录音，释放采集与识别资源。原生按识别任务开始时的录音 ID 丢弃旧任务回调。原草稿和已选图片继续由当前会话管理。
 - 端侧能力不足的机型继续用文字输入。回退时停止发布新版，或回退本次壳与资源改动并用更高 Build 重发；已提交文本仍按原协议同步。
 
 ### 可复现验收
@@ -211,6 +211,7 @@ iPhone 的原话通过阶段 A 事件队列进入 Mac；Worker 读取服务端�
 ### 资源版本
 
 Web 壳资源版本 158 → 159（`web/index.html` 的 `?v=`、`web/sw.js` 的 `CACHE`、原生壳 `build=` 与全部模块说明符），`ios/AlongHealth/Info.plist` 的 `CFBundleVersion` 127 → 128。新增前端文件 `web/voice-input.mjs` 同时登记到 `tools/build.mjs` 与 `web/sw.js` 的 `FILES`。
+
 ## 2026-12-05 对话支持上传图片（ATS-216）
 
 ### 目标与范围
@@ -231,11 +232,12 @@ Web 壳资源版本 158 → 159（`web/index.html` 的 `?v=`、`web/sw.js` 的 `
 ### 数据与失败处理
 
 - 暂存请求 `{event_id, workspace_version, media_type, data_base64}`，回应 `{attachment_id, expires_at}`。响应丢失时同号同摘要返回原引用，同号异内容返回 409。入队后原封原号重试，先按原事件判断 duplicate，再检查首次关联需要的暂存状态。
-- 选图取消、转码失败、超限、上传断网或服务失败时，保留当前会话的文字与可用预览并显示对应提示，可重试或移除；**上传成功前消息不入队**。配对、工作区或草稿切换后丢弃旧响应。上传回执只确认图片暂存，事件回执只确认消息受理。
+- 选图取消时保留原草稿。转码失败、超限、上传断网、服务失败或成功响应缺少附件引用时，当前会话保留文字与可用预览，提示重试或移除。拿到附件引用后，事件才入队。配对、工作区或草稿切换后丢弃旧响应。上传回执确认图片暂存，事件回执确认消息受理。
 - 选中的图片只属于它被选中时的那个会话（`web/app.mjs` 按草稿作用域绑定）：换目标、新建目标或重新配对后，旧图立即作废并释放预览，不再出现在输入区，也不得被上传到新的会话或新的绑定；连选两张时，先发起的那张转码回来不得覆盖后选的那张。
-- Agent 的拒绝码按类给用户可读提示（`host/agent-host.mjs`）：`image_too_large` 与 `image_dimensions_invalid` 说「换一张或裁剪后重试」，`unsupported_media_type` 与 `image_format_mismatch` 说「换一张」，`invalid_request` 与 `invalid_base64` 说「重新选择图片」，`stage_capacity_reached`（每用户 20 张未关联暂存、30 分钟过期）说「稍后再试」。表外的码一律走通用兜底，不把 Agent 原文漏给手机；409 仍按「图片已更换或工作区已更新」口径。
+- 上传已发起后，发送仍归原会话。期间若用户换了目标或改了草稿，已入队消息由后续同步补入显示缓存，当前选择和草稿继续使用用户的新操作。
+- Host 将格式、尺寸和请求校验等拒绝码转成可操作的中文提示，未知失败用通用提示。409 提示图片已更换或工作区已更新，请重新发送。
 - Agent 侧准入独立于 DSH 附件服务：规范 Base64、解码大小、声明格式与实际字节是否一致、内在尺寸都在暂存时拒绝，伪装或截断的上传不落行。Worker 发请求前检查有效路由的图像能力；附件缺失、模型不支持或提供商拒收时，沿用 `delivery_failed` 同步形式给原消息回传稳定原因并结束等待态，日志只记稳定错误码与事件 ID。
-- 未关联的暂存 30 分钟过期并按账号封顶；已关联数据保留到 Worker 持久化确认，清理前覆盖崩溃重试。删除目标、重置工作区时旧引用失效。冷迁移包不携带暂存表。
+- 未关联图片暂存 30 分钟，每个账号最多保留 20 张，新增暂存时先清理更早的未关联记录。已关联数据保留到 Worker 持久化确认，供崩溃重试使用。删除目标、重置工作区时旧引用失效。冷迁移包排除暂存表。
 
 ### 能力开关与回退
 
