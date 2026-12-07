@@ -15,6 +15,8 @@ Agent 不能只靠本周运动总分钟和七日睡眠均值作第二天建议�
 - 可选距离米/活动能耗千卡/运动关联平均和最大心率、iOS18+有关联记录的 effort 与 estimated effort 分开。丢失、拒权或不支持均省略，不能补零。附加数据查询失败只影响该字段。
 - 附加统计随既有 workout 观察通知或前台健康读取一起刷新；本轮不监听每一次心率跳动，不承诺第三方稍后补录 effort 的即时后台送达。回前台读取能发现相同 workout 的真实统计修正并按内容重新投递。
 - Sleep context 增加最新窗 asleep 合并段数、最长连续分钟及 core/deep/rem/unspecified/awake 分期汇总。时间段切分去重，具体 asleep stage 冲突记 unspecified，并标 latestStageOverlap。awake 与 asleep 重叠不双计。
+- 原生导入和网页设置都把已返回的 `sleepSummary` 计为有效读数。最近一夜缺记录时，七日窗口已有记录仍可导入，并在设置中显示已有健康数据。
+- 网页快照和健康上下文使用同一套标量上限。空读结果出现时保留本机已有的有效摘要。清除本机已导入的摘要用「清除本机健康摘要」。[本机清除与系统权限](../ios/README.md#读取和发送的范围)
 - HealthModels 白名单剥离任意 nested 私有字段；event-envelope JS 与 Agent TS 严格镜像，仍按观测内容去重。
 
 ## 验收

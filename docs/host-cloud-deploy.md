@@ -91,16 +91,13 @@ Host 与 Super Agent 必须共用一个网络命名空间，双方都看见 `127
    DSH 的管理面硬性绑回环（`along-superagent/src/app/http.ts:234`），宿主与外部容器都够不着；
    宿主 nginx 面板（10530）要可达，就得在同一命名空间里有一路对外入口。宿主原来的 socat
    转发目标（写死旧容器 IP）随容器重建失效，改为直接反代锚点跳板。
-2. **命名空间探针**：两个服务的健康检查除了探自己的服务，再探一次锚点里的跳板
-   （`fetch('http://127.0.0.1:3083/')`，只判"有没有响应"）。跳板在锚点的命名空间里，
-   只有与锚点同处一个命名空间时才够得着——所以一旦被落下，docker 会重启该容器把它拉回来。
-   没有这条探针时，这种故障是静默的。
+2. **命名空间探针**。两个服务的健康检查还会探测锚点跳板（`fetch('http://127.0.0.1:3083/')`）。留在旧命名空间的服务会变成 `unhealthy`。Docker 的重启策略由进程退出触发，现有容器仍引用创建时解析的锚点。
 
-锚点被动过之后（手动重启、被 OOM kill），一次性重建三个：
+锚点容器被替换后，从当前部署版本的检出目录一起重建三个容器，再探活：
 
 ```sh
-cd /home/ecs-user/workspace/along      # 这台机的布局；仓库的规范布局是 /opt/along/along
 docker compose -f deploy/docker-compose.cloud.yml up -d --force-recreate anchor superagent host
+/usr/local/libexec/along/auto-deploy.sh verify
 ```
 
 ## 3. 修掉的真 bug 与踩到的配置陷阱
