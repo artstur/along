@@ -7,7 +7,8 @@
 | 需要了解什么 | 入口 | 阅读边界 |
 | --- | --- | --- |
 | 两工程分工、当前能力与待验事项 | [架构与开发入口](agent-architecture.md) | 实现状态的导航，不替代逐端验收 |
-| 一条命令启动、事件聊天与自动生效 | [阶段 B](stage-b-tech-design.md) | 含运行步骤及当时的最小闭环验收 |
+| 一条命令启动、语音草稿与聊天图片 | [阶段 B](stage-b-tech-design.md) | 含本机联调、输入契约及各阶段验收 |
+| 配对后的事件、原请求恢复与结果已读 | [目标与事件协议](goal-agent-flow.md) | Host 路由、状态查询、重投及展示条件 |
 | 授权健康摘要、可靠补传与自动跟进 | [阶段 C](stage-c-tech-design.md) | 自动测试、合成模型与真机证据分列 |
 | iPhone OKX 只读成交、账单与复盘口径 | [历史接入契约](okx-trade-history.md) | 明细私有、窗口与分页覆盖、分币种确定性报告 |
 | 云端部署、配对与入口选择 | [部署产物与运维入口](../deploy/README.md) | 编排、入口、自动部署、探活与回退 |
@@ -17,7 +18,7 @@
 | iPhone 安装、桥接、HealthKit 与签名 | [iPhone README](../ios/README.md) | 系统和设备要求以当前工具链为准 |
 | 设置、账号与工作区重置 | [用户设置页](user-settings.md) | 昵称同步、个人记忆入口、连接状态及重置范围 |
 | iPhone 授权采集 | [设备数据来源](device-data-sources.md) | 健康摘要、目标私有 OKX 报告以及账号内地理位置 |
-| iPhone 授权采集 | [健康上下文：近期运动与睡眠分期](health-context-details.md) | 运动与睡眠分期的汇总字段、观察窗与不确定标记 |
+| 运动与睡眠的统计口径 | [健康上下文：近期运动与睡眠分期](health-context-details.md) | 汇总字段、观察窗与不确定标记 |
 | 目标卡与动态任务 | [目标重要进展](goal-agent-flow.md#目标重要进展)、[动态任务](dynamic-task-design.md)、[任务详情](task-detail-layout.md) | 查询进展的证据规则、任务期次、跟进状态和执行记录 |
 | 联网推荐 | [联网推荐在原目标内展示](live-recommendations.md) | 来源有效期、过期标注与重新核实口径 |
 | 提醒与结果通知 | [任务与通知职责](agent-architecture.md#任务与通知职责)、[iPhone 通知与验收](../ios/README.md#新协议任务通知) | 通知资格、排程回执、远程投递与真机送达 |
@@ -38,7 +39,7 @@
 
 - [云端部署设计](cloud-deploy-multi-user.md)与[公网安全加固记录](cloud-security-hardening.md) · 保留早期编排和安全决策，现行部署见[部署手册](../deploy/README.md)。
 - [Along Agent 本机运行图](https://github.com/artstur/along-superagent/blob/main/docs/along/009-current-runtime.md) · 2026-11-16 的 Mac 快照。
-- [新目标返回修复](bugfix-new-goal-back.md)：PR #16 的行为与验收标准；后续归档问题见本轮质量记录。
+- [新目标返回修复](bugfix-new-goal-back.md)：PR #16 的行为与验收标准。
 - [左上角图标连点缩放修复](bugfix-brand-double-tap-zoom.md)：Bug#4 的正确行为、局部 `touch-action` 方案与模拟器手势实测；真机复测待做。
 - [App 页面双指缩放修复](bugfix-pinch-page-zoom.md)：Bug#5 的正确行为、各层实测对比（原生容器与 CSS 都拦不住，只有 viewport 有效）与模拟器手势实测；真机复测待做。
 - [内置页面进程意外退出](bugfix-web-content-process-termination.md)：Bug#17 的正确行为——WebContent 进程退出是 WebKit 的正常生命周期事件，外壳要自己把页面重新加载回来。

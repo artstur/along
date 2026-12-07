@@ -7,14 +7,14 @@ Along 提供 iPhone、Web 和 Host；相邻 `../along-superagent/` 是 Along Age
 | 范围 | 当前状态与入口 |
 | --- | --- |
 | A：业务基座 | 存储、配对、事件队列与版本机制已实现；[阶段 A 设计](stage-a-tech-design.md)与[集成记录](https://github.com/artstur/along-superagent/blob/main/docs/along/005-phase-a-integration.md) |
-| B：聊天闭环 | 最小聊天、自动建目标与聊天纠正已实现；[阶段 B 实施与启动](stage-b-tech-design.md) |
+| B：聊天闭环 | 聊天、自动建目标、纠正、语音草稿和单图发送已实现。[阶段 B 实施与启动](stage-b-tech-design.md) |
 | C：健康跟进 | 前后台队列补传摘要。新观测由 Router 逐目标判断，接受后才建立 Worker 工单。定时复查沿用已保存的计划。见[健康派工规则](https://github.com/artstur/along-superagent/blob/main/docs/along/024-proactive-health-and-results.md#router-admission-for-health-observations)、[阶段 C](stage-c-tech-design.md)；需重新安装 App，真机后台机会仍待验收 |
 | 地理位置 | iPhone 原生采集前台定位与系统到访，Host 代理投递，Agent 按账号持久化。相关工单可按需读取。见[接入契约](device-data-sources.md#地理位置接入) |
 | D：长期记忆 | 支持有作用域的聊天记忆、任务反馈、授权观测及「我的记忆」只读文档。详见[来源与验收](agent-memory-design.md) |
 | E：批量作业 | [定时记忆维护](https://github.com/artstur/along-superagent/blob/main/docs/along/008-scheduled-maintenance.md)已接通，可配置 `alongMaintenanceTime`；完整复盘、Skill 自动发布及回退待实现 |
 | 运行拓扑 | 本机用 `npm run activate`。云端见[部署入口](../deploy/README.md)。Host 通过桥接凭证代理[事件、同步与目标操作](goal-agent-flow.md)，Along Agent 是目标、任务和对话的持久写端。 |
 
-App 仅连接声明 `eventProtocol: 1` 的服务。离线工作区校验绑定作用域和 HTTPS origin；同一个 UID 在不同服务地址上的草稿、缓存和待发队列按 origin 隔离。同步始终请求当前对话投影，通知按当前绑定与用户登记。
+App 仅连接声明 `eventProtocol: 1` 的服务。离线工作区校验绑定作用域和 HTTPS origin。同一个 UID 在不同服务地址上的草稿、缓存和待发队列按 origin 隔离。同步始终请求当前对话投影，通知按当前绑定与用户登记。聊天恢复与结果已读使用原请求和结果发布的身份。[原请求恢复与结果已读](goal-agent-flow.md#原请求恢复与结果已读)
 
 ## 文档分工
 

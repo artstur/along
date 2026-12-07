@@ -30,6 +30,7 @@
 - 云端部署形态（一台云主机 + Docker Compose、2 个静态用户、每用户一次性配对码）的安装、探活与回退统一见 `deploy/README.md`。云端与本地共用同一套源码，不新增模式开关。Mac 本地 Host 用于事件协议开发。iPhone Build 95 起只配对云端 HTTPS。
 - 同一业务库和个人工作区各只允许一个业务写端，旧源退役后不得恢复写入。线上 443 和 10531 共用 Compose 项目 `deploy`（`anchor`、`superagent`、`host`）。
 - 改动 Agent 构建来源时，按[部署手册](deploy/README.md#上游来源是钉死的提交)核对两种 Compose。手工指定 `ALONG_SUPERAGENT_SOURCE` 时填包含提交的完整 Git URL 或 checkout 路径。Along 自身仍取当前 checkout。
+- 改动聊天附件、请求恢复、结果已读或同步时，对照[目标与事件协议](docs/goal-agent-flow.md)与相邻 Along Agent 的实现和测试。
 - 线上部署按两个仓库的提交展开干净源码构建。用 `/usr/local/libexec/along/auto-deploy.sh status` 核对已部署提交，用 `verify` 探活。[复现与回退](deploy/README.md#日常操作)
 
 ## 5. 红线
