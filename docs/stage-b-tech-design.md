@@ -49,7 +49,7 @@ iPhone 的原话通过阶段 A 事件队列进入 Mac；Worker 读取服务端�
 
 ### 一条命令激活本机服务
 
-相邻检出 Along 与 Along Agent，在 Along 根目录运行 `npm ci` 和 `npm run activate`。需要本机有 Node/npm、pnpm 与 DSH。
+相邻检出 Along 与 Along Agent，在 Along 根目录运行 `npm ci` 和 `npm run activate`。本机需要 Node/npm、pnpm 与 DSH，Node.js 和 pnpm 版本见 [Agent 工具链](https://github.com/artstur/along-superagent/blob/main/package.json)。启动器只在缺少 `node_modules/.modules.yaml` 时安装 Agent 依赖。切换提交后若已安装版本与锁文件不符，在 `along-superagent/` 运行 `pnpm install --frozen-lockfile`，再回到 Along 启动。
 
 `tools/activate.mjs` 构建 Along Agent 和手机内置资源，首次初始化独立的 `along-phone` profile 与 `~/.along/phone-test/` 状态目录。已有同名但非启动器管理的 profile 会被保留，启动器会报告冲突。已有模型配置优先复用，缺少配置或密钥时在终端询问。新写入的密钥只保存于本机私有凭证文件。
 
