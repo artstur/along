@@ -38,35 +38,9 @@ GET /along-source/api/goals/along-status-probe   （桥接凭证 + 合规身份�
 
 ## 2. settings seed：缺了就永远停在「等待设置」
 
-这是本轮最容易踩、且**症状与原因不相符**的坑。
+首次启动前，Along Agent 从 `orchestrator.sqlite` 的设置快照读取来源开关。Along 必须开启，GitHub 必须显式关闭。只改 profile 的插件开关会让 setup 仍走 GitHub 分支，面板显示「等待设置」。
 
-`dsh-superagent` 的 setup 判定（`src/app/setup.ts:16`）读的是 **Settings 存储层**：
-
-```ts
-const localDeployment = (settings: Settings): boolean =>
-  settings.sources.along?.enabled === true && settings.sources.github?.enabled === false
-```
-
-**不是**插件层的 `disabled: true`。首次启动时 sqlite 里没有 `sources` 记录，setup 便走 GitHub 分支报
-`repositoryUnset`，Runtime 停在 `paused / setupPending`，面板一直显示「等待设置」——
-但插件层明明已经禁用了 GitHub。
-
-设置必须在**第一次 boot 之前**落库（`assembleAlong` 读已存好的设置来决定是否组装 Along 业务面；
-起来之后再补会多一次 Runtime 重启，而重启窗口正是投递丢失窗口）。
-
-两种写法都实测可行：
-
-| 写法 | 做法 | 适用 |
-| --- | --- | --- |
-| 走 Store API | `node --experimental-transform-types` 引 `src/app/store.ts` 后 `store.saveSettings(...)` | 开发验证；简单，但要能 import TS 源码 |
-| 直写 kv 表 | `node:sqlite` INSERT `settings-version:<n>` 与 `settings-revision` 指针 | 正式编排（`deploy/superagent-seed.mjs`） |
-
-直写 kv 的形状必须与 Store 的持久化格式一致：设置是**带版本**的快照，指针 `settings-revision` 指向当前版本号，
-`settings-version:<n>` 存第 n 版。**少写指针，`Store.settings()` 读不到设置**；
-指针的值是 **JSON 数字**（`Store.get` 对 value 列做 `JSON.parse`）。
-只写 kv 表即可，schema 由 Store 自己建；**不要预写 schema 版本键**，那会让 Runtime 以为数据库需要迁移。
-
-Mac 侧的启动器 `tools/activate.mjs:260-265` 已在做同一件事（仅首次建库时写），云端必须复刻。
+Mac [启动器](../tools/activate.mjs)在编排库文件不存在时通过 Store 写入初始设置。云端[初始化脚本](../deploy/superagent-seed.mjs)检查同一库的 `settings-revision`，已有设置时保留原值。快照与版本指针的对应关系见 [Along Agent 部署记录](https://github.com/artstur/along-superagent/blob/main/docs/along/023-linux-cloud-deployment.md#31-两种写库路径)。
 
 ## 3. 这台 ECS 的网络是硬约束
 
@@ -119,27 +93,6 @@ Mac 侧的启动器 `tools/activate.mjs:260-265` 已在做同一件事（仅首�
 `executor.maxWorkers` 从 3 降到 1、`mem_limit` 给 1.5g、不配 Hy-Memory（走 SQLite 降级，
 沿文档口径明确「Omit `alongMemory` … this does not silently disable conversations」）。
 
-## 6. 顺带发现的既存问题
+## 6. 验证范围
 
-`deploy/docker-compose.yml` 的日志配置用了 `max-count`：
-
-```yaml
-logging: {driver: json-file, options: {max-size: "10m", max-count: "3"}}
-```
-
-Docker 29 的 json-file 驱动**不认这个键**，会直接报错：
-
-```
-Error response from daemon: unknown log opt 'max-count' for json-file log driver
-```
-
-正确的键是 `max-file`。这会让沿现有的云端编排 `docker compose up` 直接失败 —— 但因为当前
-`deploy/docker-compose.yml` 没有被实际使用过，尚未暴露。
-
-## 7. 本轮未覆盖
-
-真实模型调用、Worker 真实执行（真实 Ticket 的 bash 沙箱）、Host 联调（配对 / 事件摄取 / 投递泵端到端）、
-公网 TLS 与 CA、长时稳定性与断电恢复、Hy-Memory 真实模型质量。
-
-tier2 分支实现的范围更大（Host 接入、公网 IPv4 HTTPS、TLS 与 CA、回退路径），
-这些本轮完全没测 —— 本文只证明 superagent 本体能在 Linux 长驻并承载 Along 数据面。
+2026-11-23 的 V-1 验证了 Linux 上的常驻 Agent 和数据面。后续 Host 配对、事件摄取与模型调用的证据见 [Host 联调记录](host-cloud-deploy.md)和 [Agent 验证范围](https://github.com/artstur/along-superagent/blob/main/docs/along/023-linux-cloud-deployment.md#6-验证范围)。
