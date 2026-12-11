@@ -26,7 +26,7 @@
 
 - 文档和界面统一称 **Along Agent**。本地目录沿用 `../along-superagent/`，包名与插件 ID 沿用 `dsh-superagent`。
 - Along Agent 是目标、任务与对话的持久写端。App 的配对回执和服务状态必须声明 `eventProtocol: 1`。Host 持桥接凭证代理事件与同步，绑定表只读取 `pairings.json`。
-- 状态目录由 `ALONG_AGENT_STATE_DIR` 决定，默认 `~/.along/agent-host/`（直接 `npm run agent-host`）；`npm run activate` 用 `~/.along/phone-test/`；云端部署用挂载卷（`/opt/along/data/host`）。环境变量见 `README.md` 与 `deploy/env.example`。
+- Host 从 `ALONG_AGENT_STATE_DIR` 读取状态。直接运行 `npm run agent-host` 时默认为 `~/.along/agent-host/`，`npm run activate` 指向 `~/.along/phone-test/host/`。云端容器使用 `/data`，对应宿主机的 `/opt/along/data/host`。环境变量见 `README.md` 与 `deploy/env.example`。
 - 云端部署形态（一台云主机 + Docker Compose、2 个静态用户、每用户一次性配对码）的安装、探活与回退统一见 `deploy/README.md`。云端与本地共用同一套源码，不新增模式开关。Mac 本地 Host 用于事件协议开发。iPhone Build 95 起只配对云端 HTTPS。
 - 同一业务库和个人工作区各只允许一个业务写端，旧源退役后不得恢复写入。线上 443 和 10531 共用 Compose 项目 `deploy`（`anchor`、`superagent`、`host`）。
 - 改动 Agent 构建来源时，按[部署手册](deploy/README.md#上游来源是钉死的提交)核对两种 Compose。手工指定 `ALONG_SUPERAGENT_SOURCE` 时填包含提交的完整 Git URL 或 checkout 路径。Along 自身仍取当前 checkout。
