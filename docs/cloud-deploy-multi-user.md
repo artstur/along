@@ -364,11 +364,7 @@ secrets:
 
 ### 6.3 迁移期间如何回退
 
-下列重配仅适用于 Tier 1，不是个人事件工作区交接的回滚办法；专用交接退役原写端后不能重启旧源写入。
-
-- **回退到 Mac**：原 Mac 数据仍在原地。用 `npm run activate` 启动原服务，在 iPhone 当前连接区选择重新配对，填写 Mac 的局域网 HTTPS 地址、证书指纹和新码。
-- 云端侧回退更简单：`docker compose down` 即停止服务，卷数据保留。
-- 代码层回退：未设置 `ALONG_DSH_RUNNER_URL` 时使用 Mac bridge；未设置 `ALONG_TLS_*` 时沿用本机证书默认值。
+该节最初记录 Tier 1 的 Mac 重新配对流程。自 iPhone Build 95 起，手机只接受云端 HTTPS。现行部署回退按[部署手册](../deploy/README.md#日常操作)恢复云端版本。个人工作区交接后继续使用唯一写端，已退役的 Mac 源保持关闭。
 
 ### 6.4 上线 Runbook（由用户手动执行）
 
@@ -416,7 +412,7 @@ secrets:
 7. **发码配对**：TLS 及新 App 就绪后，同端原 token 有效则先迁移验证；确需新配对时才对该用户 `docker exec along-host node host/pair-code.mjs u_xxx`，私下交付「`https://<域名>` + 8 位一次性码」（15 分钟）。根摘要在安装阶段核验，不作为 App 叶指纹输入。
 8. **切换前旧端收尾**：在 iPhone 上连旧 Mac 服务打开 App，等健康/事件同步清空待发队列，旧 Mac 服务可停可不停。
 9. **iPhone 迁移/配对**：两台新版本 App 按 CA 方案 §5 切换；云端 DNS 不填写叶指纹。只有真正换端或原 token 失效才重新配对，Keychain 保存成功后启用。分别确认前后台连接、聊天修改目标自动生效及用户隔离；真正换端按原规则重新授权，同根同端换叶不误撤授权。**向两位用户说明 OKX 采集口径**：iPhone 只读采集账户摘要和有界成交、账单明细。云端按配对和目标授权接收并生成复盘报告。若旧版云端曾拒绝这次连接，云端更新后在原目标重新连接。见 [云端 OKX 明细](device-data-sources.md)。
-10. **观察与轮换**：观察 24 小时。同根同域换叶后原配对继续使用。证书材料按第 6 步切换。Tier 1 执行 `docker compose -f deploy/docker-compose.yml up -d --no-deps --force-recreate host`。Tier 2 按 §6.5 保留叠加文件重建。旧自签材料 `/opt/along/data/host/cert.pem` 与 `/opt/along/data/host/key.pem` 可离线备份到 0700 目录。换域名按换端处理。验证失败时恢复上一可信叶版本并按当前形态重建 Host，或让用户切回 Mac。根失窃按 CA 方案逐台撤根。
+10. **观察与轮换**：观察 24 小时。同根同域换叶后原配对继续使用。证书材料按第 6 步切换。Tier 1 执行 `docker compose -f deploy/docker-compose.yml up -d --no-deps --force-recreate host`。Tier 2 按 §6.5 保留叠加文件重建。旧自签材料 `/opt/along/data/host/cert.pem` 与 `/opt/along/data/host/key.pem` 可离线备份到 0700 目录。换域名按换端处理。验证失败时恢复上一可信叶版本并按当前形态重建 Host。根失窃按 CA 方案逐台撤根。
 
 <a id="tier2-runbook"></a>
 
@@ -481,7 +477,7 @@ ALONG_TIER2_TLS_HOST=along.example.com deploy/tier2-stack.sh verify
 
 ## 7. 方案内决策记录（SD）
 
-- **SD-1 专用 CA 描述文件 + iPhone 系统信任（2026-11-21 用户已选定，待实现）**：根经带外核验安装，并在系统设置开启完全信任；云端短期叶显式带 SAN/用途，URLSession 默认系统评估替代旧叶指纹钉扎，不设置 App 内锚、不失败降级。接受系统信任范围扩大及手工撤根成本；完整契约见 [CA 专项方案](iphone-ca-profile-design.md)。沿用 Host 端到端 TLS，不因该选择强制引入反代；公共 CA 与钉扎并非技术上互斥。旧十年自签方案只作为历史实现基线。
+- **SD-1 专用 CA 描述文件 + iPhone 系统信任（2026-11-21 选定，已实现）**：根经带外核验安装，并在系统设置开启完全信任；云端短期叶显式带 SAN/用途，URLSession 默认系统评估替代旧叶指纹钉扎，不设置 App 内锚、不失败降级。接受系统信任范围扩大及手工撤根成本；完整契约见 [CA 专项方案](iphone-ca-profile-design.md)。沿用 Host 端到端 TLS，不因该选择强制引入反代；公共 CA 与钉扎并非技术上互斥。旧十年自签方案只作为历史实现基线。
 - **SD-2 多用户 = 静态用户表 + 每用户配对码，不做注册/审批**：2 人固定；发码即授权，码走私下渠道（SSH + IM），信任模型与「看终端抄码」（`host/agent-host.mjs:435-439`）同级。D1 的「不建设注册/计费/多租户运维」原样保留，只在 agent 仓库决策记录追加「云端单机 2 用户」扩展条目。
 - **SD-3 云端 agent 用 headless 一次性进程 + host 侧校验链**：官方 Linux 发行物只有 headless 形态（§2.1/§3.5）；把「模型输出→校验→自动生效」收敛在 host 校验链上，与 Kimi 运行时同构，红线不因运行时形态降级。bundle 长驻加载列为 V-1 验证项而非承诺。
 - **SD-4 云端 v1 新链路数据面 503 不是功能砍除而是开关语义复用**：`ALONG_EVENT_INGEST` 的 off/on 单消费语义（BC-09-03/04）本就是回退通道；云端复用它，Mac 本地模式保留全量能力。

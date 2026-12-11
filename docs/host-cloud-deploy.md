@@ -28,7 +28,7 @@ Along Agent → MiniMax 后，自动建出目标《改善睡眠，每晚睡够�
 
 ```
 iPhone ──https──▶ 宿主 nginx:10531（Let's Encrypt IP 证书）
-                     └─▶ 127.0.0.1:4176 ─▶ along-host（私 CA 自签 HTTPS，对内）
+                     └─▶ 127.0.0.1:4176 ─▶ along-host（私有 CA 签发的证书，对内）
                                           └─▶ 127.0.0.1:3082 ─▶ along-superagent
                                                                         └─▶ 阿里云百炼 / MiniMax（模型与向量）
 ```
@@ -52,7 +52,7 @@ Host 的云端证书校验器（`host/tls-material.mjs:183` 的 `leaf.verify(roo
 
 - **对外**：宿主 nginx 用现成的 Let's Encrypt **IP 证书**（`/etc/letsencrypt/live/8.155.140.214/`，
   SAN 含 `IP:8.155.140.214`，iOS 系统原生信任）终结 TLS，反代到 Host；
-- **对内**：Host 用自签私 CA 叶证书，材料按仓库契约摆好
+- **对内**：Host 用私有根 CA 签发的叶证书，材料按仓库契约摆好
   （`<stateDir>/tls/releases/<serial>/{fullchain.pem,key.pem,root.crt}` + `tls/current` 符号链接，
   目录 0700、私钥 0600），nginx 反代时 `proxy_ssl_verify off`。
 

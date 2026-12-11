@@ -11,7 +11,7 @@
 | 入口 | TLS 终结处 | 到 Host 的路径 | 构建输入 |
 | --- | --- | --- | --- |
 | 固定公网 IPv4 直连（Tier 2 + `docker-compose.public-ip.yml`） | nginx edge 终结（Let's Encrypt IP 证书，HTTP-01 签发，`deploy/nginx/https.conf`） | 专用 Unix socket `/run/along-proxy/host.sock`；Host 不发布端口 | 基础编排：远端 pin 的提交 |
-| Linux 实测栈（`docker-compose.cloud.yml` + 宿主 nginx） | 宿主 nginx 终结（Let's Encrypt IP 证书，`deploy/nginx/along-10531.conf` 监听 10531） | `127.0.0.1:4176` → Host 的私 CA 自签叶证书（对内） | 编排文件默认取相邻 checkout；线上那一份由自动部署按双 SHA 干净构建 |
+| Linux 实测栈（`docker-compose.cloud.yml` + 宿主 nginx） | 宿主 nginx 终结（Let's Encrypt IP 证书，`deploy/nginx/along-10531.conf` 监听 10531） | `127.0.0.1:4176` → Host 的私有根 CA 签发的叶证书（对内） | 编排文件默认取相邻 checkout；线上那一份由自动部署按双 SHA 干净构建 |
 
 已安装旧自动部署器的主机需要先从本版本执行 `sudo deploy/auto-deploy-install.sh`，并核对本机配置中的 `ALONG_DEPLOY_EXPECT_SECRETS` 已移除旧 runner 约束，再切换到本版本。
 
@@ -31,7 +31,7 @@
 | `Dockerfile.host.cloud` | 云端 Host 镜像（Linux 实测形态）：node:24 基础镜像、**不装 openssl**（云端证书是预签发材料，由 `node:crypto` 加载校验）；整目录 COPY `web/` |
 | `docker-compose.cloud.yml` | 云端栈编排（Linux 实测形态）。`anchor` 持有网络命名空间，`superagent` 与 `host` 加入其中并通过回环桥接。健康检查探测锚点跳板。锚点被替换后，恢复需要同时重建三个容器。 |
 | `netns-proxy.mjs` | 锚点里的裸 TCP 跳板：`0.0.0.0:3083 → 127.0.0.1:3082`，让宿主够得到绑回环的 DSH 管理面 |
-| `nginx/along-10531.conf` | 云端对外入口：TLS 在宿主 nginx 用 Let's Encrypt IP 证书终结，反代到 Host（对内是私 CA 自签叶证书——`host/tls-material.mjs` 要求根直接签叶，LE 链不满足） |
+| `nginx/along-10531.conf` | 云端对外入口：TLS 在宿主 nginx 用 Let's Encrypt IP 证书终结，反代到 Host（对内是私有根 CA 签发的叶证书——`host/tls-material.mjs` 要求根直接签叶，LE 链不满足） |
 | `superagent-profile.patch.yml` | 独立 Linux 栈的 profile 配置，容器启动时复制进 profile 目录。含 Hy-Memory、记忆维护调度与模型路由 |
 | `../.dockerignore` | 两个主构建上下文都用仓库根目录的白名单，只放行 npm 清单、Host 模块、web 资源与 Along Agent 安装脚本。 |
 | `agent-dsh/` | dsh 安装清单：`package.json` + `package-lock.json` 锁定 `@deepseek-ai/dsh@0.2.2-rc.5`，镜像内 `npm ci --ignore-scripts` 安装。升级 dsh 版本时在本目录 `npm install --package-lock-only --ignore-scripts` 重新生成 lock 并入库，同时同步 `Dockerfile.superagent` 的版本记录 |

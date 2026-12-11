@@ -62,7 +62,9 @@ const m7=section(design,'### M7 文档、决策与 Runbook 终稿','## 5. 验收
 
 test('AGENTS.md §4：状态目录三形态与云端部署条目（§2.3 修正 2）',()=>{
   // 三形态口径：直接 agent-host 默认 / activate / 云端挂载卷，与设计文档 §2.3-2 的可执行口径一致。
-  assert.ok(s4.includes('状态目录由 `ALONG_AGENT_STATE_DIR` 决定，默认 `~/.along/agent-host/`（直接 `npm run agent-host`）；`npm run activate` 用 `~/.along/phone-test/`；云端部署用挂载卷（`/opt/along/data/host`）'),'§4 状态目录三形态口径不符');
+  for (const value of ['ALONG_AGENT_STATE_DIR', '`npm run agent-host` 时默认为 `~/.along/agent-host/`', '`npm run activate` 指向 `~/.along/phone-test/host/`', '容器使用 `/data`，对应宿主机的 `/opt/along/data/host`']) {
+    assert.ok(s4.includes(value), `§4 状态目录说明缺少 ${value}`);
+  }
   assert.ok(s4.includes('环境变量见 `README.md` 与 `deploy/env.example`'),'§4 环境变量指引缺失');
   // 云端部署条目指向现行部署手册。
   assert.ok(s4.includes('云端部署形态（一台云主机 + Docker Compose、2 个静态用户、每用户一次性配对码）的安装、探活与回退统一见 `deploy/README.md`'),'§4 云端部署条目缺失或口径不符');
@@ -89,7 +91,7 @@ test('AGENTS.md §5：红线新措辞实质约束完整、旧措辞移除（§2.
 
 test('README 配置段：状态目录三形态与 M1–M4 新增变量登记',()=>{
   assert.ok(readmeConfig.includes('`~/.along/agent-host/`'),'配置段缺 agent-host 状态目录');
-  assert.ok(readmeConfig.includes('`~/.along/phone-test/`'),'配置段缺 phone-test 状态目录');
+  assert.ok(readmeConfig.includes('`~/.along/phone-test/host/`'),'配置段缺启动器的 Host 状态目录');
   assert.ok(readmeConfig.includes('`/opt/along/data/host`'),'配置段缺云端挂载卷状态目录');
   assert.ok(readmeConfig.includes('`deploy/env.example`'),'配置段缺 env.example 指引');
   assert.ok(readmeConfig.includes('](deploy/README.md)'),'配置段缺云端部署文档链接');

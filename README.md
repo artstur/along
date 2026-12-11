@@ -66,7 +66,7 @@ flowchart LR
 
 ### 只调网页
 
-安装 Node.js 22.19 或更新版本，在仓库根目录运行以下命令。默认打开 `http://localhost:4173`。网页源码在 `web/`，修改后刷新即可。
+安装 Node.js 22.19 或更新版本，在仓库根目录运行以下命令。服务启动后，在浏览器打开 `http://localhost:4173`。网页源码在 `web/`，修改后刷新即可。
 
 ```sh
 npm install
@@ -75,7 +75,7 @@ npm run dev
 
 ### 本机联调 Along Agent
 
-在 Mac 安装 DSH、Node.js 和 pnpm。在当前仓库旁检出 [Along Agent](https://github.com/artstur/along-superagent)，目录名用 `along-superagent`。从 Along 根目录启动本机联调。
+在当前仓库旁检出 [Along Agent](https://github.com/artstur/along-superagent)，目录名用 `along-superagent`。Mac 需安装 DSH，Node.js 和 pnpm 版本按 Agent 的 `package.json` 选择。从 Along 根目录启动本机联调。
 
 ```sh
 npm install
@@ -86,7 +86,7 @@ npm run activate
 
 ## 配置
 
-本地网页可直接使用默认配置。Host 接入 Along Agent 需要桥接凭证。服务端状态目录：直接 `npm run agent-host` 在 `~/.along/agent-host/`，`npm run activate` 在 `~/.along/phone-test/`，云端部署在挂载卷 `/opt/along/data/host`（云端部署变量见 `deploy/env.example` 与[部署手册](deploy/README.md)）。
+本地网页可直接使用默认配置。Host 接入 Along Agent 需要桥接凭证。Host 将配对等状态保存在 `ALONG_AGENT_STATE_DIR`。直接运行 `npm run agent-host` 时默认为 `~/.along/agent-host/`，启动器使用 `~/.along/phone-test/host/`。云端容器的 `/data` 挂载自宿主机的 `/opt/along/data/host`。云端变量见 `deploy/env.example` 与[部署手册](deploy/README.md)。
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
@@ -97,7 +97,7 @@ npm run activate
 | `ALONG_SUPERAGENT_URL` | `http://127.0.0.1:3082` | DSH Super Agent 地址 |
 | `ALONG_BRIDGE_TOKEN_FILE` | 未设置 | Along Agent 的 `alongBridgeTokenFile` 对应文件绝对路径；凭证只在服务端两个进程间传递 |
 | `ALONG_TLS_MODE` | `local` | 云端编排设为 `ca`，要求用户表和预签发的 TLS 证书。 |
-| `ALONG_TLS_DAYS` / `ALONG_TLS_CN` | `30` / `Along Local Agent` | 本地自签证书的天数与 CN，只在生成证书时生效。云端形态不再自签：`ALONG_TLS_CN` 是期望的 DNS 主机名，Host 读状态目录里预签发的 CA 叶证书（`tls/current`），缺证或不合规则监听前拒启（[CA 方案](docs/iphone-ca-profile-design.md)） |
+| `ALONG_TLS_DAYS` / `ALONG_TLS_CN` | `30` / `Along Local Agent` | 本地自签证书的天数与 CN，只在生成证书时生效。云端用 `ALONG_TLS_CN` 指定叶证书须匹配的 DNS 名或 IP 地址，Host 读状态目录里预签发的 CA 叶证书（`tls/current`），缺证或不合规则监听前拒启（[CA 方案](docs/iphone-ca-profile-design.md)） |
 | `ALONG_PAIR_FAIL_LIMIT` | `10` | 公网配对失败窗口上限，按来源（连接 IP）分桶计数。某来源满窗时对该来源停止验码，可将上限调低 |
 
 远程通知的 APNs 配置见[部署手册](deploy/README.md#构建与启动)和[iPhone 签名说明](ios/README.md#新协议任务通知)。
