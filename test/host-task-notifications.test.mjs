@@ -567,3 +567,33 @@ test('health completion push binds to the proven occurrence, survives renewal an
   assert.equal(sync({completion_notifications:1})[0].occurrenceId,'occ_today');
   assert.deepEqual(sync({completion_notifications:1,notificationReceipts:['event:7']}),[]);
 });
+
+test('malformed task collections cannot block later notifications on the same page or after restart',async t=>{
+  for (const shape of ['tasks','null entry','additionalOccurrences']) {
+    const f=fixture(t),service=taskNotifications(f.options);
+    service.register(f.who,f.input);
+    const bad=f.item(1,'reminder_due'),snapshot=bad.payload.snapshot;
+    Object.assign(bad.payload.notification,{occurrence_id:'occ_bad',scheduled_at:bad.createdAt});
+    if (shape==='tasks') snapshot.tasks={};
+    if (shape==='null entry') snapshot.tasks=[null];
+    if (shape==='additionalOccurrences') snapshot.tasks[0].additionalOccurrences={};
+    f.pages.push(bad,f.item(2));
+    await service.dispatch();
+    assert.deepEqual(f.sent.map(r=>r.eventId),['event:2'],shape);
+    assert.equal(JSON.parse(readFileSync(join(f.dir,'notification-device.u_test.json'))).cursor,2);
+    f.pages.push(f.item(3));
+    await taskNotifications(f.options).dispatch();
+    assert.deepEqual(f.sent.map(r=>r.eventId),['event:2','event:3'],shape);
+  }
+});
+
+test('malformed task collections in a later snapshot cannot stall revalidation of queued results',async t=>{
+  const f=fixture(t),service=taskNotifications(f.options);
+  service.register(f.who,f.input);
+  const update=f.item(2);
+  delete update.payload.notification;
+  update.payload.snapshot.tasks={};
+  f.pages.push(f.item(1),update,f.item(3));
+  await service.dispatch();
+  assert.deepEqual(f.sent.map(r=>r.eventId),['event:3']);
+});

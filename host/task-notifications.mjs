@@ -13,7 +13,7 @@ const sameOccurrence=(a,b)=>a.goalId===b.goalId&&a.taskId===b.taskId&&a.occurren
 function civil(at,timezone) {
   const fields=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:timezone,hourCycle:'h23',
     year:'numeric',month:'2-digit',day:'2-digit',weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date(at)).map(p=>[p.type,p.value]));
-  return {stamp:Date.UTC(+fields.year,+fields.month-1,+fields.day,+fields.hour,+fields.minute,+fields.second),clock:fields.hour+':'+fields.minute+':'+fields.second,weekday:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(fields.weekday)+1};
+  return {stamp:Date.UTC(+fields.year,+fields.month-1,+fields.day,+fields.hour,+fields.minute,+fields.second),weekday:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(fields.weekday)+1};
 }
 // Match the scheduler's civil-time policy: shift through a gap; choose the first instant in a fold.
 function recurringInstant(at,row) {
@@ -45,12 +45,17 @@ function coversOccurrence(receipt,route) {
   return recurringInstant(route.scheduledAt,receipt)===systemSecond(route.scheduledAt);
 }
 
-function snapshotOccurrence(task,occurrenceId) {
-  return [task?.occurrence,...(task?.additionalOccurrences??[])].find(o=>o?.id===occurrenceId);
+function snapshotTask(route,detail) {
+  if (!route.taskId||!Array.isArray(detail?.tasks)) return;
+  const task=detail.tasks.find(t=>t?.id===route.taskId&&t.goalId===route.goalId);
+  if (task?.additionalOccurrences!==undefined&&!Array.isArray(task.additionalOccurrences)) return;
+  return task;
 }
-function relevant(route,detail) {
+function snapshotOccurrence(task,occurrenceId) {
+  return task.occurrence?.id===occurrenceId?task.occurrence:task.additionalOccurrences?.find(o=>o?.id===occurrenceId);
+}
+function relevant(route,detail,task) {
   if (detail?.goal?.id!==route.goalId||detail.goal.status!=='active') return false;
-  const task=route.taskId&&detail.tasks?.find(t=>t.id===route.taskId&&t.goalId===route.goalId);
   if (route.taskId&&(!task||task.status==='cancelled')) return false;
   if (route.kind==='reminder_due' && route.occurrenceId) {
     const item=snapshotOccurrence(task,route.occurrenceId);
@@ -74,14 +79,15 @@ function notification(item,who) {
     if (!item.taskId||n.occurrence_id!==undefined&&!id(n.occurrence_id)||!Number.isFinite(Date.parse(n.scheduled_at))) return null;
     scheduledAt=n.scheduled_at;
   }
+  const evidence=resultEvidence(item.payload);
   const route={userId:who.userId,goalId:item.goalId,...(item.taskId?{taskId:item.taskId}:{}),
     eventId:n.event_id,revision:n.revision,kind:n.kind,...(scheduledAt?{scheduledAt}:{}),
     ...((scheduledAt||n.kind==='task_completed')&&n.occurrence_id?{occurrenceId:n.occurrence_id}:{}),
-    ...(resultEvidence(item.payload)?{evidence:resultEvidence(item.payload)}:{})};
-  const snapshot=item.payload.snapshot;
-  if (!relevant(route,snapshot)) return null;
+    ...(evidence?{evidence}:{})};
+  const snapshot=item.payload.snapshot,task=snapshotTask(route,snapshot);
+  if (!relevant(route,snapshot,task)) return null;
   if (route.kind==='reminder_due'&&route.occurrenceId) {
-    const occurrence=snapshotOccurrence(snapshot.tasks.find(task=>task.id===route.taskId),route.occurrenceId);
+    const occurrence=snapshotOccurrence(task,route.occurrenceId);
     if (['daily','weekly'].includes(occurrence?.reminderRepeat)) {
       route.legacySchedule={repeat:occurrence.reminderRepeat,timezone:occurrence.timezone};
     }
@@ -229,7 +235,7 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
       cursor=item.seq;
       if (state.deletedGoals?.includes(item.goalId)) continue;
       const detail=item.payload?.snapshot;
-      if (detail?.goal?.id===item.goalId&&item.goalId) queue=queue.filter(q=>q.route.goalId!==item.goalId||relevant(q.route,detail));
+      if (detail?.goal?.id===item.goalId&&item.goalId) queue=queue.filter(q=>q.route.goalId!==item.goalId||relevant(q.route,detail,snapshotTask(q.route,detail)));
       const route=notification(item,who);
       if (!route||Date.parse(item.createdAt)<state.enabledAt) continue;
       const expires=Date.parse(route.scheduledAt??item.createdAt)+lifetime;
