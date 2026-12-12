@@ -534,3 +534,36 @@ test('a weekly occurrence without an arrangement is not relevant and does not st
   await service.dispatch();
   assert.deepEqual(f.sent.map(route=>route.eventId),['event:2']);
 });
+
+test('health completion push binds to the proven occurrence, survives renewal and excludes health details',async t=>{
+  const f=fixture(t),service=taskNotifications(f.options);
+  service.register(f.who,f.input);
+  const make=seq=>{
+    const item=f.item(seq,'task_completed'),task=item.payload.snapshot.tasks[0];
+    item.payload.notification.occurrence_id='occ_today';
+    item.payload.occurrence_id='occ_today';
+    item.kind='task_updated';
+    task.currentRevision=9;
+    task.occurrence={id:'occ_next',taskId:task.id,revision:1,result:'pending'};
+    task.additionalOccurrences=[{id:'occ_today',taskId:task.id,revision:2,result:'completed',completionSource:'health',
+      walking:{target:40,outdoor:true,minutes:48}}];
+    return item;
+  };
+  const manual=make(1),wrong=make(2),pending=make(3),archived=make(4),valid=make(5),duplicate=make(6);
+  delete manual.payload.snapshot.tasks[0].additionalOccurrences[0].completionSource;
+  wrong.payload.notification.occurrence_id='occ_wrong';
+  pending.payload.snapshot.tasks[0].additionalOccurrences[0].result='pending';
+  archived.payload.snapshot.goal.status='archived';
+  duplicate.payload.notification.event_id=valid.payload.notification.event_id;
+  f.pages.push(manual,wrong,pending,archived,valid,duplicate);
+  await service.dispatch();await taskNotifications(f.options).dispatch();
+  assert.deepEqual(f.sent,[{userId:'u_test',goalId:'g_test',taskId:'t_test',kind:'task_completed',
+    eventId:'event:5',revision:2,occurrenceId:'occ_today'}]);
+  const refused=taskNotifications({...f.options,send:async()=>'invalid_device'});
+  f.pages.push(make(7));
+  await refused.dispatch();
+  const sync=options=>refused.decorate(f.who,{items:[]},{notificationFallback:true,...options}).notificationFallback;
+  assert.deepEqual(sync({}),[]);
+  assert.equal(sync({completion_notifications:1})[0].occurrenceId,'occ_today');
+  assert.deepEqual(sync({completion_notifications:1,notificationReceipts:['event:7']}),[]);
+});

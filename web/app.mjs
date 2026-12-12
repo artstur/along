@@ -4,7 +4,7 @@ import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal
 import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=171';
 import {recommendationCard} from './recommendations.mjs?v=171';
 import {dataSourceProvider} from './data-sources.mjs?v=171';
-import {taskResultBodyRelevant} from './task-results.mjs?v=171';
+import {taskResultBodyRelevant,healthCompletionRelevant} from './task-results.mjs?v=171';
 import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=171';
 import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=171';
 import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=171';
@@ -262,6 +262,7 @@ function connectEventWorkspace(userId) {
       },onChange:()=>{
         if (eventWorkspace===workspace) renderEventUpdate();
       },
+      onCompletion:results=>{if(eventWorkspace===workspace)showCompletedTasks(results);},
       onNotifications:window.AlongAgentBridge?.notification?value=>syncEventNotifications(value,binding):undefined});
     eventWorkspace=workspace;
     eventWorkspaceBinding=binding;
@@ -842,6 +843,13 @@ async function connectOkx(goalId) {
   }catch{if(current())notice('无法打开连接，请检查 Along 服务后重试');}
   if(current()){okxPending.delete(goalId);render();}
 }
+function showCompletedTasks(results) {
+  const completed=results.filter(r=>r.kind==='task_completed');
+  if(!completed.length)return;
+  const {goalId,taskId,occurrenceId}=completed[0];
+  const task=eventWorkspace.taskById(goalId,taskId,occurrenceId);
+  if(task)notice(completed.length===1?`已完成 · ${taskHeading(task)}`:`${completed.length} 项任务已完成`);
+}
 async function syncEventNotifications(value,binding) {
   if (binding!==eventWorkspaceBinding) return;
   const projection=JSON.stringify(value);
@@ -850,11 +858,12 @@ async function syncEventNotifications(value,binding) {
   const response=await window.AlongAgentBridge.notification('eventTaskSync',value);
   if (binding!==eventWorkspaceBinding||generation!==notificationGeneration) return;
   lastNotificationProjection=projection;lastNotificationCheck=Date.now();
+  if (response?.notificationsAllowed===false) showCompletedTasks(value.results);
   if (response?.route) await openEventNotification(response.route,true);
 }
 async function openEventNotification(route,synced=false) {
   if (!eventWorkspace||route?.userId!==eventWorkspace.view().userId||route.bindingScopeId&&route.bindingScopeId!==agentConfig.bindingScopeId||
-    !['reminder','reminder_due','recommendation_ready','task_result'].includes(route.kind)) return;
+    !['reminder','reminder_due','recommendation_ready','task_result','task_completed'].includes(route.kind)) return;
   if (synced&&settledNotificationId===route.eventId) return;
   if (!synced) settledNotificationId=null;
   const workspace=eventWorkspace;
@@ -893,6 +902,7 @@ async function openEventNotification(route,synced=false) {
     if (!current()||!task) return;
   }
   if (route.occurrenceId!==undefined&&route.occurrenceId!==task?.occurrence?.id) return;
+  if(route.kind==='task_completed'&&!healthCompletionRelevant(route,goal,task))return;
   const recommendation=Boolean(recommendationMessage?.recommendation);
   // A result can never cross a task boundary merely because the goal matches.
   const matchesResult=!recommendation||recommendationMessage.taskId===task?.id;
@@ -1039,6 +1049,7 @@ function occurrenceFeedback(task) {
   else if (o.result==='ignored') status='已忽略';
   else if (o.result==='skipped') status='已跳过';
   else if (o.result==='missed'||o.result==='unconfirmed'&&(o.sleep||o.health)) status='未完成';
+  else if (o.walking&&task.status==='open') status='待自动更新';
   else if (o.result==='unconfirmed') status='未确认';
   else if (task.status==='cancelled') status='已取消';
   else if (o.steps||o.sleep||o.health) status=o.steps?.value!==undefined&&!occurrenceWindowClosed(o,now)?'进行中':'待自动更新';
@@ -1053,7 +1064,8 @@ function occurrenceCard(task,{detail=false,showTimeLabel=true}={}) {
   const title=taskHeading(task);
   const goal=eventWorkspace.view().goals[task.goalId];
   const {status,buttons}=occurrenceFeedback(task);
-  const stepProgress=o.steps?.value===undefined?'':`已有 ${o.steps.value.toLocaleString('zh-CN')} 步，目标 ${o.steps.target.toLocaleString('zh-CN')} 步`;
+  const walkProgress=o.walking?.minutes===undefined?'':`Apple 健康 · ${o.walking.outdoor?'户外':''}步行 ${o.walking.minutes} 分钟，目标 ${o.walking.target} 分钟`;
+  const stepProgress=o.steps?.value===undefined?walkProgress:`已有 ${o.steps.value.toLocaleString('zh-CN')} 步，目标 ${o.steps.target.toLocaleString('zh-CN')} 步`;
   const sleepProgress=o.sleep?.observedAt?`入睡 · ${eventTaskStamp(o.sleep.observedAt,o.timezone)}`:'';
   const deadlines=o.reminderRepeat?'':occurrenceDeadlines(o);
   const timeLabel=showTimeLabel?(o.reminderRepeat?'提醒时间 · ':'安排时间 · '):'';
