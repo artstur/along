@@ -523,19 +523,21 @@ function safeMessage(message,item,previous) {
       (item.payload.conversation_id!==undefined&&!id(item.payload.conversation_id))||
       (message.audience!==undefined&&!['conversation','background'].includes(message.audience))||
       (item.payload.audience!==undefined&&(!['conversation','background'].includes(item.payload.audience)||message.audience!==undefined&&message.audience!==item.payload.audience))) throw Error('对话同步格式不正确');
+  const recommendation=message.role==='assistant'&&item.goalId&&safeRecommendation(item.payload.recommendation);
+  const evidence=resultEvidence(item.payload);
   const clean={id:message.id,publicationSeq:item.seq,eventId:message.eventId,role:message.role,text:message.text,seq:message.seq,
     goalId:item.goalId,conversationId:item.payload.conversation_id??message.causationId??(item.payload.presentation==='execution'?undefined:message.eventId),
     replyToMessageId:message.replyToMessageId,presentation:item.payload.presentation,
     audience:message.audience??item.payload.audience??(item.payload.presentation==='execution'?'background':'conversation'),
     ...(item.goalId&&id(item.taskId)?{taskId:item.taskId}:{}),
-    ...(message.role==='assistant'&&item.goalId&&safeRecommendation(item.payload.recommendation)?{recommendation:safeRecommendation(item.payload.recommendation)}:{}),
+    ...(recommendation?{recommendation}:{}),
     notificationEventId:eventId(item.payload.notification?.event_id)&&['recommendation_ready','task_result'].includes(item.payload.notification.kind)
       ?item.payload.notification.event_id:undefined,
     ...(version(item.payload.notification?.revision)?{notificationRevision:item.payload.notification.revision}:{}),
     ...(version(item.payload.task_execution_revision)&&item.payload.task_execution_revision>0?{taskExecutionRevision:item.payload.task_execution_revision}:{}),
     // ATS-216：服务端同步只带图片标记，不带引用与字节；历史气泡据此显示「有图」。
     ...(item.payload.has_image===true?{hasImage:true}:{}),
-    ...(resultEvidence(item.payload)?{resultEvidence:resultEvidence(item.payload)}:{}),status:'received'};
+    ...(evidence?{resultEvidence:evidence}:{}),status:'received'};
   // 发送时间只是显示用的可选字段：用户消息用入队信封的 occurred_at，Agent 回复用落库时间。
   // 缺失或非法就当这条没有时间，不影响气泡本身。
   const sentAt=message.role==='user'?message.occurredAt:message.createdAt;
@@ -617,7 +619,8 @@ function localResult(item,remote) {
       (n.kind==='task_completed'&&(item.kind!=='task_updated'||!id(item.taskId)||!id(n.occurrence_id)||
         n.revision<1||n.occurrence_id!==item.payload.occurrence_id))||
       !freshResult(item.createdAt)||(item.taskId!=null&&!id(item.taskId))) return null;
-  return {eventId:n.event_id,kind:n.kind,...(n.kind==='task_completed'?{occurrenceId:n.occurrence_id}:{}),goalId:item.goalId,taskId:item.taskId??undefined,revision:n.revision,createdAt:item.createdAt,...(resultEvidence(item.payload)?{evidence:resultEvidence(item.payload)}:{})};
+  const evidence=resultEvidence(item.payload);
+  return {eventId:n.event_id,kind:n.kind,...(n.kind==='task_completed'?{occurrenceId:n.occurrence_id}:{}),goalId:item.goalId,taskId:item.taskId??undefined,revision:n.revision,createdAt:item.createdAt,...(evidence?{evidence}:{})};
 }
 
 // 一套范围规则，页面渲染与等待判定共用（docs/bugfix-goal-prompt.md §7：同一件事的两条读取路径要给同样的结论）。
