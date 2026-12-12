@@ -1017,3 +1017,48 @@ test('health completion is delivered once for the original day while tomorrow st
   assert.equal(ws.historyTasks()[0].occurrence.walking.minutes,48);
   await ws.sync();assert.deepEqual(batches.at(-1).results,[]);
 });
+
+test('foreground health completions survive ack or pagination failure and reload, then use the latest evidence once',async()=>{
+  const at=new Date().toISOString();
+  const completed=change(1,'步行');
+  const task=completed.payload.snapshot.tasks[0];
+  task.status='done';
+  task.occurrence={id:'occ_walk',taskId:task.id,revision:2,timezone:'Asia/Shanghai',
+    result:'completed',completionSource:'health',arrangement:{title:'步行',detail:'步行40分钟',prepare_at:at,action_at:at,scheduled_at:at}};
+  Object.assign(completed,{taskId:task.id,kind:'task_updated',createdAt:at});
+  completed.payload.occurrence_id='occ_walk';
+  completed.payload.notification={kind:'task_completed',event_id:'walk_result',revision:2,occurrence_id:'occ_walk'};
+  for (const failure of ['ack','page']) for (const corrected of [false,true]) {
+    let interrupted=false;
+    const page=[completed],shown=[],acks=[];
+    setup(({path,body})=>{
+      if (path==='/sync/ack') {
+        acks.push(body.seqs);
+        if (failure==='ack'&&acks.length===1) throw Error('ack offline');
+        return {};
+      }
+      if (failure==='page'&&!interrupted) {
+        if (body.after_seq===0) return {items:[completed],nextCursor:1};
+        interrupted=true;
+        throw Error('page offline');
+      }
+      return {items:page.filter(i=>i.seq>body.after_seq)};
+    });
+    const open=()=>createEventWorkspace({config,onCompletion:rows=>shown.push(...rows.map(r=>r.eventId))});
+    const first=open();
+    await first.sync();
+    assert.ok(first.view().error);
+    assert.deepEqual(acks,[[1]]);
+    assert.deepEqual(shown,[]);
+    first.dispose();
+    if (corrected) page.push(change(2,'已纠正',2));
+    const resumed=open();
+    await resumed.sync();
+    assert.deepEqual(acks.filter(([seq])=>seq===1),failure==='ack'?[[1],[1]]:[[1]]);
+    assert.ok(!resumed.view().error,resumed.view().error);
+    assert.deepEqual(shown,corrected?[]:['walk_result']);
+    resumed.dispose();
+    await open().sync();
+    assert.deepEqual(shown,corrected?[]:['walk_result']);
+  }
+});
