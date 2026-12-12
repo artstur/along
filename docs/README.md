@@ -9,7 +9,7 @@
 | 两工程分工、当前能力与待验事项 | [架构与开发入口](agent-architecture.md) | 实现状态的导航，不替代逐端验收 |
 | 一条命令启动、语音草稿与聊天图片 | [阶段 B](stage-b-tech-design.md) | 含本机联调、输入契约及各阶段验收 |
 | 配对后的事件、原请求恢复与结果已读 | [目标与事件协议](goal-agent-flow.md) | Host 路由、状态查询、重投及展示条件 |
-| 授权健康摘要、可靠补传与自动跟进 | [阶段 C](stage-c-tech-design.md) | 自动测试、合成模型与真机证据分列 |
+| 授权健康摘要、可靠补传与自动跟进 | [设备采集与回执](device-data-sources.md#健康事件保留已授权上下文汇总)、[阶段 C](stage-c-tech-design.md) | 当前摘要协议与早期派工验收 |
 | iPhone OKX 只读成交、账单与复盘口径 | [历史接入契约](okx-trade-history.md) | 明细私有、窗口与分页覆盖、分币种确定性报告 |
 | 云端部署、配对与入口选择 | [部署产物与运维入口](../deploy/README.md) | 编排、入口、自动部署、探活与回退 |
 | Linux 云端部署实测（V-1 通过、settings seed、资源与网络约束） | [Along Agent 云端部署经验](superagent-cloud-deploy.md) | 2026-11-23 的验证记录；现行编排看 `deploy/` |
@@ -21,7 +21,7 @@
 | 运动与睡眠的统计口径 | [健康上下文：近期运动与睡眠分期](health-context-details.md) | 汇总字段、观察窗与不确定标记 |
 | 目标卡与动态任务 | [目标重要进展](goal-agent-flow.md#目标重要进展)、[动态任务](dynamic-task-design.md)、[任务详情](task-detail-layout.md) | 查询进展的证据规则、任务期次、跟进状态和执行记录 |
 | 联网推荐 | [联网推荐在原目标内展示](live-recommendations.md) | 来源有效期、过期标注与重新核实口径 |
-| 健康达标与提醒撤销 | [自动完成与完成通知](dynamic-task-design.md#健康数据自动完成与完成通知)、[中断恢复](agent-architecture.md#通知中断后的恢复) | 完成依据、原期次、补投和撤销范围 |
+| 健康达标与提醒撤销 | [自动完成](dynamic-task-design.md#健康数据自动完成与完成通知)、[通知协议](goal-agent-flow.md#健康事件回执与达标通知)、[中断恢复](agent-architecture.md#通知中断后的恢复) | 完成依据、原期次、补投和撤销范围 |
 | 提醒与结果通知 | [任务与通知职责](agent-architecture.md#任务与通知职责)、[iPhone 通知与验收](../ios/README.md#新协议任务通知) | 通知资格、排程回执、远程投递与真机送达 |
 | Agent 运行时、派工及长期记忆 | [Along Agent 实施与验收](https://github.com/artstur/along-superagent/blob/main/docs/along/003-implementation.md#1-现有能力与扩展位置) | 服务端入口、业务库版本与能力状态 |
 
