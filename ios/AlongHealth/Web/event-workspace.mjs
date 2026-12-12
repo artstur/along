@@ -1,12 +1,12 @@
-import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=171';
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=171';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=171';
-import {validateGoalReply} from './goal-agent-core.mjs?v=171';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=171';
-import {safeRecommendation} from './recommendations.mjs?v=171';
-import {safeDataSources} from './data-sources.mjs?v=171';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=171';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=171';
+import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=172';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=172';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=172';
+import {validateGoalReply} from './goal-agent-core.mjs?v=172';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=172';
+import {safeRecommendation} from './recommendations.mjs?v=172';
+import {safeDataSources} from './data-sources.mjs?v=172';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=172';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=172';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -258,6 +258,12 @@ function cleanOccurrence(task) {
   const o=task.occurrence;
   if (o===undefined) return {};
   const a=o?.arrangement,steps=o?.steps,sleep=o?.sleep,health=o?.health;
+  const walk=o?.walking;
+  if(walk!==undefined&&(!record(walk)||steps||sleep||health||!o.reminderRepeat||
+      !Number.isSafeInteger(walk.target)||walk.target<1||walk.target>1440||typeof walk.outdoor!=='boolean'||
+      (o.result==='completed'?(o.completionSource!=='health'||!Number.isFinite(walk.minutes)||
+       walk.minutes<walk.target||walk.minutes>1440):walk.minutes!==undefined)))
+    throw Error('步行期次格式不正确');
   if (health!==undefined&&(!record(health)||steps||sleep||o.weekly||o.rolloverAt||
       !absoluteTime(health.endAt)||Date.parse(health.endAt)<=Date.parse(a?.scheduled_at)||
       (health.observation!==undefined&&!text(health.observation,100))||
@@ -283,7 +289,7 @@ function cleanOccurrence(task) {
       Date.parse(a.action_until)<=Date.parse(a.action_at)||Date.parse(a.confirm_until)<=Date.parse(a.action_at)||
       Date.parse(a.action_until)>Date.parse(a.confirm_until)) throw Error('本次安排格式不正确');
   new Intl.DateTimeFormat('zh-CN',{timeZone:o.timezone});
-  return {occurrence:{...(health?{health:{endAt:health.endAt,observation:health.observation}}:{}),...(sleep?{sleep:{before:sleep.before,endAt:sleep.endAt,observedAt:sleep.observedAt}}:{}),...(steps?{steps:{target:steps.target,value:steps.value,endAt:steps.endAt}}:{}),...(o.weekly?{weekly:true}:{}),...(o.reminderRepeat?{reminderRepeat:o.reminderRepeat}:{}),...(o.rolloverAt?{rolloverAt:o.rolloverAt}:{}),id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
+  return {occurrence:{...(walk?{walking:{target:walk.target,outdoor:walk.outdoor,minutes:walk.minutes}}:{}),...(health?{health:{endAt:health.endAt,observation:health.observation}}:{}),...(sleep?{sleep:{before:sleep.before,endAt:sleep.endAt,observedAt:sleep.observedAt}}:{}),...(steps?{steps:{target:steps.target,value:steps.value,endAt:steps.endAt}}:{}),...(o.weekly?{weekly:true}:{}),...(o.reminderRepeat?{reminderRepeat:o.reminderRepeat}:{}),...(o.rolloverAt?{rolloverAt:o.rolloverAt}:{}),id:o.id,taskId:o.taskId,revision:o.revision,timezone:o.timezone,result:o.result,
     ...(o.result==='completed'&&o.completionSource==='health'?{completionSource:'health'}:{}),
     arrangement:{title:a.title,detail:a.detail,...(a.route?{route:a.route}:{}),prepare_at:a.prepare_at,action_at:a.action_at,scheduled_at:a.scheduled_at,
       action_until:a.action_until,confirm_until:a.confirm_until,...(a.remind_at?{remind_at:a.remind_at}:{})}}};
@@ -320,7 +326,7 @@ export function occurrenceWindowClosed(o,now) {
   return Date.parse(endAt)<=now||!data&&generatedReminderDayClosed(o,now);
 }
 export function occurrenceActions(o,now=Date.now()) {
-  if (o.steps||o.sleep||o.health) return [];
+  if (o.steps||o.sleep||o.health||o.walking) return [];
   if (o.result==='unconfirmed') return ['completed'];
   const a=o.arrangement;
   if (o.result!=='pending'||occurrenceWindowClosed(o,now)||Date.parse(a.prepare_at)>now) return [];
@@ -593,7 +599,8 @@ const eventId = value => typeof value==='string' && /^[A-Za-z0-9_.:-]{1,200}$/.t
 
 function validResult(r) {
   return record(r)&&eventId(r.eventId)&&id(r.goalId)&&(r.taskId==null||id(r.taskId))&&version(r.revision)&&
-    ['recommendation_ready','task_result'].includes(r.kind)&&time(r.createdAt)&&(r.evidence===undefined||validResultEvidence(r.evidence));
+    (r.kind==='task_completed'?id(r.taskId)&&id(r.occurrenceId)&&r.revision>0:
+      ['recommendation_ready','task_result'].includes(r.kind))&&time(r.createdAt)&&(r.evidence===undefined||validResultEvidence(r.evidence));
 }
 
 function applicableResult(r,goals) {
@@ -606,9 +613,11 @@ function applicableResult(r,goals) {
 function localResult(item,remote) {
   const n=item.payload.notification;
   if (item.payload.classification_only===true||remote!==false||!record(n)||!id(item.goalId)||!eventId(n.event_id)||
-      !['recommendation_ready','task_result'].includes(n.kind)||!version(n.revision)||
+      !['recommendation_ready','task_result','task_completed'].includes(n.kind)||!version(n.revision)||
+      (n.kind==='task_completed'&&(item.kind!=='task_updated'||!id(item.taskId)||!id(n.occurrence_id)||
+        n.revision<1||n.occurrence_id!==item.payload.occurrence_id))||
       !freshResult(item.createdAt)||(item.taskId!=null&&!id(item.taskId))) return null;
-  return {eventId:n.event_id,kind:n.kind,goalId:item.goalId,taskId:item.taskId??undefined,revision:n.revision,createdAt:item.createdAt,...(resultEvidence(item.payload)?{evidence:resultEvidence(item.payload)}:{})};
+  return {eventId:n.event_id,kind:n.kind,...(n.kind==='task_completed'?{occurrenceId:n.occurrence_id}:{}),goalId:item.goalId,taskId:item.taskId??undefined,revision:n.revision,createdAt:item.createdAt,...(resultEvidence(item.payload)?{evidence:resultEvidence(item.payload)}:{})};
 }
 
 // 一套范围规则，页面渲染与等待判定共用（docs/bugfix-goal-prompt.md §7：同一件事的两条读取路径要给同样的结论）。
@@ -662,7 +671,7 @@ function awaitingReply(request,messages,waitingForDelivery) {
   return answered?null:request;
 }
 
-export function createEventWorkspace({config,onChange=()=>{},onNotifications,onWorkspaceReset,onResetConfirmed,onGoalDeleted,
+export function createEventWorkspace({config,onChange=()=>{},onNotifications,onCompletion,onWorkspaceReset,onResetConfirmed,onGoalDeleted,
   canSync=()=>true,canReset=()=>false,canDelete=()=>false,continuity=false}) {
   if (!id(config?.userId)) throw Error('缺少服务端绑定用户');
   bindEventAuthority(config);
@@ -1692,6 +1701,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
     // 分页游标：回放与普通同步都要按服务端给的 nextCursor 接着取页，不能跳回旧游标——
     // 目标快照可能落在后面几页，跳过去就永远读不到它。
     let pageCursor,notificationTasks;
+    const foregroundCompletions=new Map();
     while (canRequest()) {
       const receipts=onNotifications?(state.notificationReceipts??[]).slice(0,50):[];
       // Old clients acknowledged messages without retaining the optional recommendation.
@@ -1711,7 +1721,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       // 回放从最早的游标起步；后续页沿用上一页的 nextCursor。
       let after=pageCursor??(replay?Math.min(...replayCursors):state.cursor);
       const page=await agentCall(config,'/sync',{after_seq:after,limit:50,dynamic_tasks:1,conversation_version:1,...protocol(),
-        ...(onNotifications?{notification_plan:1,notificationFallback:true,notificationReceipts:receipts}:{})});
+        ...(onNotifications?{notification_plan:1,completion_notifications:1,notificationFallback:true,notificationReceipts:receipts}:{})});
       if (!canRequest()) return;
       if (!record(page)||!Array.isArray(page.items)||page.items.length>50) throw Error('同步响应格式不正确');
       if (!adoptWorkspace(page.workspace)) return;
@@ -1747,7 +1757,7 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       if (fallbacks.length) {
         const pending=new Map((next.notificationResults??[]).map(r=>[r.eventId,r]));
         for (const r of fallbacks) if (!goalDeleted(r.goalId)) pending.set(r.eventId,{eventId:r.eventId,kind:r.kind,goalId:r.goalId,taskId:r.taskId??undefined,
-          revision:r.revision,createdAt:r.createdAt,...(r.evidence?{evidence:r.evidence}:{}),fallback:true});
+          revision:r.revision,createdAt:r.createdAt,...(r.kind==='task_completed'?{occurrenceId:r.occurrenceId}:{}),...(r.evidence?{evidence:r.evidence}:{}),fallback:true});
         next.notificationResults=[...pending.values()];
       }
       if (receipts.length) next.notificationReceipts=next.notificationReceipts.filter(id=>!receipts.includes(id));
@@ -1804,9 +1814,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
           if (!next.goals[goal.id]||goal.revision>=next.goals[goal.id].revision) next.goals[goal.id]=goal;
         }
         // Existing caches can record a boundary below which notifications were already handled.
-        if (onNotifications&&(!replay||item.seq>state.cursor)&&item.seq>(state.notificationHandoffThrough??0)) {
-          const notice=localResult(item,item.remoteNotifications??page.remoteNotifications);
-          if (notice) {
+        if ((onNotifications||onCompletion)&&(!replay||item.seq>state.cursor)&&item.seq>(state.notificationHandoffThrough??0)) {
+          const notice=localResult(item,onNotifications?(item.remoteNotifications??page.remoteNotifications):false);
+          if (notice?.kind==='task_completed'&&!onNotifications) foregroundCompletions.set(notice.eventId,notice);
+          if (notice&&onNotifications) {
             const queue=next.notificationResults??[];
             if (!queue.some(r=>r.eventId===notice.eventId)) next.notificationResults=[...queue,notice];
           }
@@ -1850,6 +1861,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onW
       if (page.nextCursor===undefined) break;
       // 下一页接着本页的游标取。
       pageCursor=Number(page.nextCursor);
+    }
+    if (onCompletion&&canRequest()&&foregroundCompletions.size) {
+      const current=[...foregroundCompletions.values()].filter(r=>applicableResult(r,state.goals));
+      if(current.length)onCompletion(current);
     }
     if (onNotifications&&canRequest()) {
       // Reconcile only a complete sync. A torn page, stale connection or offline cache must never withdraw other tasks.
