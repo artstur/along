@@ -567,3 +567,67 @@ test('health completion push binds to the proven occurrence, survives renewal an
   assert.equal(sync({completion_notifications:1})[0].occurrenceId,'occ_today');
   assert.deepEqual(sync({completion_notifications:1,notificationReceipts:['event:7']}),[]);
 });
+
+test('malformed task collections cannot block later notifications on the same page or after restart',async t=>{
+  for (const shape of ['tasks','null entry','additionalOccurrences']) {
+    const f=fixture(t),service=taskNotifications(f.options);
+    service.register(f.who,f.input);
+    const bad=f.item(1,'reminder_due'),snapshot=bad.payload.snapshot;
+    Object.assign(bad.payload.notification,{occurrence_id:'occ_bad',scheduled_at:bad.createdAt});
+    if (shape==='tasks') snapshot.tasks={};
+    if (shape==='null entry') snapshot.tasks=[null];
+    if (shape==='additionalOccurrences') snapshot.tasks[0].additionalOccurrences={};
+    f.pages.push(bad,f.item(2));
+    await service.dispatch();
+    assert.deepEqual(f.sent.map(r=>r.eventId),['event:2'],shape);
+    assert.equal(JSON.parse(readFileSync(join(f.dir,'notification-device.u_test.json'))).cursor,2);
+    f.pages.push(f.item(3));
+    await taskNotifications(f.options).dispatch();
+    assert.deepEqual(f.sent.map(r=>r.eventId),['event:2','event:3'],shape);
+  }
+});
+
+test('malformed task collections in a later snapshot cannot stall revalidation of queued results',async t=>{
+  const f=fixture(t),service=taskNotifications(f.options);
+  service.register(f.who,f.input);
+  const update=f.item(2);
+  delete update.payload.notification;
+  update.payload.snapshot.tasks={};
+  f.pages.push(f.item(1),update,f.item(3));
+  await service.dispatch();
+  assert.deepEqual(f.sent.map(r=>r.eventId),['event:3']);
+});
+
+for (const path of ['dispatch','decorate']) {
+  test(`invalid sync pages cannot retire notifications or advance the workspace via ${path}`,async t=>{
+    const f=fixture(t),file=join(f.dir,'notification-device.u_test.json');
+    const service=taskNotifications({...f.options,send:async()=>'retry'});
+    service.register(f.who,f.input);
+    service.scheduled(f.who,{...f.input,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,scheduledAt:f.item(1).createdAt}]});
+    f.pages.push(f.item(1));
+    await service.dispatch();
+    const before=readFileSync(file,'utf8');
+    assert.equal(JSON.parse(before).queue[0].route.eventId,'event:1');
+    const deleted={...f.item(3),kind:'goal_updated',payload:{deleted:true,snapshot:{goal:{id:'g_test',status:'archived'}}}};
+    const foreign={...f.item(4),userId:'u_other'};
+    for (const page of [
+      {workspace:{version:1,afterSeq:3},items:[foreign]},
+      {items:[deleted,foreign]},
+      {items:[deleted,f.item(2)]},
+      {items:[deleted,f.item(3)]},
+      {workspace:{version:1,afterSeq:3},items:[deleted]},
+      {items:[{...deleted,seq:1}]},
+      {items:[deleted],nextCursor:'4'},
+      {workspace:{version:1,afterSeq:3},items:[],nextCursor:'3'},
+      {workspace:{version:0,afterSeq:3},items:[]},
+    ]) {
+      const current=taskNotifications({...f.options,readPage:async()=>page});
+      if (path==='dispatch') await current.dispatch();
+      else assert.throws(()=>current.decorate(f.who,page,{after_seq:1}),error=>error.status===502);
+      assert.equal(readFileSync(file,'utf8')===before,true,'invalid page changed the persisted registration');
+    }
+    f.tick(3000);
+    await taskNotifications(f.options).dispatch();
+    assert.deepEqual(f.sent.map(r=>r.eventId),['event:1']);
+  });
+}
