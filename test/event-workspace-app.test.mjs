@@ -1006,3 +1006,40 @@ test('switching goals keeps the request, the original message and the waiting ro
   assert.doesNotMatch(dom.app.innerHTML,/目标 B 的原话/,'旧目标不显示别人的原话');
   assert.match(dom.app.innerHTML,/Agent 正在回复…/,'旧目标仍显示自己的等待行');
 });
+
+test('walk completion shows the verified minutes, opens the same day and never asks for manual completion',async()=>{
+  const userId='u_app_b',goalId='g_walk',taskId='t_walk';
+  const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
+  document.visibilityState='visible';
+  const now=Date.now(),at=offset=>new Date(now+offset*60000).toISOString();
+  const day=(id,offset)=>({id,taskId,weekly:true,reminderRepeat:'daily',timezone:'Asia/Shanghai',revision:1,
+    walking:{target:40,outdoor:true},result:'pending',arrangement:{title:'户外快走40分钟',detail:'户外快走40分钟',
+      action_at:at(offset-60),prepare_at:at(offset-60),action_until:at(offset+60),scheduled_at:at(offset),remind_at:at(offset)}});
+  const today=day('occ_today',10),tomorrow=day('occ_tomorrow',1450);
+  const snapshot=(occurrence,other)=>({occurrenceContract:1,goal:{id:goalId,domain:'custom',status:'active',currentRevision:1},
+    revision:{goalId,revision:1,status:'active',title:'锻炼'},tasks:[{id:taskId,goalId,status:'open',content:'户外快走40分钟',
+      currentRevision:3,occurrence,additionalOccurrences:[other],trigger:{version:1,actor:'user',kind:'time',
+        capability:'reminder',state:'scheduled',label:'每天提醒',conditions:[],notifyBefore:true}}]});
+  const syncItems=[{seq:1,userId,goalId,kind:'goal_updated',payload:{snapshot:snapshot(today,tomorrow)}}];
+  const calls=installEventBridge({syncItems});
+  await import('../web/app.mjs?walk-completed');await settle();
+  assert.match(dom.app.innerHTML,/待自动更新/);
+  assert.doesNotMatch(dom.app.innerHTML,/event-occurrence-action/);
+  const completed={...today,revision:2,result:'completed',completionSource:'health',walking:{...today.walking,minutes:48}};
+  syncItems.push({seq:2,userId,goalId,taskId,kind:'task_updated',createdAt:at(0),
+    payload:{snapshot:snapshot(tomorrow,completed),occurrence_id:today.id,
+      notification:{event_id:'walk_done',kind:'task_completed',revision:2,occurrence_id:today.id}}});
+  await dom.tick(3000);await settle();
+  assert.match(document.querySelector('#toast').textContent,/已完成 · 户外快走/);
+  assert.doesNotMatch(dom.app.innerHTML,/id="event-task-occ_today"/);
+  const opened=[];
+  window.AlongAgentBridge.notification=async(name,value)=>{if(name==='eventTaskOpened')opened.push(value);return {};};
+  document.getElementById=id=>dom.app.innerHTML.includes('id="'+id+'"')?{focus(){},scrollIntoView(){}}:null;
+  const route={userId,goalId,taskId,kind:'task_completed',eventId:'walk_done',occurrenceId:today.id};
+  await dom.fireWindow('along-notification-open',{detail:route});await settle();
+  assert.match(dom.app.innerHTML,/户外步行 48 分钟，目标 40 分钟/);
+  assert.match(dom.app.innerHTML,/已完成 · 健康数据已确认/);
+  assert.doesNotMatch(dom.app.innerHTML,/event-occurrence-action|occ_tomorrow/);
+  assert.equal(opened[0].eventId,'walk_done');
+  assert.ok(!calls.some(c=>c.path==='/events'));
+});

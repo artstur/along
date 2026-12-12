@@ -989,3 +989,31 @@ test('failure to cache a chat rejection keeps the exact envelope for recovery',a
   assert.equal(reopened.view().messages[0].status,'rejected');
   assert.equal(reopened.view().awaiting,null);
 });
+
+test('health completion is delivered once for the original day while tomorrow stays scheduled',async()=>{
+  const today=change(1,'运动'),task=today.payload.snapshot.tasks[0],batches=[];
+  const now=Date.now(),at=n=>new Date(now+n*60000).toISOString();
+  const walk=(id,offset)=>({id,taskId:task.id,weekly:true,reminderRepeat:'daily',revision:1,timezone:'Asia/Shanghai',
+    walking:{target:40,outdoor:true},result:'pending',arrangement:{title:'户外快走40分钟',detail:'户外快走40分钟',
+      action_at:at(offset-30),prepare_at:at(offset-30),scheduled_at:at(offset),remind_at:at(offset),action_until:at(offset+60)}});
+  task.occurrence=walk('occ_today',10);task.additionalOccurrences=[walk('occ_next',1450)];
+  const page=[today];
+  setup(input=>input.path==='/sync/ack'?{}:{items:page.filter(i=>i.seq>input.body.after_seq),remoteNotifications:false});
+  const ws=createEventWorkspace({config,onNotifications:async value=>{batches.push(value);}});
+  await ws.sync();
+  const {occurrenceActions}=await import('../web/event-workspace.mjs');
+  assert.ok(!ws.view().error,ws.view().error);
+  assert.deepEqual(occurrenceActions(ws.view().goals.g_sleep.tasks[0].occurrence),[]);
+  assert.equal(batches.at(-1).reminders.length,2);
+  const item=structuredClone(today),updated=item.payload.snapshot.tasks[0],day=updated.occurrence;
+  Object.assign(day,{result:'completed',revision:2,completionSource:'health'});day.walking.minutes=48;
+  updated.occurrence=updated.additionalOccurrences[0];updated.additionalOccurrences=[day];
+  Object.assign(item,{seq:2,kind:'task_updated',taskId:task.id,createdAt:at(0)});
+  item.payload.occurrence_id=day.id;
+  item.payload.notification={kind:'task_completed',event_id:'completed_today',revision:2,occurrence_id:day.id};
+  page.push(item);await ws.sync();
+  assert.deepEqual(batches.at(-1).reminders.map(r=>r.occurrenceId),['occ_next']);
+  assert.deepEqual(batches.at(-1).results.map(r=>[r.kind,r.occurrenceId]),[['task_completed','occ_today']]);
+  assert.equal(ws.historyTasks()[0].occurrence.walking.minutes,48);
+  await ws.sync();assert.deepEqual(batches.at(-1).results,[]);
+});

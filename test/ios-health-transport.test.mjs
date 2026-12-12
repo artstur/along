@@ -71,6 +71,14 @@ enum AgentBridgeError:Error {case invalidConfiguration;case receipt([String:Any]
   return ["status":"accepted","event_id":wrong ? "wrong" : id]
  }
 }}
+@MainActor final class EventTaskNotifications {
+ static let shared=EventTaskNotifications()
+ var withdrawn=[[String:String]]()
+ func withdrawCompleted(_ rows:[[String:String]],connection:[String:String],user:String) async {
+  precondition(user=="synthetic-user" && connection==AlongConnectionStore.load())
+  withdrawn += rows
+ }
+}
 ${collectors}
 ${core}
 @main struct Fixture {

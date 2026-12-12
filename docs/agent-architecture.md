@@ -42,7 +42,7 @@ App 仅连接声明 `eventProtocol: 1` 的服务。离线工作区校验绑定�
 一次性提醒只触发一次。周期计划沿用用户已有的持续委托。Along Agent 校验计划并生成到期事件 `reminder_due`。复查以持久事件和工单为准，缺少新摘要时可以等待或询问。[任务期次](dynamic-task-design.md)
 
 1. iPhone 根据完整任务投影预约系统提醒，通过 `POST /notifications/scheduled` 回传实际排程。Host 在回执覆盖目标、任务和到期期次时抑制远程副本。手机离线时本地仍按已预约的时刻提醒，重连后按当前安排对账。
-2. Agent 用同步项的 `payload.notification` 标记需要告知的推荐和执行结果，包含稳定的 `event_id`、`revision` 和 `kind`（`recommendation_ready` 或 `task_result`）。归属取该同步项的用户、`goalId` 及可选 `taskId`。普通进度和 keep 保持安静。
+2. Agent 用同步项的 `payload.notification` 标记需要告知的推荐和执行结果，包含稳定的 `event_id`、`revision` 和 `kind`（`recommendation_ready`、`task_result` 或健康达标的 `task_completed`）。达标通知另带 `occurrence_id`，修订取自对应期次。归属取该同步项的用户、`goalId` 及可选 `taskId`。普通进度和 keep 保持安静。
 3. iPhone 经配对连接向 `POST /notifications/device` 登记 APNs 设备令牌、环境和通知作用域。撤权、排程回执和通知点开均校验绑定作用域。Host 独立消费 Agent 的同步流，已配置 APNs 时可在 App 挂起期间投递。
 4. Host 保存逐事件的待发记录。APNs 投递失败或远程能力不可用时，下一次前台同步可把有效推荐与执行结果交给已授权的 iPhone，原生处理后回传回执。到期提醒的远程重试和结果交接均受十分钟有效期约束。
 

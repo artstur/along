@@ -571,6 +571,13 @@ enum ReaderError: LocalizedError {
             } else if !HealthEventOutbox.acknowledged(event, by: receipt) { throw AgentBridgeError.invalidConfiguration }
             var pending = state["pending"] as? [[String: Any]] ?? []; pending.removeFirst(); state["pending"] = pending
             try save(state) // A failed save causes a safe same-id duplicate next time.
+            if HealthEventOutbox.acknowledged(event, by: receipt),
+               let rows = receipt["completed_reminders"] as? [[String:String]], !rows.isEmpty {
+                await EventTaskNotifications.shared.withdrawCompleted(rows, connection: c, user: user)
+                state = try load()
+                guard owns(state, hash: currentHash), state["binding"] as? String == identity,
+                      state["user"] as? String == user, try connection().0 == c else { return }
+            }
         }
         defaults.set(false, forKey: dirtyKey)
     }

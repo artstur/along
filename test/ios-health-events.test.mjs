@@ -131,9 +131,17 @@ enum AgentBridgeError:Error {case invalidConfiguration; case receipt([String:Any
   ids.append(id)
   if fail {throw AgentBridgeError.invalidConfiguration}
   if reject {throw AgentBridgeError.receipt(["status":"rejected","event_id":id])}
-  return ["status":"accepted","event_id":wrong ? "wrong" : id]
+  return ["status":"accepted","event_id":wrong ? "wrong" : id,"completed_reminders":[["goalId":"g","taskId":"walk","occurrenceId":"today"]]]
  }
 }}
+@MainActor final class EventTaskNotifications {
+ static let shared=EventTaskNotifications()
+ var withdrawn=[[String:String]]()
+ func withdrawCompleted(_ rows:[[String:String]],connection:[String:String],user:String) async {
+  precondition(user=="synthetic-user" && connection==AlongConnectionStore.load())
+  withdrawn += rows
+ }
+}
 ${collectors}
 ${core}
 @main struct Fixture {
@@ -148,7 +156,9 @@ ${core}
   // A second manager loads exactly the same protected file, as a relaunched process would.
   let restarted=HealthEventDelivery();AlongWebView.Coordinator.fail=false;AlongWebView.Coordinator.wrong=true
   restarted.request();await settle();precondition(AlongWebView.Coordinator.ids.last==first)
+  precondition(EventTaskNotifications.shared.withdrawn.isEmpty)
   AlongWebView.Coordinator.wrong=false;restarted.request();await settle()
+  precondition(EventTaskNotifications.shared.withdrawn==[["goalId":"g","taskId":"walk","occurrenceId":"today"]])
   precondition(AlongWebView.Coordinator.ids.count==3 && Set(AlongWebView.Coordinator.ids).count==1)
   let file=URL(fileURLWithPath:CommandLine.arguments[1]).appendingPathComponent("AlongHealthEvents/outbox.json")
   let saved=try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as! [String:Any]
