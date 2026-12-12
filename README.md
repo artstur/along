@@ -166,7 +166,7 @@ npm run build   # 产出 dist/（GitHub Pages）与 ios/AlongHealth/Web/（App �
 ## 当前边界
 
 - **健康摘要按授权自动补传**。iPhone 在前台及系统允许的后台机会发送摘要，Along Agent 按目标判断是否需要跟进。[阶段 C 与真机验收](docs/stage-c-tech-design.md)
-- **iPhone 预约已同步的提醒**。授权的健康摘要能证明本次任务已达标时，Along 会告知完成，并撤下本次提醒，保留下一次安排。已配置 APNs 时，Host 可推送推荐和任务结果。[任务与通知职责](docs/agent-architecture.md#任务与通知职责)
+- **iPhone 预约已同步的提醒**。授权的健康摘要能证明本期达标时，Along 会记录完成并主动告知。iPhone 收到步行完成回执或同步最新安排后撤下本期提醒，保留下一期。已配置 APNs 时，Host 可推送推荐、任务结果和达标通知。[任务与通知职责](docs/agent-architecture.md#任务与通知职责)
 - **iPhone 的 Agent 处理依赖已配对的云端 Host 与 Along Agent 可达**。断网仍可读已保存内容，待发数据在连接恢复后同步。GitHub Pages 提供静态网页。
 - **OKX 支持 iPhone 只读历史复盘**。经授权采集账户摘要及有界的近三个月成交和账单，API Key 留在 iPhone 钥匙串。策略归属与完整收益依赖真实成本、规则和数据覆盖。[OKX 历史接入契约](docs/okx-trade-history.md)
 - **个人团队签名**。Xcode 个人团队的配置文件通常 7 天后到期，需要重新构建安装。

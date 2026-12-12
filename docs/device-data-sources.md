@@ -52,15 +52,14 @@ Host 的 opens 按实际插入顺序保留最近 2048 项；每次新 grant 清�
 
 ## 健康事件保留已授权上下文汇总
 
-健康数据在前台由原生重新采集，事件通道按实际内容变化去重。HealthSummary已有的睡眠时段、近7天参考和运动活动/时段汇总，过去只进入网页快照，事件协议仅传7个标量。这会使Agent知道睡眠总时长却缺少判断用户“2点前入睡”的观测依据。
+iPhone 在前台和系统允许的后台机会采集所选摘要，通过 `/events` 发送 `along.health_summary_updated`。沿用 `schema_version: 1` 和七类指标。授权 `contextReview` 后，睡眠和健身记录可附带 `context`。原始样本、样本 ID 和轨迹留在设备上。
 
-健康队列把授权范围外的待发项和匹配终态回执的事件移到本机 `held`，只保留最后 100 项。其余待发项继续按原事件号投递。
+- 睡眠区分统计窗口、实际入睡和醒来时间。标量回退到前一夜时，不能据此补齐最新一夜的时段或分期。
+- 健身记录中的 `patterns` 是分组统计。核对某次步行要查 `recentSessions`，其中最多保留 28 天窗口内最近 7 次运动的汇总。未覆盖某次活动时，不能判定用户没有做。见[采集与缺值规则](health-context-details.md)和 [Agent 字段校验](https://github.com/artstur/along-superagent/blob/main/docs/along/022-health-context.md)。
 
-本修复在既有schema_version 1的每条health summary增加可选context，旧value/unit/statistic/window不变。仅选中的sleep/workout且已授权contextReview时从原生现成summary提取白名单。sleep保留windowDays、daysWithData、averageThroughAt、latestWindowOpen、averageMinutes、latestNightMinutes、previousNightMinutes、latestSleepStartAt和latestWakeAt；缺值省略。workout保留windowDays、weekStartAt、todayMinutes、todayCount、yesterdayMinutes、latestWorkoutAt和最多40项patterns，每项只有activity、weekday、hour、count、recentCount、averageMinutes、lastObservedAt。原始HK样本、样本ID和任意字典不进入事件。
+原生队列先落盘再投递。仅 `metric_version` 更新时不重复发送，数值相同但观测时段等内容变更时重新投递。授权范围收窄后不再发送越界项。越界项和收到匹配终态失败回执的事件转入本机 `held`，保留最后 100 项。[设备队列](../ios/AlongHealth/Sources/DeviceEventQueue.swift)将 `rejected`、`conflict` 和 `stale` 视为终态失败。超时、状态未知或事件号不匹配时保留原事件号重试。
 
-统计窗口结束与实际醒来分开，最新夜与前一夜有明确字段。标量回退前一夜时，不补造最新夜起止；latestWindowOpen仍描述最新观察窗，不能反推为回退统计窗的状态。缺时段时保持未知。相同标量但时段改变会形成新内容；仅metric_version变化继续静默。授权收窄、配对变化与持久同event_id重试沿原有队列约束。接收方先兼容可选context，再交付原生新包。网页event-envelope镜像与Agent同样严格校验字段、聚合数值上界、类型/producer绑定、观测时刻不晚于采集及睡眠时段所属窗口；既有标量事件继续有效。
-
-验收使用真实HealthModels.swift及HealthEventOutbox源码编译执行，覆盖时段与统计窗区别、白名单/数量上界、旧无context事件、选择收窄和内容去重。修复前回归失败，修复后同命令通过且回退修复再失败；正式手机仅验证自然前台采集与真实事件，不造健康样本或正式消息。
+响应返回后，原生层重新核对绑定、账号和队首信封。收到匹配的 `accepted` 或 `duplicate` 时先持久化出队结果，再按可选的 `completed_reminders` 撤下本机待发步行提醒。其他期次和已送达通知不在这一步清理。见[健康事件回执与达标通知](goal-agent-flow.md#健康事件回执与达标通知)。
 
 ## 地理位置接入
 

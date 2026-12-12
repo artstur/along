@@ -30,7 +30,7 @@
 - 云端部署形态（一台云主机 + Docker Compose、2 个静态用户、每用户一次性配对码）的安装、探活与回退统一见 `deploy/README.md`。云端与本地共用同一套源码，不新增模式开关。Mac 本地 Host 用于事件协议开发。iPhone Build 95 起只配对云端 HTTPS。
 - 同一业务库和个人工作区各只允许一个业务写端，旧源退役后不得恢复写入。线上 443 和 10531 共用 Compose 项目 `deploy`（`anchor`、`superagent`、`host`）。
 - 改动 Agent 构建来源时，按[部署手册](deploy/README.md#上游来源是钉死的提交)核对两种 Compose。手工指定 `ALONG_SUPERAGENT_SOURCE` 时填包含提交的完整 Git URL 或 checkout 路径。Along 自身仍取当前 checkout。
-- 改动聊天附件、请求恢复、结果已读或同步时，对照[目标与事件协议](docs/goal-agent-flow.md)与相邻 Along Agent 的实现和测试。
+- 改动聊天附件、请求恢复、结果已读、同步或通知时，对照[目标与事件协议](docs/goal-agent-flow.md)与相邻 Along Agent 的实现和测试。
 - 线上部署按两个仓库的提交展开干净源码构建。用 `/usr/local/libexec/along/auto-deploy.sh status` 核对已部署提交，用 `verify` 探活。[复现与回退](deploy/README.md#日常操作)
 
 ## 5. 红线
@@ -38,6 +38,6 @@
 - 凭证只留在服务端安全存储（Mac 或云主机的卷/secrets/env）：模型、桥接和 APNs 凭证绝不发给 iPhone 或网页，也不写进运行结果和日志；配对 token 服务端只存哈希、只在配对响应里出现一次，不复用为服务端内部凭证。
 - Agent 变更经过 `validateGoalReply`、`safeAdaptiveLayout` 及对应的变更校验后自动写入目标空间。用户通过聊天纠正，流程不加采用、确认或审批环节。校验只能加严，不能为了让结果通过而放宽。
 - 单个目标的内容和计划通过聊天改变。目标对话页可经本人确认删除该目标及关联工作。设置页可经本人确认重置整个工作区。两种清理都保留已记住的全局长期偏好。
-- 健康数据只发汇总值，不发原始 HealthKit 样本。
+- 健康数据只发汇总值，不发原始 HealthKit 样本。改动[健康达标链路](docs/goal-agent-flow.md#健康事件回执与达标通知)时，分别验证原期次完成、本机提醒撤销和完成通知，检查续排后的下一期。
 - 数据优先在用户授权且实际可达的设备采集；密钥只留在采集设备安全存储。改采集、投递或读取时，先核对[设备数据规则](docs/device-data-sources.md)中的绑定作用域和回执。地理位置只按账号供相关工单读取，原始坐标留在私有链路。
 - 理财默认使用演示数据；用户明确授权的 OKX 连接由 iPhone 原生采集账户摘要及有界的成交、账单明细，API Key 实际权限必须仅只读。旧 Mac 密钥只清理不下发手机；禁止转账和交易。
