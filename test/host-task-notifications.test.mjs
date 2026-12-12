@@ -597,3 +597,37 @@ test('malformed task collections in a later snapshot cannot stall revalidation o
   await service.dispatch();
   assert.deepEqual(f.sent.map(r=>r.eventId),['event:3']);
 });
+
+for (const path of ['dispatch','decorate']) {
+  test(`invalid sync pages cannot retire notifications or advance the workspace via ${path}`,async t=>{
+    const f=fixture(t),file=join(f.dir,'notification-device.u_test.json');
+    const service=taskNotifications({...f.options,send:async()=>'retry'});
+    service.register(f.who,f.input);
+    service.scheduled(f.who,{...f.input,reminders:[{goalId:'g_test',taskId:'t_test',revision:2,scheduledAt:f.item(1).createdAt}]});
+    f.pages.push(f.item(1));
+    await service.dispatch();
+    const before=readFileSync(file,'utf8');
+    assert.equal(JSON.parse(before).queue[0].route.eventId,'event:1');
+    const deleted={...f.item(3),kind:'goal_updated',payload:{deleted:true,snapshot:{goal:{id:'g_test',status:'archived'}}}};
+    const foreign={...f.item(4),userId:'u_other'};
+    for (const page of [
+      {workspace:{version:1,afterSeq:3},items:[foreign]},
+      {items:[deleted,foreign]},
+      {items:[deleted,f.item(2)]},
+      {items:[deleted,f.item(3)]},
+      {workspace:{version:1,afterSeq:3},items:[deleted]},
+      {items:[{...deleted,seq:1}]},
+      {items:[deleted],nextCursor:'4'},
+      {workspace:{version:1,afterSeq:3},items:[],nextCursor:'3'},
+      {workspace:{version:0,afterSeq:3},items:[]},
+    ]) {
+      const current=taskNotifications({...f.options,readPage:async()=>page});
+      if (path==='dispatch') await current.dispatch();
+      else assert.throws(()=>current.decorate(f.who,page,{after_seq:1}),error=>error.status===502);
+      assert.equal(readFileSync(file,'utf8')===before,true,'invalid page changed the persisted registration');
+    }
+    f.tick(3000);
+    await taskNotifications(f.options).dispatch();
+    assert.deepEqual(f.sent.map(r=>r.eventId),['event:1']);
+  });
+}

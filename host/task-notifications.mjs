@@ -193,14 +193,30 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
     save({...state,deletedGoals,queue:state.queue.filter(q=>!deletedGoals.includes(q.route.goalId)),
       scheduled:state.scheduled.filter(row=>!deletedGoals.includes(row.goalId))});
   }
-  function retirePageGoals(who,page) {
-    retireGoals(who,page.items.filter(item=>item.userId===who.userId&&item.kind==='goal_updated'&&
-      item.payload?.deleted===true&&item.payload.snapshot?.goal?.id===item.goalId&&
-      item.payload.snapshot.goal.status==='archived').map(item=>item.goalId));
+  // A phone replay may start before the dispatch cursor. Validate against the requesting
+  // reader's position and the reset boundary before retiring any persisted notifications.
+  function applyPageBoundary(who,page,afterSeq) {
+    const workspace=page?.workspace;
+    if (!Array.isArray(page?.items)||workspace!==undefined&&(
+      !Number.isSafeInteger(workspace?.afterSeq)||workspace.afterSeq<0||
+      !Number.isSafeInteger(workspace.version)||workspace.version<0||
+      (workspace.version===0)!==(workspace.afterSeq===0))) throw new HostError('通知同步页无效');
+    let cursor=Math.max(afterSeq,workspace?.afterSeq??0);
+    const deleted=[];
+    for (const item of page.items) {
+      if (!Number.isSafeInteger(item?.seq)||item.seq<=cursor||item.userId!==who.userId) throw new HostError('通知同步记录无效');
+      cursor=item.seq;
+      if (item.kind==='goal_updated'&&item.payload?.deleted===true&&item.payload.snapshot?.goal?.id===item.goalId&&
+          item.payload.snapshot?.goal?.status==='archived') deleted.push(item.goalId);
+    }
+    if (page.nextCursor!==undefined&&(!page.items.length||
+        (page.nextCursor!==cursor&&page.nextCursor!==String(cursor)))) throw new HostError('通知同步游标无效');
+    advanceWorkspace(who,workspace?.afterSeq);
+    if (deleted.length) retireGoals(who,deleted);
+    return cursor;
   }
   function decorate(who,page,input={}) {
-    advanceWorkspace(who,page.workspace?.afterSeq);
-    retirePageGoals(who,page);
+    applyPageBoundary(who,page,Number.isInteger(input.after_seq)&&input.after_seq>=0?input.after_seq:0);
     let fallback=[];
     if (input.notificationFallback===true&&ownsState(who)) {
       const ids=input.notificationReceipts??[];
@@ -225,14 +241,10 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
       items:page.items.map(item=>item.payload?.notification?{...item,remoteNotifications:owns(who,item)}:item)};
   }
   function ingest(page,who) {
-    advanceWorkspace(who,page.workspace?.afterSeq);
-    retirePageGoals(who,page);
-    let {cursor}=state;
+    const cursor=applyPageBoundary(who,page,state.cursor);
     let queue=state.queue.filter(q=>q.expires>now());
     const seen=state.seen.filter(s=>s.expires>now());
     for (const item of page.items) {
-      if (!Number.isSafeInteger(item.seq)||item.seq<=cursor||item.userId!==who.userId) throw Error('通知同步记录无效');
-      cursor=item.seq;
       if (state.deletedGoals?.includes(item.goalId)) continue;
       const detail=item.payload?.snapshot;
       if (detail?.goal?.id===item.goalId&&item.goalId) queue=queue.filter(q=>q.route.goalId!==item.goalId||relevant(q.route,detail,snapshotTask(q.route,detail)));
