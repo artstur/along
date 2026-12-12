@@ -1,12 +1,12 @@
-import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=172';
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=172';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=172';
-import {validateGoalReply} from './goal-agent-core.mjs?v=172';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=172';
-import {safeRecommendation} from './recommendations.mjs?v=172';
-import {safeDataSources} from './data-sources.mjs?v=172';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=172';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=172';
+import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=173';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=173';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=173';
+import {validateGoalReply} from './goal-agent-core.mjs?v=173';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=173';
+import {safeRecommendation} from './recommendations.mjs?v=173';
+import {safeDataSources} from './data-sources.mjs?v=173';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=173';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=173';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -523,19 +523,21 @@ function safeMessage(message,item,previous) {
       (item.payload.conversation_id!==undefined&&!id(item.payload.conversation_id))||
       (message.audience!==undefined&&!['conversation','background'].includes(message.audience))||
       (item.payload.audience!==undefined&&(!['conversation','background'].includes(item.payload.audience)||message.audience!==undefined&&message.audience!==item.payload.audience))) throw Error('对话同步格式不正确');
+  const recommendation=message.role==='assistant'&&item.goalId&&safeRecommendation(item.payload.recommendation);
+  const evidence=resultEvidence(item.payload);
   const clean={id:message.id,publicationSeq:item.seq,eventId:message.eventId,role:message.role,text:message.text,seq:message.seq,
     goalId:item.goalId,conversationId:item.payload.conversation_id??message.causationId??(item.payload.presentation==='execution'?undefined:message.eventId),
     replyToMessageId:message.replyToMessageId,presentation:item.payload.presentation,
     audience:message.audience??item.payload.audience??(item.payload.presentation==='execution'?'background':'conversation'),
     ...(item.goalId&&id(item.taskId)?{taskId:item.taskId}:{}),
-    ...(message.role==='assistant'&&item.goalId&&safeRecommendation(item.payload.recommendation)?{recommendation:safeRecommendation(item.payload.recommendation)}:{}),
+    ...(recommendation?{recommendation}:{}),
     notificationEventId:eventId(item.payload.notification?.event_id)&&['recommendation_ready','task_result'].includes(item.payload.notification.kind)
       ?item.payload.notification.event_id:undefined,
     ...(version(item.payload.notification?.revision)?{notificationRevision:item.payload.notification.revision}:{}),
     ...(version(item.payload.task_execution_revision)&&item.payload.task_execution_revision>0?{taskExecutionRevision:item.payload.task_execution_revision}:{}),
     // ATS-216：服务端同步只带图片标记，不带引用与字节；历史气泡据此显示「有图」。
     ...(item.payload.has_image===true?{hasImage:true}:{}),
-    ...(resultEvidence(item.payload)?{resultEvidence:resultEvidence(item.payload)}:{}),status:'received'};
+    ...(evidence?{resultEvidence:evidence}:{}),status:'received'};
   // 发送时间只是显示用的可选字段：用户消息用入队信封的 occurred_at，Agent 回复用落库时间。
   // 缺失或非法就当这条没有时间，不影响气泡本身。
   const sentAt=message.role==='user'?message.occurredAt:message.createdAt;
@@ -617,7 +619,8 @@ function localResult(item,remote) {
       (n.kind==='task_completed'&&(item.kind!=='task_updated'||!id(item.taskId)||!id(n.occurrence_id)||
         n.revision<1||n.occurrence_id!==item.payload.occurrence_id))||
       !freshResult(item.createdAt)||(item.taskId!=null&&!id(item.taskId))) return null;
-  return {eventId:n.event_id,kind:n.kind,...(n.kind==='task_completed'?{occurrenceId:n.occurrence_id}:{}),goalId:item.goalId,taskId:item.taskId??undefined,revision:n.revision,createdAt:item.createdAt,...(resultEvidence(item.payload)?{evidence:resultEvidence(item.payload)}:{})};
+  const evidence=resultEvidence(item.payload);
+  return {eventId:n.event_id,kind:n.kind,...(n.kind==='task_completed'?{occurrenceId:n.occurrence_id}:{}),goalId:item.goalId,taskId:item.taskId??undefined,revision:n.revision,createdAt:item.createdAt,...(evidence?{evidence}:{})};
 }
 
 // 一套范围规则，页面渲染与等待判定共用（docs/bugfix-goal-prompt.md §7：同一件事的两条读取路径要给同样的结论）。
@@ -744,6 +747,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onC
           saved.returnGoalId!==undefined&&saved.returnGoalId!==null&&!id(saved.returnGoalId)||
           saved.pendingAck!==undefined&&(!Array.isArray(saved.pendingAck)||saved.pendingAck.some(seq=>!version(seq)||seq<1||seq>saved.cursor))) throw Error('bad cache');
       saved.notificationResults=Array.isArray(saved.notificationResults)?saved.notificationResults.filter(validResult):[];
+      saved.foregroundCompletions=Array.isArray(saved.foregroundCompletions)
+        ?saved.foregroundCompletions.filter(r=>validResult(r)&&r.kind==='task_completed'):[];
       saved.notificationReceipts=Array.isArray(saved.notificationReceipts)?saved.notificationReceipts.filter(eventId):[];
       saved.drafts=saved.drafts??{};
       for (const key of ['deletedGoals','deletedConversations']) {
@@ -927,7 +932,9 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onC
     }
     for (const [key,p] of Object.entries(next.completedPeriods??{})) if (p.goalId===goalId) delete next.completedPeriods[key];
     for (const [occId,r] of Object.entries(next.occurrenceReceipts??{})) if (r.goalId===goalId) delete next.occurrenceReceipts[occId];
-    if (next.notificationResults) next.notificationResults=next.notificationResults.filter(row=>row.goalId!==goalId);
+    for (const key of ['notificationResults','foregroundCompletions']) {
+      if (next[key]) next[key]=next[key].filter(row=>row.goalId!==goalId);
+    }
   }
 
   function commitGoalDeletions(next) {
@@ -1701,7 +1708,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onC
     // 分页游标：回放与普通同步都要按服务端给的 nextCursor 接着取页，不能跳回旧游标——
     // 目标快照可能落在后面几页，跳过去就永远读不到它。
     let pageCursor,notificationTasks;
-    const foregroundCompletions=new Map();
+    // Persist outstanding notices with the page cursor. Only the native queue can acknowledge Host fallback.
+    const noticeKey=onNotifications?'notificationResults':'foregroundCompletions';
     while (canRequest()) {
       const receipts=onNotifications?(state.notificationReceipts??[]).slice(0,50):[];
       // Old clients acknowledged messages without retaining the optional recommendation.
@@ -1816,10 +1824,9 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onC
         // Existing caches can record a boundary below which notifications were already handled.
         if ((onNotifications||onCompletion)&&(!replay||item.seq>state.cursor)&&item.seq>(state.notificationHandoffThrough??0)) {
           const notice=localResult(item,onNotifications?(item.remoteNotifications??page.remoteNotifications):false);
-          if (notice?.kind==='task_completed'&&!onNotifications) foregroundCompletions.set(notice.eventId,notice);
-          if (notice&&onNotifications) {
-            const queue=next.notificationResults??[];
-            if (!queue.some(r=>r.eventId===notice.eventId)) next.notificationResults=[...queue,notice];
+          if (notice&&(onNotifications||notice.kind==='task_completed')) {
+            const queue=next[noticeKey]??=[];
+            if (!queue.some(r=>r.eventId===notice.eventId)) queue.push(notice);
           }
         }
         if (item.kind==='message') {
@@ -1862,9 +1869,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onC
       // 下一页接着本页的游标取。
       pageCursor=Number(page.nextCursor);
     }
-    if (onCompletion&&canRequest()&&foregroundCompletions.size) {
-      const current=[...foregroundCompletions.values()].filter(r=>applicableResult(r,state.goals));
-      if(current.length)onCompletion(current);
+    if (onCompletion&&canRequest()&&state.foregroundCompletions?.length) {
+      const current=state.foregroundCompletions.filter(r=>applicableResult(r,state.goals));
+      save({...state,foregroundCompletions:[]});
+      if (current.length) onCompletion(current);
     }
     if (onNotifications&&canRequest()) {
       // Reconcile only a complete sync. A torn page, stale connection or offline cache must never withdraw other tasks.
