@@ -744,6 +744,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onC
           saved.returnGoalId!==undefined&&saved.returnGoalId!==null&&!id(saved.returnGoalId)||
           saved.pendingAck!==undefined&&(!Array.isArray(saved.pendingAck)||saved.pendingAck.some(seq=>!version(seq)||seq<1||seq>saved.cursor))) throw Error('bad cache');
       saved.notificationResults=Array.isArray(saved.notificationResults)?saved.notificationResults.filter(validResult):[];
+      saved.foregroundCompletions=Array.isArray(saved.foregroundCompletions)
+        ?saved.foregroundCompletions.filter(r=>validResult(r)&&r.kind==='task_completed'):[];
       saved.notificationReceipts=Array.isArray(saved.notificationReceipts)?saved.notificationReceipts.filter(eventId):[];
       saved.drafts=saved.drafts??{};
       for (const key of ['deletedGoals','deletedConversations']) {
@@ -927,7 +929,9 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onC
     }
     for (const [key,p] of Object.entries(next.completedPeriods??{})) if (p.goalId===goalId) delete next.completedPeriods[key];
     for (const [occId,r] of Object.entries(next.occurrenceReceipts??{})) if (r.goalId===goalId) delete next.occurrenceReceipts[occId];
-    if (next.notificationResults) next.notificationResults=next.notificationResults.filter(row=>row.goalId!==goalId);
+    for (const key of ['notificationResults','foregroundCompletions']) {
+      if (next[key]) next[key]=next[key].filter(row=>row.goalId!==goalId);
+    }
   }
 
   function commitGoalDeletions(next) {
@@ -1701,7 +1705,8 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onC
     // 分页游标：回放与普通同步都要按服务端给的 nextCursor 接着取页，不能跳回旧游标——
     // 目标快照可能落在后面几页，跳过去就永远读不到它。
     let pageCursor,notificationTasks;
-    const foregroundCompletions=new Map();
+    // Persist outstanding notices with the page cursor. Only the native queue can acknowledge Host fallback.
+    const noticeKey=onNotifications?'notificationResults':'foregroundCompletions';
     while (canRequest()) {
       const receipts=onNotifications?(state.notificationReceipts??[]).slice(0,50):[];
       // Old clients acknowledged messages without retaining the optional recommendation.
@@ -1816,10 +1821,9 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onC
         // Existing caches can record a boundary below which notifications were already handled.
         if ((onNotifications||onCompletion)&&(!replay||item.seq>state.cursor)&&item.seq>(state.notificationHandoffThrough??0)) {
           const notice=localResult(item,onNotifications?(item.remoteNotifications??page.remoteNotifications):false);
-          if (notice?.kind==='task_completed'&&!onNotifications) foregroundCompletions.set(notice.eventId,notice);
-          if (notice&&onNotifications) {
-            const queue=next.notificationResults??[];
-            if (!queue.some(r=>r.eventId===notice.eventId)) next.notificationResults=[...queue,notice];
+          if (notice&&(onNotifications||notice.kind==='task_completed')) {
+            const queue=next[noticeKey]??=[];
+            if (!queue.some(r=>r.eventId===notice.eventId)) queue.push(notice);
           }
         }
         if (item.kind==='message') {
@@ -1862,9 +1866,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onC
       // 下一页接着本页的游标取。
       pageCursor=Number(page.nextCursor);
     }
-    if (onCompletion&&canRequest()&&foregroundCompletions.size) {
-      const current=[...foregroundCompletions.values()].filter(r=>applicableResult(r,state.goals));
-      if(current.length)onCompletion(current);
+    if (onCompletion&&canRequest()&&state.foregroundCompletions?.length) {
+      const current=state.foregroundCompletions.filter(r=>applicableResult(r,state.goals));
+      save({...state,foregroundCompletions:[]});
+      if (current.length) onCompletion(current);
     }
     if (onNotifications&&canRequest()) {
       // Reconcile only a complete sync. A torn page, stale connection or offline cache must never withdraw other tasks.
