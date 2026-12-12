@@ -21,6 +21,7 @@
 | 运动与睡眠的统计口径 | [健康上下文：近期运动与睡眠分期](health-context-details.md) | 汇总字段、观察窗与不确定标记 |
 | 目标卡与动态任务 | [目标重要进展](goal-agent-flow.md#目标重要进展)、[动态任务](dynamic-task-design.md)、[任务详情](task-detail-layout.md) | 查询进展的证据规则、任务期次、跟进状态和执行记录 |
 | 联网推荐 | [联网推荐在原目标内展示](live-recommendations.md) | 来源有效期、过期标注与重新核实口径 |
+| 健康达标与提醒撤销 | [自动完成与完成通知](dynamic-task-design.md#健康数据自动完成与完成通知)、[中断恢复](agent-architecture.md#通知中断后的恢复) | 完成依据、原期次、补投和撤销范围 |
 | 提醒与结果通知 | [任务与通知职责](agent-architecture.md#任务与通知职责)、[iPhone 通知与验收](../ios/README.md#新协议任务通知) | 通知资格、排程回执、远程投递与真机送达 |
 | Agent 运行时、派工及长期记忆 | [Along Agent 实施与验收](https://github.com/artstur/along-superagent/blob/main/docs/along/003-implementation.md#1-现有能力与扩展位置) | 服务端入口、业务库版本与能力状态 |
 
@@ -32,7 +33,6 @@
 - [业务测试用例](business-test-cases.md)：业务验收标准；未登记执行结果的项目不能视为已通过。
 - [OKX 只读连接](okx-readonly-connection.md)：现行规则已迁到[设备数据来源](device-data-sources.md)，本文只保留 Mac 采集与凭证保存的历史兼容契约。
 - [Along Agent 决策](https://github.com/artstur/along-superagent/blob/main/docs/along/000-decisions.md)、[目标架构](https://github.com/artstur/along-superagent/blob/main/docs/along/001-architecture.md)及[实施范围](https://github.com/artstur/along-superagent/blob/main/docs/along/003-implementation.md)：已定边界、设计目标与已实现范围分开查阅。
-
 - [删除目标入口设计与实现](delete-goal-design.md)：已有目标对话页的删除入口、二次确认与删除链路；入口位置与窄屏布局的独立 Demo 在 `docs/delete-goal-demo/`。
 
 ## 兼容与历史参考
