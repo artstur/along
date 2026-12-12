@@ -8,7 +8,7 @@ Along 提供 iPhone、Web 和 Host；相邻 `../along-superagent/` 是 Along Age
 | --- | --- |
 | A：业务基座 | 存储、配对、事件队列与版本机制已实现；[阶段 A 设计](stage-a-tech-design.md)与[集成记录](https://github.com/artstur/along-superagent/blob/main/docs/along/005-phase-a-integration.md) |
 | B：聊天闭环 | 聊天、自动建目标、纠正、语音草稿和单图发送已实现。[阶段 B 实施与启动](stage-b-tech-design.md) |
-| C：健康跟进 | 前后台队列补传摘要。新观测由 Router 逐目标判断，接受后才建立 Worker 工单。定时复查沿用已保存的计划。见[健康派工规则](https://github.com/artstur/along-superagent/blob/main/docs/along/024-proactive-health-and-results.md#router-admission-for-health-observations)、[阶段 C](stage-c-tech-design.md)；需重新安装 App，真机后台机会仍待验收 |
+| C：健康跟进 | 前后台队列补传摘要。Agent 直接核对[本期达标证据](dynamic-task-design.md#健康数据自动完成与完成通知)。需要按目标复评时，Router 另行判断是否建立 Worker 工单。定时复查沿用已保存的计划。见[健康派工规则](https://github.com/artstur/along-superagent/blob/main/docs/along/024-proactive-health-and-results.md#router-admission-for-health-observations)、[阶段 C](stage-c-tech-design.md)；需重新安装 App，真机后台机会仍待验收 |
 | 地理位置 | iPhone 原生采集前台定位与系统到访，Host 代理投递，Agent 按账号持久化。相关工单可按需读取。见[接入契约](device-data-sources.md#地理位置接入) |
 | D：长期记忆 | 支持有作用域的聊天记忆、任务反馈、授权观测及「我的记忆」只读文档。详见[来源与验收](agent-memory-design.md) |
 | E：批量作业 | [定时记忆维护](https://github.com/artstur/along-superagent/blob/main/docs/along/008-scheduled-maintenance.md)已接通，可配置 `alongMaintenanceTime`；完整复盘、Skill 自动发布及回退待实现 |
@@ -42,9 +42,9 @@ App 仅连接声明 `eventProtocol: 1` 的服务。离线工作区校验绑定�
 一次性提醒只触发一次。周期计划沿用用户已有的持续委托。Along Agent 校验计划并生成到期事件 `reminder_due`。复查以持久事件和工单为准，缺少新摘要时可以等待或询问。[任务期次](dynamic-task-design.md)
 
 1. iPhone 根据完整任务投影预约系统提醒，通过 `POST /notifications/scheduled` 回传实际排程。Host 在回执覆盖目标、任务和到期期次时抑制远程副本。手机离线时本地仍按已预约的时刻提醒，重连后按当前安排对账。
-2. Agent 用同步项的 `payload.notification` 标记需要告知的推荐和执行结果，包含稳定的 `event_id`、`revision` 和 `kind`（`recommendation_ready`、`task_result` 或健康达标的 `task_completed`）。达标通知另带 `occurrence_id`，修订取自对应期次。归属取该同步项的用户、`goalId` 及可选 `taskId`。普通进度和 keep 保持安静。
+2. Agent 在同步项的 `payload.notification` 中标记推荐（`recommendation_ready`）、执行结果（`task_result`）或健康达标（`task_completed`）。各类通知按 `event_id` 去重，达标通知的 `revision` 取自 `occurrence_id` 对应的期次。归属取该同步项的用户、`goalId` 及可选 `taskId`。普通进度和 keep 保持安静。
 3. iPhone 经配对连接向 `POST /notifications/device` 登记 APNs 设备令牌、环境和通知作用域。撤权、排程回执和通知点开均校验绑定作用域。Host 独立消费 Agent 的同步流，已配置 APNs 时可在 App 挂起期间投递。
-4. Host 保存逐事件的待发记录。APNs 投递失败或远程能力不可用时，下一次前台同步可把有效推荐与执行结果交给已授权的 iPhone，原生处理后回传回执。到期提醒的远程重试和结果交接均受十分钟有效期约束。
+4. Host 保存逐事件的待发记录。APNs 投递失败或远程能力不可用时，前台同步可将有效的推荐、执行结果和[达标通知](goal-agent-flow.md#健康事件回执与达标通知)交给支持相应类型的 iPhone。Host 交接后停止远程重试，原生处理后回传回执。提醒的远程重试和结果交接均受十分钟有效期约束。
 
 Host 用 `ALONG_APNS_KEY_FILE` 读取 Along 专属的 P-256 `.p8` 私钥（权限 `0600`），用 `ALONG_APNS_KEY_ID` 和 `ALONG_APNS_TEAM_ID` 签发凭证。APNs topic 为 `com.artstur.along`，通知正文只提示用户打开 Along。云端配置与 App 签名分别见[部署手册](../deploy/README.md#构建与启动)和[iPhone 通知](../ios/README.md#新协议任务通知)。
 

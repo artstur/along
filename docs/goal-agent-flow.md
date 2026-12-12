@@ -16,6 +16,17 @@ Worker 通过 `along_conversation_read` 读取库内原话，无目标的连续�
 
 语音转写进入同会话的可编辑草稿。带图消息先通过 `POST /chat/images/stage` 获得附件引用，再进入事件队列。选图入口由 `/connection/status` 的 `chatImages: 1` 控制。[语音输入](stage-b-tech-design.md#2026-12-05-语音输入首版) · [图片上传契约](stage-b-tech-design.md#2026-12-05-对话支持上传图片ats-216)
 
+## 健康事件回执与达标通知
+
+| 通道 | 接入规则 |
+| --- | --- |
+| `POST /events` | `along.health_summary_updated` 的 `accepted` 或同号同内容的 `duplicate` 回执可附 `completed_reminders`，最多 64 个 `{goalId, taskId, occurrenceId}`。它只列出该事件仍能证明已完成的步行期次。空缺时照常确认收件，其他提醒等完整清单对账。[设备端处理](device-data-sources.md#健康事件保留已授权上下文汇总) |
+| `POST /sync` 的同步项 | `task_updated` 的 `payload.notification.kind` 为 `task_completed` 时，`notification.occurrence_id` 必须与 `payload.occurrence_id` 相同。按通知的 `event_id` 去重。在任务的 `occurrence` 和 `additionalOccurrences` 中查找原期次，核对其修订不早于通知的 `revision`、结果仍为 `completed` 且证据有效。周期任务本身可以仍为 `open`。 |
+| `POST /sync` 的提醒清单 | 带 `notification_plan: 1` 时，Agent 在末页返回 `notificationPlan`。客户端核对已无 `nextCursor`、`complete: true` 和账号归属后，才按完整清单对账。 |
+| `POST /sync` 的前台补投 | 有原生通知桥时，客户端用 `notificationFallback: true` 请求补投。Host 仅在请求声明 `completion_notifications: 1` 时补投达标通知。路由用 `eventId` 和 `occurrenceId`，后续请求通过 `notificationReceipts` 回传已处理的事件号。补投回执不证明系统已展示通知。 |
+
+人工完成走 `along.message` 的 `kind: task.completed`。自动达标由 [Along Agent 判定](https://github.com/artstur/along-superagent/blob/main/docs/along/026-task-lifecycle.md#定时步行和完成通知)，客户端无需再提交人工完成。排查时分开核对期次结果、提醒撤销和[通知投递与恢复](agent-architecture.md#通知中断后的恢复)。
+
 ## 原请求恢复与结果已读
 
 以下 Host 路由均为 `POST`。Host 按配对身份转发到 Along Agent 的 `/along-source/api`，每个请求均带 `workspace_version`。
