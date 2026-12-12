@@ -109,6 +109,23 @@ import UserNotifications
         return prefix + "task." + TaskNotificationSupport.hash(parts.joined(separator:"\n"))
     }
 
+    // The health uploader can finish while the web workspace is asleep.
+    // Only a matching occurrence is safe to withdraw without a full inventory.
+    func withdrawCompleted(_ rows: [[String:String]], connection: [String:String], user: String) async {
+        _ = try? await TaskNotificationSupport.serialized {
+            guard AlongConnectionStore.load() == connection, self.valid(user),
+                  let seed = connection["bindingScopeId"], !seed.isEmpty else { return [:] }
+            let scope = TaskNotificationSupport.hash([seed,user].joined(separator: "\n"))
+            let ids = rows.prefix(64).compactMap { row -> String? in
+                guard let goal = row["goalId"], self.valid(goal), let task = row["taskId"], self.valid(task),
+                      let occurrence = row["occurrenceId"], self.valid(occurrence) else { return nil }
+                return self.requestID(scope: scope, goal: goal, task: task, occurrence: occurrence)
+            }
+            if !ids.isEmpty { self.center.removePendingNotificationRequests(withIdentifiers: ids) }
+            return [:]
+        }
+    }
+
     private func ownsTaskRequest(_ request: UNNotificationRequest, scope: String, user: String) -> Bool {
         guard let route = request.content.userInfo["along"] as? [String: Any],
               route["kind"] as? String == "reminder", route["userId"] as? String == user,
@@ -118,7 +135,7 @@ import UserNotifications
     }
     private func ownsResultRequest(_ request: UNNotificationRequest, scope: String, user: String) -> Bool {
         guard let route = request.content.userInfo["along"] as? [String: Any], route["userId"] as? String == user,
-              let kind = route["kind"] as? String, ["recommendation_ready", "task_result"].contains(kind),
+              let kind = route["kind"] as? String, ["recommendation_ready", "task_result", "task_completed"].contains(kind),
               let event = route["eventId"] as? String else { return false }
         return request.identifier == prefix + "result." + TaskNotificationSupport.hash(scope + "\n" + event)
     }
@@ -303,7 +320,7 @@ import UserNotifications
         }
         queuePlanReport(connection:c,user:user,scope:scope,inventory:inventory)
         cursor = version
-        var result: [String:Any] = ["scheduledCount":ids.count,"deferredCount":desired.count-ids.count]
+        var result: [String:Any] = ["scheduledCount":ids.count,"deferredCount":desired.count-ids.count,"notificationsAllowed":allowed]
         if let route = pendingRoute, route["userId"] as? String == user { result["route"] = route }
         return result
     }
@@ -350,16 +367,19 @@ import UserNotifications
         var receipts = (defaults.dictionary(forKey: receiptsKey) as? [String:Date] ?? [:]).filter { Date().timeIntervalSince($0.value)<86400 }
         for row in rows {
             guard let event = row["eventId"] as? String, event.range(of:#"^[A-Za-z0-9_.:-]{1,200}$"#,options:.regularExpression) != nil,
-                  let kind = row["kind"] as? String, ["recommendation_ready","task_result"].contains(kind),
+                  let kind = row["kind"] as? String, ["recommendation_ready","task_result","task_completed"].contains(kind),
                   let date = TaskNotificationSupport.date(row["createdAt"] as? String), date >= since, Date().timeIntervalSince(date) <= 600,
                   let goal = row["goalId"] as? String, valid(goal), let revision = row["revision"] as? Int, revision>=0,
                   row["taskId"] == nil || valid(row["taskId"] as? String) else { continue }
+            if kind == "task_completed" && (!valid(row["taskId"] as? String) || !valid(row["occurrenceId"] as? String)) { continue }
             let key = prefix+"result."+TaskNotificationSupport.hash(scope+"\n"+event)
             if receipts[key] != nil || delivered.contains(where:{ $0.request.identifier == key }) { continue }
             let content = UNMutableNotificationContent()
-            content.title = kind == "recommendation_ready" ? "Along 推荐已就绪" : "Along 任务有了结果"
+            content.title = kind == "task_completed" ? "Along · 任务已完成" :
+                (kind == "recommendation_ready" ? "Along 推荐已就绪" : "Along 任务有了结果")
             content.body = "点开查看你的目标。"; content.sound = .default
             var payload = row.filter { ["eventId","kind","goalId","taskId","revision"].contains($0.key) }
+            if kind == "task_completed" { payload["occurrenceId"] = row["occurrenceId"] }
             payload["userId"] = user; content.userInfo = ["along":payload]
             guard AlongConnectionStore.load() == connection else { throw AgentBridgeError.invalidConfiguration }
             try await center.add(UNNotificationRequest(identifier:key,content:content,trigger:nil))
@@ -399,8 +419,9 @@ import UserNotifications
         if let route = response.notification.request.content.userInfo["along"] as? [String:Any] {
             guard valid(route["userId"] as? String), valid(route["goalId"] as? String), let event = route["eventId"] as? String,
                   !event.isEmpty, event.count <= 200, let kind = route["kind"] as? String,
-                  ["reminder","reminder_due","recommendation_ready","task_result"].contains(kind),
+                  ["reminder","reminder_due","recommendation_ready","task_result","task_completed"].contains(kind),
                   route["taskId"] == nil || valid(route["taskId"] as? String) else { handler(); return }
+            if kind == "task_completed" && (!valid(route["taskId"] as? String) || !valid(route["occurrenceId"] as? String)) { handler(); return }
             let request = response.notification.request
             guard let binding = AlongConnectionStore.load()?["bindingScopeId"], let user = route["userId"] as? String else {
                 handler(); return

@@ -64,16 +64,19 @@ function relevant(route,detail) {
 }
 function notification(item,who) {
   const n=item.payload?.notification;
-  if (item.payload?.classification_only===true||!n||!['recommendation_ready','task_result','reminder_due'].includes(n.kind)||!eventId(n.event_id)||
+  if (item.payload?.classification_only===true||!n||!['recommendation_ready','task_result','task_completed','reminder_due'].includes(n.kind)||!eventId(n.event_id)||
       !Number.isSafeInteger(n.revision)||n.revision<0||item.userId!==who.userId||!id(item.goalId)||
       (item.taskId!==undefined&&!id(item.taskId))) return null;
+  if(n.kind==='task_completed' && (item.kind!=='task_updated'||!item.taskId||!id(n.occurrence_id)||
+      item.payload.occurrence_id!==n.occurrence_id||n.revision<1)) return null;
   let scheduledAt;
   if (n.kind==='reminder_due') {
     if (!item.taskId||n.occurrence_id!==undefined&&!id(n.occurrence_id)||!Number.isFinite(Date.parse(n.scheduled_at))) return null;
     scheduledAt=n.scheduled_at;
   }
   const route={userId:who.userId,goalId:item.goalId,...(item.taskId?{taskId:item.taskId}:{}),
-    eventId:n.event_id,revision:n.revision,kind:n.kind,...(scheduledAt?{scheduledAt,...(n.occurrence_id?{occurrenceId:n.occurrence_id}:{})}:{}),
+    eventId:n.event_id,revision:n.revision,kind:n.kind,...(scheduledAt?{scheduledAt}:{}),
+    ...((scheduledAt||n.kind==='task_completed')&&n.occurrence_id?{occurrenceId:n.occurrence_id}:{}),
     ...(resultEvidence(item.payload)?{evidence:resultEvidence(item.payload)}:{})};
   const snapshot=item.payload.snapshot;
   if (!relevant(route,snapshot)) return null;
@@ -201,6 +204,8 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
       for (const old of state.queue) {
         if (old.expires<=now()) continue;
         if (old.local&&ids.includes(old.route.eventId)) {seen.push({id:old.route.eventId,expires:old.expires});continue;}
+        // Older shells reject the entire sync page for an unknown fallback kind.
+        if (old.route.kind==='task_completed'&&input.completion_notifications!==1) {queue.push(old);continue;}
         // A failed provider attempt can hand off to the native foreground channel. Once claimed, the Host never sends it again.
         const claim=old.route.kind!=='reminder_due'&&old.route.eventId!==inFlight&&(old.attempts>0||!active(who));
         const q=claim&&!old.local&&fallback.length<50?{...old,local:true}:old;
