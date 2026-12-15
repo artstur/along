@@ -41,5 +41,6 @@ test('连接状态把 chatImages 交给前端，未声明时前端不出现选�
   const route=hostSource.slice(start,hostSource.indexOf('if (req.method===\'POST\'&&newLinkPaths.has(path))',start));
   assert.match(route,/chatImages:capabilities\.chatImages/);
   const app=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
-  assert.match(app,/agentConnection\.chatImages===1\?`<label class="agent-image-pick"/,'选图入口受能力开关控制');
+  // 入口现在是按钮（点开宫格菜单），能力门禁的写法不变。
+  assert.match(app,/agentConnection\.chatImages===1\?`<button type="button" class="agent-image-pick"/,'选图入口受能力开关控制');
 });
