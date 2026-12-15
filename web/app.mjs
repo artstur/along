@@ -1,15 +1,15 @@
-import {requestCopy} from './execution-continuity.mjs?v=173';
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=173';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=173';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=173';
-import {recommendationCard} from './recommendations.mjs?v=173';
-import {dataSourceProvider} from './data-sources.mjs?v=173';
-import {taskResultBodyRelevant,healthCompletionRelevant} from './task-results.mjs?v=173';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=173';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=173';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=173';
-import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=173';
-import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=173';
+import {requestCopy} from './execution-continuity.mjs?v=174';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=174';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=174';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=174';
+import {recommendationCard} from './recommendations.mjs?v=174';
+import {dataSourceProvider} from './data-sources.mjs?v=174';
+import {taskResultBodyRelevant,healthCompletionRelevant} from './task-results.mjs?v=174';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=174';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=174';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=174';
+import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=174';
+import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=174';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -75,9 +75,13 @@ let chatComposition=null;
 // 图片跟着它被选中时的草稿作用域走：换目标、换会话或换绑之后，旧图不再属于当前输入区。
 let chatImage=null;
 let chatImageToken=0;
+// 宫格菜单（拍照 / 上传图片）打开时属于哪个草稿作用域；null 表示收起。
+// 按作用域记而不是布尔值：换目标、换会话后渲染出来的菜单自动不再属于当前输入区。
+let imageMenuScope=null;
 function discardChatImage(image=chatImage) {
   // 作废在途的选图转码：它回来时不得再写进输入区。
   chatImageToken++;
+  imageMenuScope=null;
   if (image?.previewUrl) URL.revokeObjectURL(image.previewUrl);
   if (chatImage===image) chatImage=null;
 }
@@ -1298,6 +1302,10 @@ function agentMessageBody({role,text,hasImage}) {
 const VOICE_STATE_TEXT={requesting:'正在等待麦克风与语音识别权限…',listening:'正在录音，说完点停止',transcribing:'正在转写…'};
 const VOICE_MIC_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
 const VOICE_STOP_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
+const IMAGE_MENU_ICONS={
+  camera:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.2l1.4-2h6.8l1.4 2H20v10H4z"/><circle cx="12" cy="13" r="3.2"/></svg>',
+  upload:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M4.5 16.5l4.2-4.2 3.6 3.6 2.7-2.7 4.5 4.5"/><circle cx="9" cy="9.6" r="1.3"/></svg>',
+};
 function voiceComposerParts() {
   if (!voiceAvailable()) return {button:'',bar:''};
   const session=voiceSession;
@@ -1319,6 +1327,8 @@ function eventWorkspacePage() {
   // 选中的图片只属于它被选中时的那个会话：换目标、换会话后旧图必须作废并释放，
   // 否则它会跟着输入区飘到另一段对话（换绑时甚至飘到另一个账号）里被发出去。
   if (chatImage&&chatImage.scope!==view.draftScope) discardChatImage();
+  // 菜单同理：换目标、换会话后直接收起，换回原来的会话也不恢复。
+  if (imageMenuScope!==null&&imageMenuScope!==view.draftScope) imageMenuScope=null;
   renderedRecommendationValidity=recommendationValidity(view);
   const goals=Object.values(view.goals).filter(goal=>goal.status==='active');
   const goal=view.goals[view.activeGoalId];
@@ -1371,8 +1381,10 @@ function eventWorkspacePage() {
   // 选图入口与输入框同属一个输入区：预览、移除、换图都在这里完成，历史气泡只显示「已发送一张图片」。
   const imagePreview=chatImage?`<div class="agent-image-preview"><img src="${esc(chatImage.previewUrl)}" alt="已选择的图片"><button type="button" class="agent-image-remove" data-action="agent-image-remove" aria-label="移除图片">×</button></div>`:'';
   // 选图入口只在服务明确声明支持后出现：能力撤掉时旧版本 App 自动回到纯文本，图片不会被静默丢弃。
-  const imagePicker=agentConnection.chatImages===1?`<label class="agent-image-pick" aria-label="添加图片"><input type="file" id="agent-image-input" accept="image/png,image/jpeg,image/webp,image/gif,image/*" ${agentBusy?'disabled':''}>＋</label>`:'';
-  return `<div class="app-shell ${chat?'agent-shell':''}${newGoal?' new-goal-shell':''}${newGoal&&view.awaiting?' is-awaiting':''}">${topbar()}<main class="content ${chat?'agent-page':goal&&screen==='task'?'event-task-detail':''}"><div class="${chat?'agent-scroll':''}">${newGoal?'':goalPicker}${content}</div>${chat?`<div class="agent-composer-dock">${imagePreview}<form id="agent-form" class="agent-composer${imagePicker?' has-image-pick':''}${voice.button?' has-voice':''}">${imagePicker}<textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" data-draft-scope="${esc(view.draftScope)}" required>${esc(eventWorkspace.draft())}</textarea>${voice.button}<button class="agent-send" aria-label="发送" ${agentBusy?'disabled':''}>↑</button></form>${voice.bar}<p class="agent-disclaimer">Along · 一起，慢慢向前</p></div>`:''}</main></div>`;}
+  const imagePicker=agentConnection.chatImages===1?`<button type="button" class="agent-image-pick" data-action="agent-image-menu-toggle" aria-label="添加图片" aria-expanded="${imageMenuScope===view.draftScope}" ${agentBusy?'disabled':''}>＋</button><input type="file" id="agent-image-input" accept="image/png,image/jpeg,image/webp,image/gif,image/*" hidden ${agentBusy?'disabled':''}><input type="file" id="agent-camera-input" accept="image/*" capture="environment" hidden ${agentBusy?'disabled':''}>`:'';
+  // 菜单从输入框下方升起：渲染在 form 之后，两条入口共用下面那一条选图链路。
+  const imageMenu=imagePicker&&imageMenuScope===view.draftScope?`<div class="agent-image-menu" role="menu" aria-label="添加图片"><button type="button" role="menuitem" class="agent-image-menu-item" data-action="agent-image-camera">${IMAGE_MENU_ICONS.camera}<span>拍照</span></button><button type="button" role="menuitem" class="agent-image-menu-item" data-action="agent-image-upload">${IMAGE_MENU_ICONS.upload}<span>上传图片</span></button></div>`:'';
+  return `<div class="app-shell ${chat?'agent-shell':''}${newGoal?' new-goal-shell':''}${newGoal&&view.awaiting?' is-awaiting':''}">${topbar()}<main class="content ${chat?'agent-page':goal&&screen==='task'?'event-task-detail':''}"><div class="${chat?'agent-scroll':''}">${newGoal?'':goalPicker}${content}</div>${chat?`<div class="agent-composer-dock">${imagePreview}<form id="agent-form" class="agent-composer${imagePicker?' has-image-pick':''}${voice.button?' has-voice':''}">${imagePicker}<textarea name="message" rows="1" placeholder="说说你的想法" maxlength="800" data-draft-scope="${esc(view.draftScope)}" required>${esc(eventWorkspace.draft())}</textarea>${voice.button}<button class="agent-send" aria-label="发送" ${agentBusy?'disabled':''}>↑</button></form>${imageMenu}${voice.bar}<p class="agent-disclaimer">Along · 一起，慢慢向前</p></div>`:''}</main></div>`;}
 function renderEventUpdate() {
   if (!eventWorkspace||screen==='memory') return;
   syncVoiceSession();
@@ -1611,7 +1623,7 @@ app.addEventListener('input', event => {
 // 选图只在本地处理（ATS-216）：转码、去元数据、缩放与预览都在这里完成，点发送才上传。
 // 取消选择（没有文件）什么都不改；失败时保留当前输入区的文字与已有预览，只提示原因。
 app.addEventListener('change', async event => {
-  if (!event.target.matches?.('#agent-image-input')) return;
+  if (!event.target.matches?.('#agent-image-input')&&!event.target.matches?.('#agent-camera-input')) return;
   const file=event.target.files?.[0];
   if (!file) return;
   const token=++chatImageToken;
@@ -1638,6 +1650,18 @@ app.addEventListener('click', async event => {
     // 移除只清掉本地预览与已转码数据，文字留在输入区，用户可以直接改发纯文本。
     discardChatImage();
     renderEventUpdate();
+    return;
+  }
+  if (action==='agent-image-menu-toggle') {
+    imageMenuScope=imageMenuScope?null:eventWorkspace?.view().draftScope??null;
+    renderEventUpdate();
+    return;
+  }
+  if (action==='agent-image-camera'||action==='agent-image-upload') {
+    // 先收起菜单再点开选图：重画后的 input 才是当前 DOM 里的那一个，点击仍在本轮用户手势内。
+    imageMenuScope=null;
+    renderEventUpdate();
+    app.querySelector(action==='agent-image-camera'?'#agent-camera-input':'#agent-image-input')?.click();
     return;
   }
   if (pendingNotificationOpen&&['goal-option','memory-open','memory-back','open-settings','settings-back','new-goal','event-task-detail',
@@ -1813,6 +1837,9 @@ app.addEventListener('submit', async event => {
   });
   agentBusy=true;
   agentBusyOwner=workspace;
+  // 菜单跟着这次发送收起：发送在途与失败时都不再挂在输入框下方。
+  imageMenuScope=null;
+  renderEventUpdate();
   const image=chatImage;
   try {
     await workspace.submit(message,image);

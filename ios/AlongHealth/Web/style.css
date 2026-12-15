@@ -301,9 +301,16 @@ footer { padding: 0 0 26px; color: #6e6e6e; text-align: center; font-size: 12px;
 .voice-status { margin: 0; color: #555; font-size: var(--text-caption); }
 .voice-cancel { flex: none; padding: 5px 12px; border: 1px solid #d8d8d7; border-radius: 14px; background: #fff; color: #222; font: inherit; font-size: var(--text-caption); }
 /* 选图入口与发送键同属输入区：左侧选图，右侧发送，中间是同一个输入框。 */
-.agent-image-pick { position: absolute; left: 7px; bottom: 6px; display: grid; width: 36px; height: 36px; place-items: center; border-radius: 50%; color: #555; font-size: 20px; line-height: 1; cursor: pointer; }
+.agent-image-pick { position: absolute; left: 7px; bottom: 6px; display: grid; width: 36px; height: 36px; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #555; font-size: 20px; line-height: 1; cursor: pointer; }
 .agent-image-pick:hover { background: #efefee; }
-.agent-image-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.agent-image-pick:disabled { color: #c9c9c7; cursor: default; }
+.agent-image-pick:disabled:hover { background: transparent; }
+/* 宫格菜单从输入框下方升起：两项两列，每格图标加文字，触控面积不小于 44px。 */
+.agent-image-menu { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 8px 0; padding: 10px; border: 1px solid #e2e2e1; border-radius: 18px; background: #fff; box-shadow: 0 8px 24px #00000014; animation: agent-image-menu-rise .18s ease-out; }
+.agent-image-menu-item { display: grid; align-content: center; justify-items: center; gap: 6px; min-height: 68px; padding: 10px 8px; border: 0; border-radius: 14px; background: #f6f6f5; color: #222; font-size: var(--text-body); }
+.agent-image-menu-item:hover { background: #efefee; }
+.agent-image-menu-item svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+@keyframes agent-image-menu-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 .agent-image-preview { position: relative; display: inline-block; margin: 0 0 8px 8px; }
 .agent-image-preview img { display: block; width: 64px; height: 64px; object-fit: cover; border: 1px solid #e2e2e1; border-radius: 12px; }
 .agent-image-remove { position: absolute; top: -6px; right: -6px; display: grid; width: 22px; height: 22px; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #202020; color: #fff; font-size: 14px; line-height: 1; }
