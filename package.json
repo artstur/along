@@ -2,6 +2,7 @@
   "name": "along-personal-agent",
   "version": "1.0.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "description": "A mobile-first goal workspace with adaptive tasks.",
   "scripts": {

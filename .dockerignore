@@ -1,6 +1,7 @@
 # Both Compose builds use the repository root as their primary context.
 *
 !package.json
+!LICENSE
 !package-lock.json
 !host/*.mjs
 !web/*.mjs

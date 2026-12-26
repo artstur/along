@@ -177,3 +177,9 @@ npm run build   # 产出 dist/（GitHub Pages）与 ios/AlongHealth/Web/（App �
 - [架构与开发入口](docs/agent-architecture.md)：两工程分工、实现状态与交互边界
 - [iPhone 开发与安装](ios/README.md)：原生运行步骤、HealthKit 范围和数据口径
 - [项目约定](AGENTS.md)：参与开发前必读的构建、校验和隐私边界
+
+## 许可
+
+Along 的自有代码和文档采用 [MITNC-1.0](LICENSE)（MIT + NO CLAUDE）。第 2 条列明对 Anthropic 及相关主体的限制。第三方组件保留各自的许可。
+
+运行 `npm run build` 后，检查 `dist/LICENSE` 和 `ios/AlongHealth/Web/LICENSE` 与根目录的 `LICENSE` 一致。Host 和 Along Agent 的运行镜像各自携带对应仓库的许可文件。

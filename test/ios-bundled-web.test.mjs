@@ -27,6 +27,7 @@ test('App 内置产物与 web/ 源逐文件一致',()=>{
 });
 
 test('App 内置产物目录里没有清单外的多余文件',()=>{
-  const extra=readdirSync(join(ROOT,'ios','AlongHealth','Web')).filter(name=>!files.includes(name));
+  assert.deepEqual(read('ios','AlongHealth','Web','LICENSE'),read('LICENSE'));
+  const extra=readdirSync(join(ROOT,'ios','AlongHealth','Web')).filter(name=>name!=='LICENSE'&&!files.includes(name));
   assert.deepEqual(extra,[],`ios/AlongHealth/Web/ 里有多余文件：${extra.join('、')}`);
 });

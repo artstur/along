@@ -11,6 +11,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 # 构建上下文仅含 .dockerignore 放行的 Host 模块与任务协议文件。
+COPY LICENSE ./
 COPY host/ host/
 COPY web/task-results.mjs web/
 EXPOSE 4176

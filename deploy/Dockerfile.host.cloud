@@ -19,6 +19,7 @@ ENV ALONG_TLS_MODE=ca
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
+COPY LICENSE ./
 COPY host/ host/
 COPY web/ web/
 EXPOSE 4176
