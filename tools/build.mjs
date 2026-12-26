@@ -5,5 +5,6 @@ await mkdir('dist',{recursive:true});
 await rm('ios/AlongHealth/Web',{recursive:true,force:true});
 await mkdir('ios/AlongHealth/Web',{recursive:true});
 for(const file of files){await copyFile(`web/${file}`,`dist/${file}`);await copyFile(`web/${file}`,`ios/AlongHealth/Web/${file}`);}
+for(const dir of ['dist','ios/AlongHealth/Web']) await copyFile('LICENSE',`${dir}/LICENSE`);
 try { const config=JSON.parse(await readFile('.openai/hosting.json','utf8')); config.static={directory:'dist'}; await writeFile('.openai/hosting.json',JSON.stringify(config,null,2)+'\n'); } catch {}
-console.log(`Built ${files.length} files → dist/ and ios/AlongHealth/Web/`);
+console.log(`Built ${files.length} web files and LICENSE → dist/ and ios/AlongHealth/Web/`);

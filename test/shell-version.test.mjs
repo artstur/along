@@ -48,6 +48,7 @@ test('every imported module is precached by the service worker',async()=>{
 test('bumping the shell version moves the entry, the worker, the native shell and every module together',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'along-shell-version-'));
   try {
+    await copyFile(join(repo,'LICENSE'),join(dir,'LICENSE'));
     await mkdir(join(dir,'web'));
     await mkdir(join(dir,'tools'));
     await mkdir(join(dir,'ios/AlongHealth/Sources'),{recursive:true});
@@ -58,6 +59,7 @@ test('bumping the shell version moves the entry, the worker, the native shell an
     const next=String(Number(before)+1);
     execFileSync('node',['tools/bump-shell-version.mjs',next],{cwd:dir,stdio:'ignore'});
     const readIn=async path=>readFile(join(dir,path),'utf8');
+    for(const path of ['dist/LICENSE','ios/AlongHealth/Web/LICENSE'])assert.equal(await readIn(path),await read('LICENSE'));
     assert.match(await readIn('web/index.html'),new RegExp(`app\\.mjs\\?v=${next}\\b`));
     assert.match(await readIn('web/sw.js'),new RegExp(`along-shell-v${next}\\b`));
     assert.match(await readIn('ios/AlongHealth/Sources/AlongShellView.swift'),new RegExp(`build=${next}\\b`));

@@ -64,6 +64,7 @@ COPY --from=bundle /bundle/skills/ /app/deploy/agent-dsh/node_modules/dsh-supera
 COPY --from=bundle /bundle/locale/ /app/deploy/agent-dsh/node_modules/dsh-superagent/locale/
 COPY --from=bundle /bundle/scripts/ /app/deploy/agent-dsh/node_modules/dsh-superagent/scripts/
 COPY --from=along /package.json /app/deploy/agent-dsh/node_modules/dsh-superagent/package.json
+COPY --from=along /LICENSE /app/deploy/agent-dsh/node_modules/dsh-superagent/LICENSE
 COPY --from=along /cordis.patch.yml /app/deploy/agent-dsh/node_modules/dsh-superagent/cordis.patch.yml
 RUN test -f /app/deploy/agent-dsh/node_modules/dsh-superagent/lib/index.js \
  && node -e "console.log('bundle 可解析：',require.resolve('/app/deploy/agent-dsh/node_modules/dsh-superagent/package.json'))"
@@ -112,6 +113,7 @@ RUN mkdir -p /var/lib/dsh/home
 
 # 启动脚本：铺 profile、链接 bundle、播种设置，然后 exec 常驻 dsh（deploy/superagent-start.sh）。
 # 播种脚本由启动脚本调用，与它一起进镜像。
+COPY LICENSE ./
 COPY deploy/superagent-start.sh /usr/local/bin/along-superagent-start
 COPY deploy/superagent-seed.mjs /usr/local/bin/along-superagent-seed.mjs
 # 读取面收紧的推导脚本（审查 P1-1）：读上游自己的 patch 文件，去掉 preset 里的

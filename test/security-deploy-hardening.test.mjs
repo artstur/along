@@ -181,7 +181,7 @@ test('.dockerignore（验收 5）：白名单数组更新（两条 agent-dsh 清
   const lines=source.split('\n').map(line=>line.trim()).filter(line=>line&&!line.startsWith('#'));
   // 数组 = pre-M3 白名单（git show HEAD:.dockerignore 基线，7 行）+ 两条 agent-dsh 清单放行
   assert.deepEqual(lines,[
-    '*','!package.json','!package-lock.json','!host/*.mjs','!web/*.mjs',
+    '*','!package.json','!LICENSE','!package-lock.json','!host/*.mjs','!web/*.mjs',
     // 云端 Host 镜像整目录 COPY web/（deploy/Dockerfile.host.cloud），静态资源也要放行。
     '!web/*.html','!web/*.css','!web/*.png','!web/*.webmanifest',
     '!deploy/agent-dsh/package.json','!deploy/agent-dsh/package-lock.json',
