@@ -7,6 +7,13 @@ node_modules/
 .qa/
 *.zip
 .env*
+# 防止误提交根目录的临时输出和常见私钥文件
+/-
+*.key
+*.p8
+*.p12
+*.pfx
+*.pem
 .openai/*.local.*
 ios/*.xcodeproj/xcuserdata/
 ios/*.xcodeproj/project.xcworkspace/xcuserdata/
