@@ -278,6 +278,17 @@ test('history paging preserves business errors without exposing upstream details
   }
 });
 
+test('late event and sync acknowledgements stop at the revoked binding',async()=>{
+  for (const path of ['/events','/sync/ack']) {
+    let active=true;
+    const link=newLinkContext({isActive:()=>active,
+      bridgeCall:route=>{if (route.endsWith('/sync/ack')) active=false;return {acked:1};},
+      bridgeReceipt:()=>{active=false;return {status:200,result:{status:'accepted'}};}});
+    await assert.rejects(()=>link.run(path,path==='/events'?{event_id:'late'}:{seqs:[1]}),error=>error.status===403);
+    assert.deepEqual(link.respondLog,[]);
+  }
+});
+
 test('reset and delete stop if pairing is revoked while receiving the request',async()=>{
   for (const path of ['/workspace/reset','/goals/delete']) {
     let active=true;
