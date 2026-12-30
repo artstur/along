@@ -180,7 +180,7 @@ function newLinkContext(overrides={}) {
     localHost:true,
     // 每请求身份（M2）：绑定由 authorized 按请求自己的 token 在绑定表中命中返回；
     // overrides.identity 为 null 表示「没有绑定」（resolveBinding 按 403 拒绝）。
-    authorized:overrides.identity===null?()=>null:()=>({user_id:USER_A,device_id:DEVICE_A,hash:'x'.repeat(64)}),
+    authorized:()=>overrides.identity===null||overrides.isActive?.()===false?null:({user_id:USER_A,device_id:DEVICE_A,hash:'x'.repeat(64)}),
     URLSearchParams,
     pairings:[{hash:'x'.repeat(64),user_id:USER_A,device_id:DEVICE_A}],
     createApnsProvider:()=>null,
@@ -189,7 +189,7 @@ function newLinkContext(overrides={}) {
     sourceEvents:{pump:()=>{}},setInterval:()=>({unref(){}}),reconcileOkxSources,
     HostError,
     respond:(res,status,data)=>{const outcome={status,data:JSON.parse(JSON.stringify(data))};respondLog.push(outcome);return outcome;},
-    body:async req=>req.input,
+    body:overrides.body??(async req=>req.input),
     upstream:fn=>fn(),
     bridge,
     bridgeToken:overrides.bridgeToken===undefined?TOKEN:overrides.bridgeToken,
@@ -278,6 +278,27 @@ test('history paging preserves business errors without exposing upstream details
   }
 });
 
+test('reset and delete stop if pairing is revoked while receiving the request',async()=>{
+  for (const path of ['/workspace/reset','/goals/delete']) {
+    let active=true;
+    const link=newLinkContext({isActive:()=>active,body:async req=>{active=false;return req.input;}});
+    await assert.rejects(()=>link.run(path,{request_id:'op',workspace_version:0}),error=>error.status===403);
+    assert.equal(link.calls.some(call=>call.path.endsWith(path)),false);
+  }
+});
+
+test('mismatched reset receipts cannot clear notification state',async()=>{
+  const request={request_id:'reset-one',workspace_version:0};
+  const workspace={version:1,afterSeq:12};
+  for (const result of [{request_id:'other',workspace},{request_id:'reset-one',workspace:{...workspace,version:2}},
+    {request_id:'reset-one',workspace:{...workspace,afterSeq:0}},{request_id:'reset-one',workspace:{...workspace,afterSeq:2**53}}]) {
+    let advanced=false;
+    const link=newLinkContext({bridgeReceipt:()=>({status:200,result}),advanceWorkspace:()=>{advanced=true;}});
+    await assert.rejects(()=>link.run('/workspace/reset',request),error=>error.status===502);
+    assert.equal(advanced,false);
+  }
+});
+
 test('reset proxies the bound identity and advances only the matching notification state',async()=>{
   const workspace={version:1,afterSeq:12};
   const request={request_id:'reset-one',workspace_version:0};
@@ -290,7 +311,7 @@ test('reset proxies the bound identity and advances only the matching notificati
   assert.equal(link.calls.some(call=>call.path.endsWith('/workspace/reset')),false);
   assert.deepEqual(await link.run('/workspace/reset',request),{status:200,data:{request_id:request.request_id,workspace}});
   const who={userId:USER_A,deviceId:DEVICE_A};
-  assert.deepEqual(link.calls.at(-1),{path:'/along-source/api/workspace/reset',options:{value:request,identity:who}});
+  assert.deepEqual(link.calls.at(-1),{path:'/along-source/api/workspace/reset',options:{value:request,identity:who,allowNotFound:true}});
   assert.deepEqual(seen,{who,afterSeq:12});
 });
 
@@ -305,7 +326,7 @@ test('delete proxies the selected goal with the bound identity and retires only 
   assert.equal((await link.run('/goals/delete',{...request,user_id:'u_forged'})).status,400);
   assert.equal(link.calls.some(call=>call.path.endsWith('/goals/delete')),false);
   assert.deepEqual(await link.run('/goals/delete',request),{status:200,data:request});
-  assert.deepEqual(link.calls.at(-1),{path:'/along-source/api/goals/delete',options:{value:request,identity:who}});
+  assert.deepEqual(link.calls.at(-1),{path:'/along-source/api/goals/delete',options:{value:request,identity:who,allowNotFound:true}});
   assert.deepEqual(retired,[{who,goals:['g_delete']}]);
 });
 
