@@ -254,6 +254,13 @@ test('/sync 与 /sync/ack 把绑定身份带进回环调用，ack 序号非法�
   assert.equal(link.calls.at(-1).path,'/along-source/api/sync?user_id=u_aaaa1111&after_seq=0&limit=50&conversation_version=1&workspace_protocol=1','缺省游标走 0/50');
   await assert.rejects(()=>link.run('/sync/ack',{seqs:[1,'x']}),/同步确认序号无效/);
   await assert.rejects(()=>link.run('/sync/ack',{seqs:[]}),/同步确认序号无效/);
+  const count=link.calls.length;
+  for (const seqs of [[2**53],Array(501).fill(1)]) {
+    await assert.rejects(()=>link.run('/sync/ack',{seqs}),error=>error.status===400);
+  }
+  await assert.rejects(()=>link.run('/sync',{after_seq:2**53}),error=>error.status===400);
+  assert.equal(link.calls.length,count);
+  await link.run('/sync/ack',{seqs:Array(500).fill(1)});
   await link.run('/sync/ack',{seqs:[3,4]});
   assert.deepEqual(link.calls.at(-1),{path:'/along-source/api/sync/ack',
     options:{value:{seqs:[3,4]},identity:{userId:USER_A,deviceId:DEVICE_A}}});

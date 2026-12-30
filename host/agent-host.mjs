@@ -320,6 +320,7 @@ async function handleAlongNewLink(req,res,path) {
     return respond(res,status,result);
   }
   if (path==='/sync') {
+    if (Number.isInteger(input?.after_seq)&&!Number.isSafeInteger(input.after_seq)) throw new HostError('同步游标无效',400);
     const afterSeq=Number.isInteger(input?.after_seq)&&input.after_seq>=0?input.after_seq:0;
     const limit=Number.isInteger(input?.limit)?Math.min(Math.max(input.limit,1),200):50;
     const result=await readSyncPage(who,afterSeq,limit,input);
@@ -359,7 +360,7 @@ async function handleAlongNewLink(req,res,path) {
     return respond(res,200,notificationService(who.userId).decorate(who,result,input));
   }
   if (path==='/sync/ack') {
-    if (!Array.isArray(input?.seqs)||input.seqs.length===0||!input.seqs.every(seq=>Number.isInteger(seq)&&seq>=1)) throw new HostError('同步确认序号无效',400);
+    if (!Array.isArray(input?.seqs)||input.seqs.length===0||input.seqs.length>500||!input.seqs.every(seq=>Number.isSafeInteger(seq)&&seq>=1)) throw new HostError('同步确认序号无效',400);
     const result=await upstream(()=>bridge.call('/along-source/api/sync/ack',{value:{seqs:input.seqs},identity:who}));
     return respond(res,200,result);
   }
