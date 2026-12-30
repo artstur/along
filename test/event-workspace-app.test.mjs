@@ -403,6 +403,32 @@ test('task reminder plans render source, time, frequency or question and survive
   const reopened=installDomStub({storage:Object.fromEntries(dom.store)});window.AlongAgentBridge={request:async()=>{throw Error('offline');}};
   await import(`../web/app.mjs?reminder-plan-offline=${Date.now()}`);await settle();await check(reopened);
 });
+test('task time labels follow the server-calibrated clock when the device clock is behind',async()=>{
+  const realNow=Date.now,deviceNow=Date.parse('2026-11-30T01:00:00Z'),serverNow='2026-12-30T01:00:00Z';
+  Date.now=()=>deviceNow;
+  try {
+    const dom=installDomStub({storage:boundSeed()});document.visibilityState='visible';
+    const when='2026-12-15T02:00:00Z'; // past on the server clock, future on the device clock
+    const task={id:'t_clock',goalId:'g_clock',status:'open',content:'按服务器时钟显示的任务',currentRevision:1,scheduledAt:when,
+      reminderPlan:{state:'scheduled',source:'agent',repeat:'daily',timezone:'Asia/Shanghai',explanation:'每天提醒'}};
+    const snapshot={goal:{id:'g_clock',domain:'custom',status:'active',currentRevision:1},
+      revision:{goalId:'g_clock',revision:1,title:'时钟目标',status:'active'},tasks:[task]};
+    window.AlongAgentBridge={request:async input=>{
+      if(input.path==='/connection/status')return {along:true,ready:true,runtime:'dsh-superagent',eventProtocol:1,userId:'u_app_b'};
+      if(input.path==='/sync')return {items:input.body.after_seq===0&&!input.body.tasks_page?[{seq:1,userId:'u_app_b',goalId:'g_clock',kind:'task_updated',payload:{snapshot}}]:[],clock:{serverTime:serverNow,nextBoundary:null}};
+      if(input.path==='/sync/ack')return {acked:input.body.seqs.length};
+      if(['/requests/status','/results/status'].includes(input.path))throw Object.assign(Error('未找到接口'),{status:404});
+      throw Error(`Unexpected endpoint: ${input.path}`);
+    }};
+    await import(`../web/app.mjs?clock-calibrated=${realNow()}`);await settle();
+    assert.match(dom.app.innerHTML,/每天/,'任务行时间应按服务端校准时钟显示每日时刻');
+    await dom.click({action:'event-task-detail',taskId:'t_clock'});
+    assert.match(dom.app.innerHTML,/每天/);
+    assert.doesNotMatch(dom.app.innerHTML,/下次/,'服务端时钟已过首次时刻时不应再显示下次日期');
+    await dom.click({action:'event-task-back'});
+  } finally {Date.now=realNow;}
+});
+
 test('initial network sync opens the saved goal; user can intentionally return to an empty new chat through reconnect',async()=>{
   const dom=installDomStub({storage:{'along.agent.v1':JSON.stringify(config)}});
   const state={syncItems:[]};installEventBridge(state);

@@ -1,15 +1,15 @@
-import {requestCopy} from './execution-continuity.mjs?v=176';
-import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=176';
-import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=176';
-import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=176';
-import {recommendationCard} from './recommendations.mjs?v=176';
-import {dataSourceProvider} from './data-sources.mjs?v=176';
-import {taskResultBodyRelevant,healthCompletionRelevant} from './task-results.mjs?v=176';
-import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=176';
-import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=176';
-import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=176';
-import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=176';
-import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=176';
+import {requestCopy} from './execution-continuity.mjs?v=177';
+import {KEY, loadState, setSnapshot, summaryHasData} from './health.mjs?v=177';
+import {ACTIVE_GOAL_KEY, FINANCE_KEY, ensureHealthGoal, withoutDefaultHealthGoal, loadFinance, connectFinanceDemo, addFinanceDemoRecord, healthView, financeView} from './workspace.mjs?v=177';
+import {createEventWorkspace, scheduledTasks, sortPendingTasks, waitingTaskPrerequisites, taskConditionsPending, historicalTask, occurrenceActions, immediateTodoVisible, suggestionActionOpen, recurringPlan, occurrenceWindowClosed, chatTimeline, captureChatAnchor, anchoredScrollTop} from './event-workspace.mjs?v=177';
+import {recommendationCard} from './recommendations.mjs?v=177';
+import {dataSourceProvider} from './data-sources.mjs?v=177';
+import {taskResultBodyRelevant,healthCompletionRelevant} from './task-results.mjs?v=177';
+import {readableResultText,taskResultCard,captureResultReading,restoreResultReading} from './task-result-view.mjs?v=177';
+import {eventStorageScope,AGENT_KEY, readStored, agentCall, pairingDeviceHint, loadNativeConnection, saveNativeConnection} from './agent-client.mjs?v=177';
+import {NICKNAME_MAX,cleanNickname,readProfile,writeProfile,scopeKey,DEVICE_SCOPE,profileNickname as profileNicknameFor,adoptProfile as adoptProfileFor,setNickname} from './user-profile.mjs?v=177';
+import {prepareChatImage,DEFAULT_IMAGE_TEXT} from './chat-image.mjs?v=177';
+import {VOICE_TEXT_LIMIT,isTerminalVoiceState,normalizeVoiceEvent,newVoiceSessionId,appendTranscript,voiceMessage,voiceNeedsSettings} from './voice-input.mjs?v=177';
 const INCOMPATIBLE_HOST='Along 服务版本不兼容，请更新服务后重试';
 
 const app = document.querySelector('#app');
@@ -938,7 +938,7 @@ function taskReminderLine(task,goalTasks) {
   if (plan.state==='needs_time') return `<p>${executionOnly?'执行时间待补':'提醒时间待补'} · ${esc(plan.question)}</p>`;
   if (plan.state==='off') return plan.reason==='opt_out'?'<p>已关闭提醒</p>':'';
   const frequency=plan.repeat==='weekly'?'每周'+'一二三四五六日'[plan.weekday-1]:plan.repeat==='daily'?'每天':'一次';
-  const future=Date.parse(task.scheduledAt)>Date.now();
+  const future=Date.parse(task.scheduledAt)>(eventWorkspace?.taskNow()??Date.now());
   const clock=esc(new Date(plan.wallTime??task.scheduledAt).toLocaleTimeString('zh-CN',{
     hour:'2-digit',minute:'2-digit',hourCycle:'h23',...(plan.timezone?{timeZone:plan.timezone,timeZoneName:'short'}:{})}));
   const timing=future?`下次 ${next} · ${frequency}`:plan.repeat==='once'?`计划于 ${next}`:`${frequency} ${clock}`;
@@ -972,7 +972,7 @@ function eventTaskTime(task) {
   if(task.trigger&&task.trigger.kind!=='time')return task.trigger.label;
   if (!task.scheduledAt) return '待安排';
   const plan=task.reminderPlan;
-  if (plan?.state==='scheduled'&&['daily','weekly'].includes(plan.repeat)&&Date.parse(task.scheduledAt)<=Date.now()) {
+  if (plan?.state==='scheduled'&&['daily','weekly'].includes(plan.repeat)&&Date.parse(task.scheduledAt)<=(eventWorkspace?.taskNow()??Date.now())) {
     const day=plan.repeat==='daily'?'每天':'每周'+'一二三四五六日'[plan.weekday-1];
     return day+' '+new Date(plan.wallTime??task.scheduledAt).toLocaleTimeString('zh-CN',{
       hour:'2-digit',minute:'2-digit',hourCycle:'h23',...(plan.timezone?{timeZone:plan.timezone,timeZoneName:'short'}:{})});
