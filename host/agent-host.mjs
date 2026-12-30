@@ -324,6 +324,7 @@ async function handleAlongNewLink(req,res,path) {
     }
     // /events 在 Along Agent 侧含 DSH 投递触发，15s 不够 → 30s（§2.4.3）。
     const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/events',{value:input,identity:who,timeout:30_000}));
+    requireCurrentBinding(req,who);
     return respond(res,status,result);
   }
   if (path==='/sync') {
@@ -374,6 +375,7 @@ async function handleAlongNewLink(req,res,path) {
   if (path==='/sync/ack') {
     if (!Array.isArray(input?.seqs)||input.seqs.length===0||input.seqs.length>500||!input.seqs.every(seq=>Number.isSafeInteger(seq)&&seq>=1)) throw new HostError('同步确认序号无效',400);
     const result=await upstream(()=>bridge.call('/along-source/api/sync/ack',{value:{seqs:input.seqs},identity:who}));
+    requireCurrentBinding(req,who);
     return respond(res,200,result);
   }
   return respond(res,404,{error:'未找到接口'});
