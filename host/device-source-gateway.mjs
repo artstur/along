@@ -114,7 +114,7 @@ export function createDeviceSourceGateway({dir,journal,now=Date.now}={}) {
       return serial(userId,goalId,async()=>{
         await authorized(stillAuthorized);let r=read(userId,goalId);r=recover(r);
         if(internal){if(!r)return null;if(sourceState!==undefined&&!['disconnected','revoked','unavailable'].includes(sourceState))fail('invalid_request');return view(await absent(r,{sourceState,stillAuthorized,revokeIf}));}
-        if(command.action==='context')return {userId,deviceId,goalId,provider:'okx',currentGrantId:r?.grantId??null};
+        if(command.action==='context')return {userId,deviceId,goalId,provider:'okx',currentGrantId:r&&r.deviceId===deviceId?r.grantId:null};
         if(command.action==='status'){
           if(command.requestId!==undefined){
             const intent=r&&Object.hasOwn(r.opens,command.requestId)?r.opens[command.requestId]:undefined;

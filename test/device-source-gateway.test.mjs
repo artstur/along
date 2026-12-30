@@ -34,6 +34,8 @@ test('context does not connect; open is pending and only trusted binding supplie
  const f=fixture(t);assert.deepEqual(await f.handle({action:'context'}),{...SCOPE,provider:'okx',currentGrantId:null});assert.equal(f.gateway.hasScope(SCOPE),false);
  const opened=await f.open();assert.equal(opened.state,'pending');assert.match(opened.grantId,/^[a-f0-9]{64}$/);assert.equal(opened.deviceId,SCOPE.deviceId);assert.equal(f.journal.calls.filter(x=>x[0]==='recordVerifiedState').length,0);
  assert.equal(f.gateway.owned(SCOPE),true);assert.equal(f.gateway.owned({...SCOPE,deviceId:'d_other'}),false);assert.equal(await f.gateway.sourceSnapshot(SCOPE),null);
+ assert.equal((await f.handle({action:'context'},{deviceId:'d_other'})).currentGrantId,null,'其他设备不能读到当前 grantId');
+ assert.equal((await f.handle({action:'context'})).currentGrantId,opened.grantId);
  await error(f.handle({action:'open',userId:'attacker'}),'invalid_request');await error(f.handle({action:'context',goalId:'other'}),'invalid_request');
 });
 test('publish validates exact protocol, stores private provenance and produces one idempotent source fact',async t=>{

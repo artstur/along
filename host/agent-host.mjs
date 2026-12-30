@@ -348,11 +348,15 @@ async function handleAlongNewLink(req,res,path) {
       if (typeof request!=='object'||request===null||Array.isArray(request)) throw new HostError('历史任务请求无效',400);
       const goalId=typeof request.goal_id==='string'?request.goal_id:'';
       if (!goalId) throw new HostError('缺少目标',400);
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(goalId)) throw new HostError('目标无效',400);
       if (result.workspace?.version>0&&input.workspace_version!==result.workspace.version)
         throw new HostError('工作区已更新，请同步后重试',409);
       const status=request.status===undefined||request.status===null?'':String(request.status);
       if (status!==''&&!['open','done','cancelled'].includes(status)) throw new HostError('任务状态无效',400);
       const pageLimit=Number.isInteger(request.limit)?Math.min(Math.max(request.limit,1),200):50;
+      // 游标是 Agent 侧 JSON.stringify([at,id])，不是 ID 正则；限制长度与 Agent 侧 1024 上限一致，
+      // 避免超长查询串在回环处触发 431 再被翻译成 502。
+      if (request.cursor!==undefined&&request.cursor!==null&&(typeof request.cursor!=='string'||request.cursor.length>1024)) throw new HostError('历史任务游标无效',400);
       const cursor=typeof request.cursor==='string'&&request.cursor.length>0?request.cursor:'';
       const query=new URLSearchParams({user_id:who.userId,goal_id:goalId,limit:String(pageLimit)});
       if (result.workspace) query.set('workspace_version',String(result.workspace.version));
