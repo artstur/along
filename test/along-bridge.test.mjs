@@ -267,6 +267,16 @@ test('/sync 与 /sync/ack 把绑定身份带进回环调用，ack 序号非法�
     options:{value:{seqs:[3,4]},identity:{userId:USER_A,deviceId:DEVICE_A}}});
 });
 
+test('history paging rejects malformed goal ids and oversized or non-string cursors before calling upstream',async()=>{
+  const link=newLinkContext({});
+  for (const page of [{goal_id:'x'.repeat(97)},{goal_id:'bad/id'},{goal_id:'g_ok',cursor:'c'.repeat(1025)},{goal_id:'g_ok',cursor:42}]) {
+    await assert.rejects(()=>link.run('/sync',{tasks_page:page}),error=>error.status===400);
+  }
+  assert.equal(link.calls.some(call=>call.path==='/along-source/api/tasks'),false,'非法历史任务参数不得发往上游');
+  assert.equal((await link.run('/sync',{tasks_page:{goal_id:'g_ok',cursor:'c'.repeat(1024)}})).status,200);
+  assert.match(link.calls.at(-1).path,/cursor=c{1024}$/);
+});
+
 test('history paging preserves business errors without exposing upstream details',async()=>{
   const input={tasks_page:{goal_id:'g_history'}};
   for (const status of [400,404,409]) {
