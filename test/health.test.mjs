@@ -1,10 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initialState, setSnapshot, loadState} from '../web/health.mjs';
+import {ensureHealthGoal} from '../web/workspace.mjs';
 
 test('broken stored data falls back to empty state',()=>{
   assert.deepEqual(loadState('{bad'),initialState());
   assert.deepEqual(loadState('{"version":0}'),initialState());
+});
+
+test('cached goals drop non-object entries instead of crashing the first render',()=>{
+  const state=loadState(JSON.stringify({version:1,goals:[null,'bad',42,{id:'g1',type:'workout',target:60}]}));
+  assert.deepEqual(state.goals,[{id:'g1',type:'workout',target:60}]);
+  assert.doesNotThrow(()=>ensureHealthGoal(state));
+  assert.deepEqual(loadState(JSON.stringify({version:1,goals:[null]})).goals,[]);
 });
 
 test('partial HealthKit selection never treats missing workouts as zero progress',()=>{

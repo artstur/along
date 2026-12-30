@@ -66,7 +66,7 @@ export function voiceMessage(state, code) {
   if (state === 'cancelled') return null;
   if (state === 'empty') return '没有听清，请再说一次';
   if (state !== 'error') return null;
-  if (DENIED[code]) return DENIED[code];
+  if (typeof code === 'string' && Object.hasOwn(DENIED, code)) return DENIED[code];
   switch (code) {
     case 'on_device_unavailable': return '这台设备暂不支持本机语音识别，可以继续打字';
     case 'no_input': return '没有可用的麦克风，可以继续打字';
@@ -79,5 +79,5 @@ export function voiceMessage(state, code) {
 
 // 需要给「打开设置」入口的失败：只有权限被拒才值得把用户带去系统设置。
 export function voiceNeedsSettings(state, code) {
-  return state === 'error' && Boolean(DENIED[code]);
+  return state === 'error' && typeof code === 'string' && Object.hasOwn(DENIED, code);
 }

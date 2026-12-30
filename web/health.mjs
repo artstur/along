@@ -1,8 +1,9 @@
-import {cleanHealthContext, METRICS} from './contextual-planning.mjs?v=174';
+import {cleanHealthContext, METRICS} from './contextual-planning.mjs?v=175';
 export const KEY = 'along.health.v1';
 export const initialState = () => ({version: 1, source: null, snapshot: null, goals: []});
 export function loadState(raw) {
-  try { const value = JSON.parse(raw); return value?.version === 1 && Array.isArray(value.goals) ? value : initialState(); }
+  try { const value = JSON.parse(raw); return value?.version === 1 && Array.isArray(value.goals)
+    ? {...value, goals: value.goals.filter(goal => goal !== null && typeof goal === 'object' && !Array.isArray(goal))} : initialState(); }
   catch { return initialState(); }
 }
 const SUMMARY_KEYS=['steps','workoutMinutes','workoutCount','weightKg','sleepMinutes','activeEnergyKcal','restingHeartRate','wristTemperatureC'];
