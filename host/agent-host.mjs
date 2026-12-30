@@ -198,6 +198,11 @@ function resolveBinding(req) {
   if (!entry) throw new HostError('配对身份缺失，请重新配对',403);
   return {userId:entry.user_id,deviceId:entry.device_id};
 }
+// CLI 撤销会直接改盘。在异步读取后重新鉴权，避免把旧快照返回给已解绑设备。
+function requireCurrentBinding(req,who) {
+  const current=authorized(req);
+  if (current?.user_id!==who.userId||current.device_id!==who.deviceId) throw new HostError('配对已变更',403);
+}
 // 自报身份检查（BC-07-04 接口侧防线）：user_id/device_id 只能由服务端绑定的配对会话提供，请求体自称一律不收。
 function claimedIdentityField(input) {
   if (input===null||typeof input!=='object'||Array.isArray(input)) return null;
@@ -276,8 +281,7 @@ async function handleAlongNewLink(req,res,path) {
   }
   if (path==='/profile'||path==='/memory/document') {
     const {status,result}=await upstream(()=>bridge.receipt('/along-source/api'+path,{value:input,identity:who}));
-    const current=authorized(req);
-    if (current?.user_id!==who.userId||current.device_id!==who.deviceId) throw new HostError('配对已变更',403);
+    requireCurrentBinding(req,who);
     return respond(res,status,result);
   }
   if (path==='/workspace/reset') {
@@ -303,8 +307,7 @@ async function handleAlongNewLink(req,res,path) {
   }
   if (['/requests/status','/requests/resume','/results/status','/results/seen'].includes(path)) {
     const {status,result}=await upstream(()=>bridge.receipt('/along-source/api'+path,{value:input,identity:who,allowNotFound:true}));
-    const bound=authorized(req);
-    if (!bound||bound.user_id!==who.userId||bound.device_id!==who.deviceId) throw new HostError('配对已变更',403);
+    requireCurrentBinding(req,who);
     // Older Agents also answer unknown routes with an unversioned 'not_found'.
     // Keep offline reading receipts queued until an actual continuity owner rejects them.
     const response=status===404&&result?.version!==1?{error:'continuity_unavailable'}:result;
@@ -324,7 +327,7 @@ async function handleAlongNewLink(req,res,path) {
     const afterSeq=Number.isInteger(input?.after_seq)&&input.after_seq>=0?input.after_seq:0;
     const limit=Number.isInteger(input?.limit)?Math.min(Math.max(input.limit,1),200):50;
     const result=await readSyncPage(who,afterSeq,limit,input);
-    if (!stillPaired(who)) throw new HostError('配对已变更',403);
+    requireCurrentBinding(req,who);
     if (result.workspace?.version>0&&input?.workspace_protocol!==1) throw new HostError('请更新 Along App 后继续同步',426);
     await reconcileOkxSources(result,who,{
       isCurrent:()=>stillPaired(who),
@@ -332,6 +335,7 @@ async function handleAlongNewLink(req,res,path) {
       readGoal:goalId=>upstream(()=>bridge.call(`/along-source/api/goals/${encodeURIComponent(goalId)}`,{method:'GET',identity:who})),
       disconnect:(goalId,revokeIf)=>sourceConnections.handle({userId:who.userId,goalId,input:{action:'disconnect'},stillAuthorized:()=>stillPaired(who),revokeIf}),
     });
+    requireCurrentBinding(req,who);
     // 历史任务按需翻页：目标快照有界（最多 200 条任务），更早的已完成任务在这里按页取回。
     // 手机到 Host 的路径白名单不新增端点，这一页只随 /sync 的请求与应答一起走。
     if (input?.tasks_page!==undefined) {
@@ -355,7 +359,11 @@ async function handleAlongNewLink(req,res,path) {
       if (request.actor==='agent') query.set('actor','agent');
       if (request.history===true) query.set('history','1');
       if (cursor) query.set('cursor',cursor);
-      result.tasks_page=await upstream(()=>bridge.call(`/along-source/api/tasks?${query.toString()}`,{method:'GET',identity:who}));
+      const page=await upstream(()=>bridge.receipt(`/along-source/api/tasks?${query.toString()}`,{method:'GET',identity:who,allowNotFound:true}));
+      requireCurrentBinding(req,who);
+      if (page.status!==200) return respond(res,page.status,{error:page.status===409?'工作区已更新，请同步后重试':
+        page.status===404?'目标或任务已不可用':'历史任务请求无效'});
+      result.tasks_page=page.result;
     }
     return respond(res,200,notificationService(who.userId).decorate(who,result,input));
   }

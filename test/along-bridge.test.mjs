@@ -181,6 +181,7 @@ function newLinkContext(overrides={}) {
     // 每请求身份（M2）：绑定由 authorized 按请求自己的 token 在绑定表中命中返回；
     // overrides.identity 为 null 表示「没有绑定」（resolveBinding 按 403 拒绝）。
     authorized:overrides.identity===null?()=>null:()=>({user_id:USER_A,device_id:DEVICE_A,hash:'x'.repeat(64)}),
+    URLSearchParams,
     pairings:[{hash:'x'.repeat(64),user_id:USER_A,device_id:DEVICE_A}],
     createApnsProvider:()=>null,
     taskNotifications:()=>({decorate:(_,page)=>page,advanceWorkspace:overrides.advanceWorkspace??(()=>{}),
@@ -264,6 +265,17 @@ test('/sync 与 /sync/ack 把绑定身份带进回环调用，ack 序号非法�
   await link.run('/sync/ack',{seqs:[3,4]});
   assert.deepEqual(link.calls.at(-1),{path:'/along-source/api/sync/ack',
     options:{value:{seqs:[3,4]},identity:{userId:USER_A,deviceId:DEVICE_A}}});
+});
+
+test('history paging preserves business errors without exposing upstream details',async()=>{
+  const input={tasks_page:{goal_id:'g_history'}};
+  for (const status of [400,404,409]) {
+    const link=newLinkContext({bridgeReceipt:()=>({status,result:{error:'internal detail'}})});
+    const response=await link.run('/sync',input);
+    assert.equal(response.status,status);
+    assert.doesNotMatch(JSON.stringify(response.data),/internal detail/);
+    assert.equal(link.calls.at(-1).options.allowNotFound,true);
+  }
 });
 
 test('reset proxies the bound identity and advances only the matching notification state',async()=>{

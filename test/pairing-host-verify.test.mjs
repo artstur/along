@@ -457,23 +457,25 @@ test('the real Host accepts events and rejects every retired orchestration route
   assert.equal(agent.calls.length,calls,'removed routes never reach Along Agent');
 });
 
-test('a document already in flight stops when the original pairing is revoked',{timeout:40000},async t=>{
+for (const history of [false,true]) test(`in-flight ${history?'task history':'memory document'} stops on pairing revocation`,{timeout:40000},async t=>{
   const dir=mkdtempSync(join(tmpdir(),'along-memory-binding-')),agent=await stubAlongAgent();
   t.after(async()=>{await agent.close();rmSync(dir,{recursive:true,force:true});});
   const token='e'.repeat(64),userId='u_aaaa1111',deviceId='d_aaaa1111';
   writeFileSync(join(dir,'pairings.json'),JSON.stringify([{hash:sha256hex(token),user_id:userId,device_id:deviceId}]),{mode:0o600});
   writeFileSync(join(dir,'bridge-token'),BRIDGE_TOKEN,{mode:0o600});
   const upstream=Promise.withResolvers(),started=Promise.withResolvers();
-  agent.script.set('/along-source/api/memory/document',request=>{
+  agent.script.set('/along-source/api/sync',()=>({body:{items:[]}}));
+  agent.script.set(history?'/along-source/api/tasks':'/along-source/api/memory/document',request=>{
     assert.equal(request.headers['x-along-user'],userId);
     started.resolve();return upstream.promise;
   });
   const host=await spawnHost({dir,agentPort:agent.port});
   try {
-    const request=phoneCall(host.port,'/memory/document',{method:'POST',headers:{authorization:'Bearer '+token},body:{}});
+    const request=phoneCall(host.port,history?'/sync':'/memory/document',{method:'POST',headers:{authorization:'Bearer '+token},
+      body:history?{tasks_page:{goal_id:'g_history'}}:{}});
     await started.promise;
     assert.equal(await revokePairing(dir,userId),true);
-    upstream.resolve({body:{version:'a'.repeat(64),workspace_version:0,updated_at:null,sections:[{title:'活动偏好',paragraphs:['这条山路太难了。']}]}});
+    upstream.resolve({body:history?{items:[{content:'这条山路'}]}:{version:'a'.repeat(64),workspace_version:0,updated_at:null,sections:[{title:'活动偏好',paragraphs:['这条山路太难了。']}]}});
     const response=await request;
     assert.equal(response.status,403);
     assert.doesNotMatch(response.text,/这条山路/);
