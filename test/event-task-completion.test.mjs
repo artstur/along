@@ -249,6 +249,36 @@ test('a page sent before the target switch is ignored while the new target is st
   assert.equal(workspace.historyExhausted(),true);
 });
 
+test('manual and automatic history paging keep independent sequence counters',async()=>{
+  let releaseManual,releaseAuto;
+  const manualGate=new Promise(resolve=>{releaseManual=resolve});
+  const autoGate=new Promise(resolve=>{releaseAuto=resolve});
+  const snapshot={...wire('open'),occurrenceContract:1};
+  const {workspace}=setup(async input=>{
+    if(input.path==='/sync'&&input.body?.tasks_page) {
+      if(input.body.tasks_page.actor==='agent') {
+        await autoGate;
+        return {items:[],tasks_page:{items:[{id:'t_auto_paged',goalId:GOAL,content:'自动任务',status:'open',currentRevision:1,
+          trigger:{version:1,kind:'time',actor:'agent',capability:'research',state:'scheduled',label:'按计划执行',conditions:[],notifyBefore:false}}]}};
+      }
+      await manualGate;
+      return {items:[],tasks_page:{items:[{id:'t_manual_paged',goalId:GOAL,content:'历史任务',status:'done',currentRevision:1}]}};
+    }
+    if(input.path==='/sync')return {items:[{seq:1,userId:config.userId,kind:'goal_updated',goalId:GOAL,payload:{snapshot}}]};
+    return {acked:0};
+  });
+  await workspace.sync();
+  const manual=workspace.loadHistoryPage(false);
+  await new Promise(resolve=>setTimeout(resolve,10));
+  const automatic=workspace.loadHistoryPage(true);
+  releaseAuto();
+  assert.deepEqual(await automatic,{added:1,exhausted:true});
+  releaseManual();
+  assert.deepEqual(await manual,{added:1,exhausted:true},'自动分页先落地不得让已发出的手动分页被丢弃');
+  assert.deepEqual(workspace.historyTasks().map(task=>task.id),['t_manual_paged']);
+  assert.deepEqual(workspace.automaticTasks().map(task=>task.id),['t_auto_paged']);
+});
+
 test('the same task is not submitted twice while its completion is still queued',async()=>{
   const {workspace}=setup(input=>input.path==='/sync'?{items:[taskItem('open')]}:{acked:0});
   await workspace.sync();

@@ -1,4 +1,5 @@
-import {closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {closeSync, constants, fstatSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
+import {randomBytes} from 'node:crypto';
 import {join} from 'node:path';
 import {HostError} from './host-error.mjs';
 import {taskResultRelevant,resultEvidence} from '../web/task-results.mjs';
@@ -104,33 +105,44 @@ export function taskNotifications({dir,userId,binding,readPage,send,now=Date.now
   const file=join(dir,`notification-device.${userId}.json`);
   let state=null,busy=false,inFlight=null,afterFailure=0;
   function save(updated) {
-    const temp=file+'.tmp';
+    const temp=file+'.'+randomBytes(8).toString('hex')+'.tmp';
     // 落盘失败（磁盘满、权限被改）是服务端故障：答 503 并给用户可读文案，不能答 400（客户端不会重试），
     // 也不能把服务器绝对路径回给手机。
     // 写完 fsync 文件、rename 后 fsync 目录：只 rename 不落盘，掉电后 restore() 会读到 0 字节或半截
     // JSON（SyntaxError 没有 .code，走「重新建立」分支），下一次 register() 用空壳覆盖磁盘，
     // token / cursor / queue / seen / scheduled / deletedGoals 全部静默丢失。
-    let fd,dirFd;
+    // 临时名随机且 O_EXCL|O_NOFOLLOW：预置同名符号链接不能把写入引到别的路径。
+    let fd,dirFd,tempPath=temp;
     try {
-      fd=openSync(temp,'w',0o600);
+      fd=openSync(temp,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600);
       writeFileSync(fd,JSON.stringify(updated));
       fsyncSync(fd);
       closeSync(fd);fd=undefined;
-      renameSync(temp,file);
-      dirFd=openSync(dir,'r');
+      renameSync(temp,file);tempPath=undefined;
+      dirFd=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
       fsyncSync(dirFd);
+      closeSync(dirFd);dirFd=undefined;
     } catch { throw new HostError('通知登记暂不可用，请稍后重试',503); }
     finally {
       if (fd!==undefined) try { closeSync(fd); } catch { /* keep the 503 */ }
       if (dirFd!==undefined) try { closeSync(dirFd); } catch { /* keep the 503 */ }
+      if (tempPath!==undefined) try { unlinkSync(tempPath); } catch { /* nothing to clean */ }
     }
     state=updated;
   }
   function restore() {
-    try {state=JSON.parse(readFileSync(file,'utf8'));return;}
+    let fd;
+    try {
+      fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW);
+      const s=fstatSync(fd);
+      if(!s.isFile()||s.nlink!==1||(s.mode&0o077)!==0||s.size>4*1024*1024||
+        typeof process.getuid==='function'&&s.uid!==process.getuid()) throw Error('invalid registration file');
+      state=JSON.parse(readFileSync(fd,'utf8'));
+    }
     catch (error) {
       if (error.code!=='ENOENT') {console.warn('Along 远程通知登记需重新建立');return;}
     }
+    finally { if (fd!==undefined) try { closeSync(fd); } catch { /* read-only fd */ } }
   }
   restore();
   const start=(who,notificationScope)=>({...who,notificationScope,token:null,cursor:0,enabledAt:0,seen:[],queue:[],scheduled:[]});

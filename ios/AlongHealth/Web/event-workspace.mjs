@@ -1,12 +1,12 @@
-import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=175';
-import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=175';
-import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=175';
-import {validateGoalReply} from './goal-agent-core.mjs?v=175';
-import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=175';
-import {safeRecommendation} from './recommendations.mjs?v=175';
-import {safeDataSources} from './data-sources.mjs?v=175';
-import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=175';
-import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=175';
+import {cleanContinuity,requestState,resultState,resultKey} from './execution-continuity.mjs?v=176';
+import {EVENT_WORKSPACE_KEY,eventStorageKey,agentCall, stageChatImage, queueEvent, flushEventQueue, dropQueuedEvent, dropQueuedCompletions, pendingEvents, readEventFailures,readStored,discardPreviousWorkspaceEvents,bindEventAuthority,retireEventAuthority} from './agent-client.mjs?v=176';
+import {assembleEnvelope,newEventId} from './event-envelope.mjs?v=176';
+import {validateGoalReply} from './goal-agent-core.mjs?v=176';
+import {safeAdaptiveLayout} from './adaptive-ui.mjs?v=176';
+import {safeRecommendation} from './recommendations.mjs?v=176';
+import {safeDataSources} from './data-sources.mjs?v=176';
+import {taskResultRelevant,resultEvidence,validResultEvidence} from './task-results.mjs?v=176';
+import {safeResultPresentation,RESULT_TEXT_LIMIT,wellFormedResultText} from './task-result-view.mjs?v=176';
 
 const id = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
 const record = value => value!==null && typeof value==='object' && !Array.isArray(value);
@@ -688,8 +688,10 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onC
   const workspaceVersion=()=>state.workspaceVersion??0;
   const protocol=()=>({workspace_protocol:1,workspace_version:workspaceVersion()});
   // 历史翻页的批次序号与会话号：已落地的批次号用来识别迟到的旧批次响应，
-  // 会话号在切换目标时立即作废，用来识别换目标前发出的旧请求。
-  let historySeq=0,appliedHistorySeq=0,historySession=0;
+  // 会话号在切换目标时立即作废，用来识别换目标前发出的旧请求。普通历史与自动跟进
+  // 是两份独立缓存和独立翻页流，序号分开记，避免一份先落地把另一份的合法响应丢掉。
+  let historySession=0;
+  const historySeqs={history:0,automaticPage:0},appliedHistorySeq={history:0,automaticPage:0};
   try {
     const saved=JSON.parse(localStorage.getItem(key));
     if (saved?.version===1&&saved.userId===config.userId&&version(saved.cursor)&&record(saved.goals)&&record(saved.messages)) {
@@ -1229,22 +1231,23 @@ export function createEventWorkspace({config,onChange=()=>{},onNotifications,onC
     if (current.exhausted) return {added:0,exhausted:true};
     if (!canRequest()) throw Error('Along 服务尚未确认可用');
     // 记住发起请求时的那一批（游标）、序号与会话：响应只能写回同一目标、同一批次、同一会话。
-    const batch=current.cursor, seq=++historySeq, session=historySession;
+    const batch=current.cursor, seq=++historySeqs[cacheKey], session=historySession;
     const page=await agentCall(config,'/sync',{after_seq:state.cursor,limit:1,conversation_version:1,...protocol(),
       tasks_page:{goal_id:goalId,...(automatic?{actor:'agent',status:'open'}:{status:'done',...(state.occurrenceContract===1?{history:true}:{})}),limit:50,...(current.cursor?{cursor:current.cursor}:{})}});
     // 迟到的响应（换了目标导致会话作废、期间换了目标、同目标已翻到别的批次，或已有更新的批次落地）直接丢弃：
-    // 它不得改写当前目标的卡片、游标与「加载更早的任务」收口状态。
+    // 它不得改写当前目标的卡片、游标与「加载更早的任务」收口状态。收口值取当前真实状态，避免
+    // 调用方把被丢弃的响应误当成已翻到尽头。
     if (!canRequest()||session!==historySession) return {added:0,exhausted:true};
     if (state.activeGoalId!==goalId) return {added:0,exhausted:true};
-    if (seq<=appliedHistorySeq) return {added:0,exhausted:true};
+    if (seq<=appliedHistorySeq[cacheKey]) return {added:0,exhausted:historyExhausted(automatic)};
     const latest=historyOf(state[cacheKey]);
     const entry=latest&&latest.goalId===goalId?latest:undefined;
-    if ((entry?.cursor??undefined)!==batch) return {added:0,exhausted:true};
-    appliedHistorySeq=seq;
+    if ((entry?.cursor??undefined)!==batch) return {added:0,exhausted:historyExhausted(automatic)};
     const tasksPage=record(page)?page.tasks_page:undefined;
     if (!record(tasksPage)||!Array.isArray(tasksPage.items)) throw Error('历史任务同步格式不正确');
     // 与目标快照同一套任务校验（同一目标、同一字段口径），标题与指标不重复信任远端。
     const pageTasks=safeTaskPage(tasksPage.items,goal);
+    appliedHistorySeq[cacheKey]=seq;
     const cursor=typeof tasksPage.nextCursor==='string'&&tasksPage.nextCursor.length>0?tasksPage.nextCursor:undefined;
     // 已经看得见的（快照里的已完成任务 + 已翻过的页）不算新增：翻页要一直翻到出现新的历史任务为止。
     const keyFor=automatic?task=>task.id:taskKey;
