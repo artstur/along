@@ -268,15 +268,15 @@ async function handleAlongNewLink(req,res,path) {
       ?{status:'rejected',...(legalEventId?{event_id:input.event_id}:{}),reason:'identity_in_body'}
       :{error:'身份字段只能由配对会话提供'});
   }
-  if (!stillPaired(who)) throw new HostError('配对已变更',403);
+  requireCurrentBinding(req,who);
   if (path==='/notifications/scheduled') return respond(res,200,notificationService(who.userId).scheduled(who,input));
   if (path==='/notifications/device') return respond(res,200,notificationService(who.userId).register(who,input));
   await ensurePairingRegistered(who);
   if (!registeredUsers.has(who.userId)) throw new HostError('配对身份尚未登记到 Along，请稍后重试',503);
-  if (!stillPaired(who)) throw new HostError('配对已变更',403);
+  requireCurrentBinding(req,who);
   if (path==='/sources/location') {
     const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/location-events',{value:input,identity:who}));
-    if (!stillPaired(who)) throw new HostError('配对已变更',403);
+    requireCurrentBinding(req,who);
     return respond(res,status,result);
   }
   if (path==='/profile'||path==='/memory/document') {
@@ -285,18 +285,22 @@ async function handleAlongNewLink(req,res,path) {
     return respond(res,status,result);
   }
   if (path==='/workspace/reset') {
-    const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/workspace/reset',{value:input,identity:who}));
-    if (!stillPaired(who)) throw new HostError('配对已变更',403);
+    const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/workspace/reset',{value:input,identity:who,allowNotFound:true}));
+    requireCurrentBinding(req,who);
     if (status===200) {
-      notificationService(who.userId).advanceWorkspace(who,result?.workspace?.afterSeq);
+      const workspace=result?.workspace;
+      if (typeof input?.request_id!=='string'||result?.request_id!==input.request_id||
+          !Number.isSafeInteger(input.workspace_version)||workspace?.version!==input.workspace_version+1||
+          !Number.isSafeInteger(workspace.afterSeq)||workspace.afterSeq<1) throw new HostError('重置回执不匹配',502);
+      notificationService(who.userId).advanceWorkspace(who,workspace.afterSeq);
       void sourceEvents.pump(who);
       return respond(res,status,result);
     }
-    return respond(res,status,{error:status===409?'工作区已更新，请同步后重新确认':'重置请求无效'});
+    return respond(res,status,{error:status===409?'工作区已更新，请同步后重新确认':status===404?'工作区已不可用':'重置请求无效'});
   }
   if (path==='/goals/delete') {
-    const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/goals/delete',{value:input,identity:who}));
-    if (!stillPaired(who)) throw new HostError('配对已变更',403);
+    const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/goals/delete',{value:input,identity:who,allowNotFound:true}));
+    requireCurrentBinding(req,who);
     if (status===200) {
       if (result?.goal_id!==input?.goal_id||result?.request_id!==input?.request_id||
           result?.workspace_version!==input?.workspace_version) throw new HostError('删除回执不匹配',502);
