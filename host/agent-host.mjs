@@ -134,7 +134,7 @@ const lanHost = process.env.ALONG_AGENT_HOST || networkInterfaces().en0?.find(it
 const superAgentURL = (process.env.ALONG_SUPERAGENT_URL || 'http://127.0.0.1:3082').replace(/\/$/,'');
 const bridgeToken=readBridgeToken();
 const bridge=createBridge({url:superAgentURL,token:bridgeToken});
-const deviceSourceRoute=createDeviceSourceRoute({gateway:deviceSources,stillBound:stillPaired,
+const deviceSourceRoute=createDeviceSourceRoute({gateway:deviceSources,stillBound:who=>{refreshPairings();return stillPaired(who);},
   readGoal:(who,goalId)=>upstream(()=>bridge.call(`/along-source/api/goals/${encodeURIComponent(goalId)}`,{method:'GET',identity:who})),
   removeMacCredentials:(who,goalId)=>{
     const vault=join(dir,'okx-connections');
@@ -448,12 +448,13 @@ const server=createServer(proxySocket?{}:{key:tlsKey,cert:tlsCert},async(req,res
     if(req.method==='POST'&&path==='/sources/device') {
       requireBridgeCredential();
       await ensurePairingRegistered(who);
-      if(!stillPaired(who))throw new HostError('配对已变化',403);
+      requireCurrentBinding(req,who);
       if(!registeredUsers.has(who.userId))throw new HostError('配对身份尚未登记到 Along，请稍后重试',503);
       // Private normalized history is bounded separately; ordinary browser routes keep32KiB.
       const input=await readJsonBody(req,Math.ceil(2.2*1024*1024));
-      if(!stillPaired(who))throw new HostError('配对已变化',403);
+      requireCurrentBinding(req,who);
       const result=await deviceSourceRoute(input,who);
+      requireCurrentBinding(req,who);
       return respond(res,result.status,result.value);
     }
     // 聊天图片上传（ATS-216）：只有这一条路径放宽请求体，图片字节不进事件队列、不进 localStorage。
@@ -464,9 +465,9 @@ const server=createServer(proxySocket?{}:{key:tlsKey,cert:tlsCert},async(req,res
       if (!registeredUsers.has(who.userId)) throw new HostError('配对身份尚未登记到 Along，请稍后重试',503);
       const input=await readJsonBody(req,Math.ceil(1.5*1024*1024));
       if (claimedIdentityField(input)) return respond(res,400,{error:'身份字段只能由配对会话提供'});
-      if (!stillPaired(who)) throw new HostError('配对已变更',403);
+      requireCurrentBinding(req,who);
       const {status,result}=await upstream(()=>bridge.receipt('/along-source/api/chat/images/stage',{value:input,identity:who,timeout:30_000}));
-      if (!stillPaired(who)) throw new HostError('配对已变更',403);
+      requireCurrentBinding(req,who);
       // 上传回执只确认图片暂存；消息是否受理仍由 /events 的事件回执决定。
       return respond(res,status,status===200?result:{error:status===409?'图片已更换或工作区已更新，请重新发送':chatImageRefusal(result?.error)});
     }
@@ -475,7 +476,7 @@ const server=createServer(proxySocket?{}:{key:tlsKey,cert:tlsCert},async(req,res
       await ensurePairingRegistered(who);
       if (!registeredUsers.has(who.userId)) throw new HostError('配对身份尚未登记到 Along，请稍后重试',503);
       const capabilities=await upstream(()=>bridge.readyStrict({identity:who,capabilities:true}));
-      if (!stillPaired(who)) throw new HostError('配对已变化',403);
+      requireCurrentBinding(req,who);
       if (capabilities.workspaceVersion>0&&req.headers['x-along-workspace-protocol']!=='1')
         throw new HostError('请更新 Along App 后继续同步',426);
       return respond(res,200,{along:true,ready:true,eventProtocol:1,userId:who.userId,

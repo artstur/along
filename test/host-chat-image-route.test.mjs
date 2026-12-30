@@ -18,7 +18,7 @@ test('Host 只在聊天图片路径放宽请求体，并代理到 Agent 的契�
   assert.match(route,/readJsonBody\(req,Math\.ceil\(1\.5\*1024\*1024\)\)/,'图片路径用 1.5 MiB 上限');
   assert.match(route,/bridge\.receipt\('\/along-source\/api\/chat\/images\/stage'/,'代理到 Agent 契约路径');
   assert.match(route,/identity:who/,'身份只能来自服务端绑定的配对会话');
-  assert.match(route,/stillPaired\(who\)/,'上传前后都要复查绑定');
+  assert.equal(route.match(/requireCurrentBinding\(req,who\)/g)?.length,2,'上传前后都要复查绑定');
   // 普通事件入口的上限不变：图片字节不因此能混进事件。
   assert.match(hostSource,/async function body\(req\) \{ return readJsonBody\(req,32_000\); \}/);
 });

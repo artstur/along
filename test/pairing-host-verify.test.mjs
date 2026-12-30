@@ -457,7 +457,15 @@ test('the real Host accepts events and rejects every retired orchestration route
   assert.equal(agent.calls.length,calls,'removed routes never reach Along Agent');
 });
 
-for (const history of [false,true]) test(`in-flight ${history?'task history':'memory document'} stops on pairing revocation`,{timeout:40000},async t=>{
+const privateGoal={id:'g_history',userId:'u_aaaa1111',status:'active'};
+for (const [path,route,body,reply] of [
+  ['/memory/document','memory/document',{},{version:'a'.repeat(64),workspace_version:0,updated_at:null,sections:[{title:'活动偏好',paragraphs:['这条山路太难了。']}]}],
+  ['/sync','tasks',{tasks_page:{goal_id:'g_history'}},{items:[{content:'这条山路'}]}],
+  ['/chat/images/stage','chat/images/stage',{event_id:'photo'},{attachment_id:'img_private'}],
+  ['/connection/status','goals/along-status-probe',{},{service:'along-source',ready:true}],
+  ['/sources/device','goals/g_history',{action:'context',provider:'okx',goalId:'g_history'},
+    {goal:{...privateGoal,currentRevision:1},revision:{goalId:'g_history',userId:privateGoal.userId,status:'active',revision:1},dataSources:[{provider:'okx',status:'recommended'}]}],
+]) test(`in-flight ${path} stops on pairing revocation`,{timeout:40000},async t=>{
   const dir=mkdtempSync(join(tmpdir(),'along-memory-binding-')),agent=await stubAlongAgent();
   t.after(async()=>{await agent.close();rmSync(dir,{recursive:true,force:true});});
   const token='e'.repeat(64),userId='u_aaaa1111',deviceId='d_aaaa1111';
@@ -465,19 +473,18 @@ for (const history of [false,true]) test(`in-flight ${history?'task history':'me
   writeFileSync(join(dir,'bridge-token'),BRIDGE_TOKEN,{mode:0o600});
   const upstream=Promise.withResolvers(),started=Promise.withResolvers();
   agent.script.set('/along-source/api/sync',()=>({body:{items:[]}}));
-  agent.script.set(history?'/along-source/api/tasks':'/along-source/api/memory/document',request=>{
+  agent.script.set('/along-source/api/'+route,request=>{
     assert.equal(request.headers['x-along-user'],userId);
     started.resolve();return upstream.promise;
   });
   const host=await spawnHost({dir,agentPort:agent.port});
   try {
-    const request=phoneCall(host.port,history?'/sync':'/memory/document',{method:'POST',headers:{authorization:'Bearer '+token},
-      body:history?{tasks_page:{goal_id:'g_history'}}:{}});
+    const request=phoneCall(host.port,path,{method:'POST',headers:{authorization:'Bearer '+token},body});
     await started.promise;
     assert.equal(await revokePairing(dir,userId),true);
-    upstream.resolve({body:history?{items:[{content:'这条山路'}]}:{version:'a'.repeat(64),workspace_version:0,updated_at:null,sections:[{title:'活动偏好',paragraphs:['这条山路太难了。']}]}});
+    upstream.resolve({body:reply});
     const response=await request;
     assert.equal(response.status,403);
-    assert.doesNotMatch(response.text,/这条山路/);
+    assert.doesNotMatch(response.text,/这条山路|img_private|u_aaaa1111|currentGrantId/);
   } finally { upstream.resolve({body:{}});await host.stop(); }
 });
