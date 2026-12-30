@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync, readFileSync, mkdtempSync, writeFileSync, rmSync} from 'node:fs';
+import {existsSync, readFileSync, mkdtempSync, writeFileSync, rmSync, mkdirSync, chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -185,6 +185,37 @@ test('docker compose config 校验通过；按注释删除 apns-key 三处引用
     assert.ok(stripped.includes('secrets: [bridge-token]'),'变体保留桥接凭证');
     run(['-f',variant,'--project-directory',DEPLOY_DIR,'config','-q'],'删除 apns-key 引用后的 compose config 校验');
   } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('record_success refuses to record a success ledger when container image ids cannot be read',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'along-record-success-'));
+  try {
+    const script=readFileSync(join(DEPLOY_DIR,'auto-deploy.sh'),'utf8');
+    const fn=name=>{
+      const lines=script.split('\n');let start=lines.findIndex(line=>line===`${name}() {`);
+      assert.ok(start>=0,`${name} 存在`);let end=start;while(end<lines.length&&lines[end]!=='}')end++;
+      return lines.slice(start,end+1).join('\n');
+    };
+    const bin=join(dir,'bin');mkdirSync(bin);
+    const docker=join(bin,'docker');
+    writeFileSync(docker,`#!/bin/sh\nif [ "$1" = inspect ] && [ "$2" = -f ]; then\n  case "$4" in\n    c_host) [ -n "$STUB_HOST_ID" ] && printf '%s\\n' "$STUB_HOST_ID";;\n    c_sa) [ -n "$STUB_SA_ID" ] && printf '%s\\n' "$STUB_SA_ID";;\n  esac\nfi\nexit 0\n`);
+    chmodSync(docker,0o700);
+    const state=join(dir,'last.env'),prev=join(dir,'prev.env'),versions=join(dir,'versions');
+    const harness=`log(){ printf '%s\\n' "$*" >&2; }\n${fn('state_write')}\n${fn('container_image_id')}\n${fn('version_id')}\n${fn('version_file')}\n${fn('record_success')}\nHOST_CONTAINER=c_host SUPERAGENT_CONTAINER=c_sa STATE_FILE=${JSON.stringify(state)} PREV_STATE_FILE=${JSON.stringify(prev)} VERSIONS_DIR=${JSON.stringify(versions)}\nrecord_success aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb /release /compose.yml`;
+    const run=ids=>spawnSync('bash',['-c',harness],{encoding:'utf8',env:{...process.env,PATH:`${bin}:${process.env.PATH}`,...ids},timeout:20_000});
+    const missing=run({});
+    assert.notEqual(missing.status,0,'读不到镜像 ID 时不得登记成功');
+    assert.equal(existsSync(state),false,'不得写出空的 HOST_IMAGE/SUPERAGENT_IMAGE');
+    assert.equal(existsSync(prev),false);
+    const ok=run({STUB_HOST_ID:'sha256:hostimage',STUB_SA_ID:'sha256:superimage'});
+    assert.equal(ok.status,0,ok.stderr);
+    const ledger=readFileSync(state,'utf8');
+    assert.match(ledger,/^HOST_IMAGE=sha256:hostimage$/m);
+    assert.match(ledger,/^SUPERAGENT_IMAGE=sha256:superimage$/m);
+    const version=readFileSync(join(versions,'aaaaaaaaaaaa-bbbbbbbbbbbb.env'),'utf8');
+    assert.match(version,/^HOST_TAG=along-host:rel-aaaaaaaaaaaa-bbbbbbbbbbbb$/m);
+    assert.match(version,/^SUPERAGENT_TAG=along-superagent:rel-aaaaaaaaaaaa-bbbbbbbbbbbb$/m);
+  } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
 // ---- along bundle 预置可从干净 checkout 构建（门控：需要相邻仓库） ----------------------------

@@ -652,12 +652,18 @@ record_success() {
   local host_image sa_image id host_tag sa_tag
   host_image="$(container_image_id "$HOST_CONTAINER")"
   sa_image="$(container_image_id "$SUPERAGENT_CONTAINER")"
+  if [ -z "$host_image" ] || [ -z "$sa_image" ]; then
+    log "ERROR 取不到运行中容器的镜像 ID（host=${host_image:-空} superagent=${sa_image:-空}），不登记成功版本"
+    return 1
+  fi
   id="$(version_id "$along_sha" "$sa_sha")"
   host_tag="along-host:rel-$(printf '%s' "$along_sha" | cut -c1-12)-$(printf '%s' "$sa_sha" | cut -c1-12)"
   sa_tag="along-superagent:rel-$(printf '%s' "$along_sha" | cut -c1-12)-$(printf '%s' "$sa_sha" | cut -c1-12)"
   mkdir -p "$VERSIONS_DIR"
-  docker tag "$host_image" "$host_tag" 2>/dev/null || true
-  docker tag "$sa_image" "$sa_tag" 2>/dev/null || true
+  if ! docker tag "$host_image" "$host_tag" 2>/dev/null || ! docker tag "$sa_image" "$sa_tag" 2>/dev/null; then
+    log "ERROR 成功版本镜像打标签失败，不登记成功版本"
+    return 1
+  fi
   state_write "$(version_file "$id")" \
     "VERSION_ID=$id" \
     "ALONG_SHA=$along_sha" \
