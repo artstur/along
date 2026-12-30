@@ -56,3 +56,10 @@ test('终态文案：权限被拒给出原因并要「打开设置」，取消�
   assert.equal(voiceMessage('cancelled','interrupted'),null);
   assert.equal(voiceMessage('done',null),null);
 });
+
+test('未知错误码只回落通用文案，不读原型链上的键',()=>{
+  for (const code of ['constructor','toString','__proto__','hasOwnProperty']) {
+    assert.equal(voiceMessage('error',code),'语音识别没有完成，请重试',code);
+    assert.equal(voiceNeedsSettings('error',code),false,code);
+  }
+});
