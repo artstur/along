@@ -8,7 +8,7 @@ test('the paired Host registers notification devices and dispatches without a ph
   assert.match(source,/setInterval\(.*dispatchNotifications/);
 });
 
-import {mkdtempSync,statSync,rmSync,chmodSync} from 'node:fs';
+import {mkdtempSync,statSync,rmSync,chmodSync,symlinkSync,lstatSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {taskNotifications} from '../host/task-notifications.mjs';
@@ -43,6 +43,34 @@ test('a state directory that cannot be written answers 503 without leaking the s
     return true;
   });
   chmodSync(f.dir,0o700);
+});
+
+test('saving never follows a planted temp symlink and the registration stays an owner-only regular file',async t=>{
+  const f=fixture(t);
+  const victim=join(f.dir,'victim.txt');
+  writeFileSync(victim,'safe',{mode:0o600});
+  symlinkSync(victim,join(f.dir,'notification-device.u_test.json.tmp'));
+  const service=taskNotifications(f.options);
+  assert.equal(service.register(f.who,f.input).remoteNotifications,true);
+  assert.equal(readFileSync(victim,'utf8'),'safe','临时文件名被符号链接占用时不得写到链接目标');
+  const saved=join(f.dir,'notification-device.u_test.json');
+  assert.equal(lstatSync(saved).isFile(),true);
+  assert.equal(lstatSync(saved).isSymbolicLink(),false);
+  assert.equal(statSync(saved).mode&0o777,0o600);
+});
+
+test('restoring refuses a symlinked or group-readable registration file',async t=>{
+  const f=fixture(t);
+  const state={...f.who,notificationScope:f.input.notificationScope,token:f.input.token,environment:f.input.environment,enabledAt:f.options.now()-1,cursor:0,seen:[],queue:[],scheduled:[]};
+  const victim=join(f.dir,'victim-state.json');
+  writeFileSync(victim,JSON.stringify(state),{mode:0o600});
+  const file=join(f.dir,'notification-device.u_test.json');
+  symlinkSync(victim,file);
+  assert.equal(taskNotifications(f.options).active(f.who),false,'不得通过符号链接读取状态');
+  rmSync(file);
+  writeFileSync(file,JSON.stringify(state),{mode:0o600});
+  chmodSync(file,0o644);
+  assert.equal(taskNotifications(f.options).active(f.who),false,'权限过宽的状态文件不启用通知');
 });
 
 test('offline retry, duplicate event, process restart and repeated phone sync preserve one routing receipt',async t=>{
